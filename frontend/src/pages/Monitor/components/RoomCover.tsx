@@ -20,7 +20,13 @@ import { hoverPreview } from "../../../utils/player/hoverPreview";
 const VideoPlayer = lazy(() => import("../../../components/VideoPlayer"));
 
 // Keep the last loaded cover visible while its replacement loads in the background.
-export default function RoomCover({ room }: { room: Room }) {
+export default function RoomCover({
+  room,
+  onWatch,
+}: {
+  room: Room;
+  onWatch: (room: Room) => void;
+}) {
   const { message } = App.useApp();
   const src = room.liveCoverUrl
     ? liveCoverSrc(room.id, room.liveCoverUrl)
@@ -168,6 +174,17 @@ export default function RoomCover({ room }: { room: Room }) {
               />
             </Suspense>
           </div>
+        ) : null}
+        {previewing && previewReady ? (
+          <button
+            type="button"
+            className="lr-room-cover__watch"
+            aria-label={`观看 ${room.displayName} 的直播`}
+            onClick={() => {
+              stopPreview();
+              onWatch(room);
+            }}
+          />
         ) : null}
         {status !== "ready" ? (
           <span className="lr-room-cover__placeholder">

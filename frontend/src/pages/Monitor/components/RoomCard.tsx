@@ -295,6 +295,7 @@ export const RoomCard = memo(function RoomCard({
             <RoomCover
               key={room.id}
               room={room}
+              onWatch={onWatch}
             />
           </>
         ) : null}
