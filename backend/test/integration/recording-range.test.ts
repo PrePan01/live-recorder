@@ -1,4 +1,4 @@
-import { mkdtemp, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -90,5 +90,43 @@ describe('recording HTTP range playback', () => {
     expect(missing.statusCode).toBe(404);
     expect(missing.rawPayload.length).toBe(0);
     await app.close();
+  });
+
+  it('bounds opted-in MP4 playback reads and describes the bytes actually sent', async () => {
+    const services = buildServices({ dbPath: ':memory:' });
+    const room = services.rooms.create({ platform: 'bilibili', url: 'https://live.bilibili.com/123', displayName: 'MP4 range' });
+    const dir = await mkdtemp(path.join(tmpdir(), 'lr-mp4-range-'));
+    const file = path.join(dir, 'recording.mp4');
+    const cap = 8 * 1024 * 1024;
+    const data = Buffer.alloc(cap + 1024, 42);
+    data.write('ftyp', 4);
+    await writeFile(file, data);
+    const recording = services.recordings.create({ roomId: room.id, roomName: room.displayName, platform: room.platform, streamSessionId: null, streamTitle: '' });
+    services.recordings.update(recording.id, { state: 'completed', filePath: file });
+    const { app } = buildApp(services);
+    const url = `/api/v1/recordings/${recording.id}/file`;
+    const request = (range: string, playback = true, method: 'GET' | 'HEAD' = 'GET') => app.inject({
+      method, url: url + (playback ? '?playback=mp4' : ''), headers: { host: '127.0.0.1:43120', range },
+    });
+    try {
+      const first = await request(`bytes=12-${data.length - 1}`);
+      expect(first.statusCode).toBe(206);
+      expect(first.headers['content-type']).toBe('video/mp4');
+      expect(first.headers['content-range']).toBe(`bytes 12-${cap + 11}/${data.length}`);
+      expect(first.headers['content-length']).toBe(String(cap));
+      expect(first.rawPayload.equals(data.subarray(12, cap + 12))).toBe(true);
+
+      const rest = await request(`bytes=${cap + 12}-`);
+      expect(rest.statusCode).toBe(206);
+      expect(rest.rawPayload.equals(data.subarray(cap + 12))).toBe(true);
+      const suffix = await request('bytes=-16');
+      expect(suffix.statusCode).toBe(206);
+      expect(suffix.rawPayload.equals(data.subarray(-16))).toBe(true);
+      const unbounded = await request('bytes=0-', false, 'HEAD');
+      expect(unbounded.headers['content-length']).toBe(String(data.length));
+    } finally {
+      await app.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

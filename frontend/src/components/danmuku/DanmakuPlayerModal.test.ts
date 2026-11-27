@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0, effects: [] as Array<() => void>,
   players: [] as Array<{ destroy: ReturnType<typeof vi.fn>; error?: () => void }>,
-  message: { error: vi.fn(), success: vi.fn() },
+  message: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
   markSegment: vi.fn(),
 }));
 vi.mock('react', async original => ({
@@ -44,7 +44,7 @@ vi.mock('../../api/recordings', () => ({
   fetchRecordingMarkers: async () => [], fetchRecordingGaps: async () => [],
   createRecordingMarker: vi.fn(), deleteRecordingMarker: vi.fn(), updateRecordingMarker: vi.fn(),
 }));
-vi.mock('../../api/danmakuWindow', () => ({ fetchDanmakuWindow: async () => ({ messages: [], gaps: [] }) }));
+vi.mock('../../api/danmakuWindow', () => ({ fetchDanmakuWindow: vi.fn(async () => ({ messages: [], gaps: [] })) }));
 vi.mock('../../api/danmaku', () => ({ exportDanmaku: vi.fn() }));
 vi.mock('../../api/screenshots', () => ({ saveRecordingScreenshot: vi.fn() }));
 vi.mock('../../utils/player/captureVideoFrame', async original => ({
@@ -71,6 +71,7 @@ import { DanmakuPlayerModal } from './DanmakuPlayerModal';
 import { createRecordingMarker, fetchRecordingPosition } from '../../api/recordings';
 import { saveRecordingScreenshot } from '../../api/screenshots';
 import { captureVideoFrame } from '../../utils/player/captureVideoFrame';
+import { fetchDanmakuWindow } from '../../api/danmakuWindow';
 
 function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return Children.toArray(node).flatMap(child => isValidElement<Record<string, unknown>>(child)
@@ -176,7 +177,8 @@ describe('history playback errors', () => {
     render(overrides);
     await Promise.resolve();
     expect(render(overrides).errorText).toBe(errorText);
-    expect(fetchFile).toHaveBeenCalledExactlyOnceWith('/file', expect.objectContaining({ method: 'HEAD' }));
+    const url = filePath.endsWith('.mp4') ? '/file?playback=mp4' : '/file';
+    expect(fetchFile).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ method: 'HEAD' }));
   });
 });
 
@@ -184,7 +186,57 @@ describe('history playback screenshots', () => {
   it('loads native MP4 with CORS so its frames can be exported from canvas', () => {
     const tree = render({ platform: 'bilibili', filePath: 'recording.mp4' });
     expect(tree.video.props.crossOrigin).toBe('anonymous');
-    expect(tree.video.props.src).toBe('/file');
+    expect(tree.video.props.src).toBe('/file?playback=mp4');
+  });
+
+  it('keeps only the last queued native seek and loads danmaku at the final position', async () => {
+    const overrides = { platform: 'bilibili', filePath: 'recording.mp4' };
+    const element = video();
+    const initial = render(overrides);
+    (initial.video.props.ref as (element: HTMLVideoElement) => void)(element);
+    const attached = render(overrides);
+    event(attached, 'onLoadedMetadata', element);
+    element.dispatchEvent(new Event('seeked'));
+    await Promise.resolve();
+    const tree = render(overrides);
+    tree.track.onSeekCommit(4);
+    tree.track.onSeekCommit(16);
+    tree.track.onSeekCommit(8);
+
+    expect(element.currentTime).toBe(4);
+    expect(render(overrides).track.previewSecond).toBe(8);
+    await expect(tree.track.getMarkerPosition()).rejects.toThrow('画面尚未就绪');
+    element.dispatchEvent(new Event('seeked'));
+    vi.advanceTimersByTime(80);
+    expect(element.currentTime).toBe(8);
+
+    // The intermediate landing has no effect on the timeline or overlays.
+    element.currentTime = 4;
+    element.dispatchEvent(new Event('seeked'));
+    expect(render(overrides).track.previewLoading).toBe(true);
+    element.currentTime = 8;
+    element.dispatchEvent(new Event('seeked'));
+    await expect(tree.track.getMarkerPosition()).resolves.toBe(8);
+    expect(render(overrides).track.previewLoading).toBe(false);
+    expect(vi.mocked(fetchDanmakuWindow).mock.calls.map((call) => call[2])).toEqual([30_000, 38_000]);
+    expect(element.play).not.toHaveBeenCalled();
+    expect(element.pause).not.toHaveBeenCalled();
+  });
+
+  it('releases a stalled native seek and allows a new target', () => {
+    const overrides = { platform: 'bilibili', filePath: 'recording.mp4' };
+    const element = video();
+    const tree = render(overrides);
+    (tree.video.props.ref as (element: HTMLVideoElement) => void)(element);
+    render(overrides).track.onSeekCommit(4);
+    vi.advanceTimersByTime(3000);
+    expect(h.message.warning).toHaveBeenCalledOnce();
+    expect(render(overrides).track.previewLoading).toBe(false);
+    render(overrides).track.onSeekCommit(8);
+    expect(element.currentTime).toBe(8);
+    (tree.video.props.ref as (element: HTMLVideoElement | null) => void)(null);
+    vi.advanceTimersByTime(3000);
+    expect(h.message.warning).toHaveBeenCalledOnce();
   });
 
   it('captures the displayed frame from the new source and saves it to the current recording', async () => {

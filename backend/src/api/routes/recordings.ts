@@ -42,6 +42,8 @@ function canVerifyRecording(state: RecordingState): boolean {
   );
 }
 
+const MP4_PLAYBACK_RANGE_BYTES = 8 * 1024 * 1024;
+
 function parseSingleRange(
   header: string | undefined,
   size: number,
@@ -687,21 +689,33 @@ export function registerRecordingRoutes(
       const stream = await openYoutubePlayback(`file:${id}`, rec.filePath, second, services.settings.load()?.encodingMode ?? 'auto', controller.signal);
       return reply.header('Content-Type', 'video/x-flv').header('Cache-Control', 'no-store').send(stream);
     }
-    const range = parseSingleRange(req.headers.range, size);
+    const requestedRange = req.headers.range;
+    const range = parseSingleRange(requestedRange, size);
     if (range === "invalid") {
       reply.header("Content-Range", `bytes */${size}`);
       return reply.status(416).send();
     }
-    reply.header("Content-Type", await mediaType(rec.filePath));
+    const contentType = await mediaType(rec.filePath);
+    reply.header("Content-Type", contentType);
     reply.header("Accept-Ranges", "bytes");
     if (range) {
-      const length = range.end - range.start + 1;
+      const { start } = range;
+      // WKWebView can request gigabytes past a seek point. Serve the playback
+      // client a bounded prefix so its replacement requests release I/O sooner.
+      const limitPlaybackRead =
+        contentType === "video/mp4" &&
+        (req.query as { playback?: string }).playback === "mp4" &&
+        !requestedRange?.trim().startsWith("bytes=-");
+      const end = limitPlaybackRead
+        ? Math.min(range.end, start + MP4_PLAYBACK_RANGE_BYTES - 1)
+        : range.end;
+      const length = end - start + 1;
       reply.header("Content-Length", String(length));
       reply.header(
         "Content-Range",
-        `bytes ${range.start}-${range.end}/${size}`,
+        `bytes ${start}-${end}/${size}`,
       );
-      return reply.status(206).send(createReadStream(rec.filePath, range));
+      return reply.status(206).send(createReadStream(rec.filePath, { start, end }));
     }
     reply.header("Content-Length", String(size));
     return reply.send(createReadStream(rec.filePath));
