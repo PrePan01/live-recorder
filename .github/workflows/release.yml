@@ -126,6 +126,7 @@ jobs:
           node-version: 24.20.0
           cache: npm
           cache-dependency-path: |
+            package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
 
