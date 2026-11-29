@@ -145,15 +145,15 @@ function startDecoder(
     `scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=fast_bilinear`,
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
     'setsar=1',
-    'realtime',
   ].join(',');
   // One demuxer carries both tracks through a timestamped pipe. The muxer
-  // also accepts video-only sources, so missing audio cannot stop a tile.
+  // also accepts video-only sources. The timeline paces playback, so a decoder
+  // reopened at a cached keyframe can catch up instead of replaying it in real time.
   const child = ffmpeg([
     ...DEMUX, '-map', '0:v:0', '-map', '0:a:0?',
     '-filter_threads', '1', '-vf', filters,
     '-c:v', 'rawvideo', '-pix_fmt', 'yuv420p', '-threads:v', '1',
-    '-af', 'arealtime', '-c:a', 'pcm_s16le', '-ac', '2', '-ar', '48000',
+    '-c:a', 'pcm_s16le', '-ac', '2', '-ar', '48000',
     '-max_interleave_delta', '100000', '-cluster_time_limit', '50', '-cluster_size_limit', '1000',
     '-live', '1', '-flush_packets', '1', '-f', 'matroska', 'pipe:1',
   ]);
@@ -272,9 +272,11 @@ function finish(): void {
 function startOutput(encoder: HwEncoder | null): void {
   output = ffmpeg([
     '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
-    '-thread_queue_size', '4', '-probesize', '32', '-analyzeduration', '0',
+    // Both raw inputs have explicit formats. Probing PCM can wait for another
+    // audio chunk while the compositor is waiting for FFmpeg to read video.
+    '-thread_queue_size', '4', '-nofind_stream_info',
     '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${outputWidth}x${outputHeight}`, '-r', String(FPS), '-i', 'pipe:0',
-    '-thread_queue_size', '16', '-probesize', '32', '-analyzeduration', '0',
+    '-thread_queue_size', '16', '-nofind_stream_info',
     '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', 'pipe:3',
     '-map', '0:v:0', '-map', '1:a:0',
     ...(encoder ? ['-c:v', encoder, ...encoderQualityArgs(encoder, 23)] : [...softwareEncodeArgs(23, 'ultrafast'), '-threads:v', '3']),
