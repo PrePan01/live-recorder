@@ -74,6 +74,7 @@ export function RecordingPanel() {
     <>
       {[
         "quality",
+        "wall-recording-quality",
         "concurrency",
         "auto-record",
         "danmaku",

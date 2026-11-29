@@ -13,6 +13,7 @@ import { useTasksStore } from "./tasksStore";
 import { useDanmakuStore } from "./danmakuStore";
 import { useStreamHealthStore } from "./streamHealthStore";
 import { useClipQueueStore } from "./clipQueueStore";
+import { applyWallTask } from "./wallRecordingStore";
 
 export function applyServerEvent(e: ServerEvent) {
   switch (e.type) {
@@ -46,6 +47,9 @@ export function applyServerEvent(e: ServerEvent) {
     case "recording:deleted":
       useStreamHealthStore.getState().remove(e.recordingId);
       useRecordingStore.getState().removeRecordingFromEvent(e.recordingId);
+      break;
+    case "wall-recording:updated":
+      applyWallTask(e.task);
       break;
     case "alert:created":
     case "alert:updated":

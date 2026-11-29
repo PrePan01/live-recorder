@@ -59,14 +59,14 @@ export function MonitorStateTag({ state }: { state: MonitorState }) {
   );
 }
 
-export function RecordingStateTag({ state }: { state: RecordingState }) {
+export function RecordingStateTag({ state, label }: { state: RecordingState; label?: string }) {
   const meta = RECORDING_META[state] ?? { color: "default", text: state };
   return (
     <Tag
       color={meta.color}
       style={meta.color === "green" ? DONE_TAG_STYLE : undefined}
     >
-      {meta.text}
+      {label ?? meta.text}
     </Tag>
   );
 }

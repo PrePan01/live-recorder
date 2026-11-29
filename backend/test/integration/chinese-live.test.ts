@@ -93,7 +93,7 @@ describe('Douyu and Huya application integration', () => {
           INSERT INTO upgrade_child VALUES (new.id);
         END;
       `);
-      expect(runMigrations(db)).toBe(1);
+      expect(runMigrations(db)).toBe(2);
       expect(runMigrations(db)).toBe(0);
       expect(db.prepare('SELECT room_id FROM recordings WHERE id=?').get('history')).toEqual({ room_id: 'r' });
       expect(db.prepare("SELECT name FROM sqlite_master WHERE name='idx_upgrade_room_url'").get()).toBeTruthy();

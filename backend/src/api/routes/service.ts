@@ -65,7 +65,7 @@ export function registerServiceRoutes(app: FastifyInstance, services: Services):
         setupCompleted: Boolean(stored?.recordingDirectory?.length),
         directoryAvailable: await isDirectoryAvailable(stored?.recordingDirectory),
         disk,
-        activeRecordings: services.recordings.activeCount(),
+        activeRecordings: services.manager.activeRecordingCount,
       },
     });
   });

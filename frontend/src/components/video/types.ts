@@ -1,8 +1,16 @@
 import type { Platform } from "../../types/room";
 
+export interface VideoAudioSettings {
+  muted: boolean;
+  volume: number;
+}
+
 export interface VideoPlayerProps {
   roomId: string;
+  wall?: boolean;
   muted?: boolean;
+  audioSettings?: VideoAudioSettings;
+  onAudioSettingsChange?: (settings: VideoAudioSettings) => void;
   /** 观看弹窗记住上次手动设置的音量和静音状态。 */
   rememberAudio?: boolean;
   /** Hover cover: silent, no controls/retries, bounded buffers. */

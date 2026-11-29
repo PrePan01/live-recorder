@@ -380,6 +380,27 @@ describe("preview audio preference", () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 
+  it("reports wall playback changes without reporting the temporary autoplay mute", () => {
+    const video = videoElement();
+    const onAudioSettingsChange = vi.fn();
+    const props = { roomId: "wall", wall: true, onAudioSettingsChange };
+    render({ ...props, audioSettings: { muted: false, volume: 1 } }, video);
+    expect(video.muted).toBe(true);
+    video.dispatchEvent(new Event("volumechange"));
+    expect(onAudioSettingsChange).not.toHaveBeenCalled();
+
+    video.dispatchEvent(new Event("playing"));
+    expect(video.muted).toBe(false);
+    video.volume = 0.25;
+    video.dispatchEvent(new Event("volumechange"));
+    expect(onAudioSettingsChange).toHaveBeenLastCalledWith({ muted: false, volume: 0.25 });
+
+    render({ ...props, audioSettings: { muted: true, volume: 0.25 } }, video);
+    expect(video.muted).toBe(true);
+    expect(h.players).toHaveLength(1);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
   it.each(["invalid json", '{"volume":2,"muted":false}', '{"volume":0.4}'])
     ("uses the initial default for invalid storage: %s", (saved) => {
       storage.set(key, saved);

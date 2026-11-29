@@ -2,6 +2,23 @@ import type { Platform } from "./room.js";
 import type { Quality } from './recording.js';
 import type { OpenListConfig } from './upload.js';
 
+export const WALL_RECORDING_RESOLUTIONS = {
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+  '1440p': { width: 2560, height: 1440 },
+  '4k': { width: 3840, height: 2160 },
+} as const;
+export type WallRecordingQuality = keyof typeof WALL_RECORDING_RESOLUTIONS;
+export const DEFAULT_WALL_RECORDING_QUALITY: WallRecordingQuality = '1080p';
+
+export function isWallRecordingQuality(value: unknown): value is WallRecordingQuality {
+  return typeof value === 'string' && Object.hasOwn(WALL_RECORDING_RESOLUTIONS, value);
+}
+
+export function resolveWallRecordingQuality(value: unknown): WallRecordingQuality {
+  return isWallRecordingQuality(value) ? value : DEFAULT_WALL_RECORDING_QUALITY;
+}
+
 export interface RetryConfig {
   maxAttempts: number;
   delaysSeconds: number[];
@@ -48,6 +65,7 @@ export interface AppSettings {
   maxConcurrentRecordings: number;
   /** 录制默认清晰度（阶段 C 生效）；recordings.quality 内部列记录实际使用值。 */
   quality: Quality;
+  wallRecordingQuality?: WallRecordingQuality;
   /** 录制格式（v4）：source_flv 直写或完成后转 MP4。 */
   recordingFormat: RecordingFormat;
   /** 检测到开播时是否自动录制：默认 false；false=仅检测不自动录。 */
@@ -164,6 +182,7 @@ export interface SettingsView {
   recordingDirectory: string;
   maxConcurrentRecordings: number;
   quality: Quality;
+  wallRecordingQuality: WallRecordingQuality;
   recordingFormat: RecordingFormat;
   autoRecord: boolean;
   checkIntervalSec: CheckIntervalSec;

@@ -10,6 +10,7 @@ import {
 import { PlatformLogoTag } from "../../../../components/PlatformLogo";
 import LiveStatusTag from "../../../../components/LiveStatusTag";
 import type { Room } from "../../../../types/room";
+import { DEFAULT_WALL_AUDIO, useWallStore } from "../../../../stores/wallStore";
 import styles from "./WallLiveCard.module.css";
 import VideoMirror from "./VideoMirror";
 
@@ -40,7 +41,8 @@ export default function WallLiveCard({
   onFullscreen,
   onRemove,
 }: WallLiveCardProps) {
-  const [muted, setMuted] = useState(true);
+  const audio = useWallStore((state) => state.roomAudio[room.id] ?? DEFAULT_WALL_AUDIO);
+  const setRoomAudio = useWallStore((state) => state.setRoomAudio);
   /** 单路重载计数：仅重挂该路播放器，不共享重载。 */
   const [reloadTick, setReloadTick] = useState(0);
   const [isShowTitle, setShowTitle] = useState<boolean>(false);
@@ -88,11 +90,7 @@ export default function WallLiveCard({
         }}
       >
         <PlatformLogoTag platform={room.platform} />
-        <span
-          className={styles.roomName}
-        >
-          {room.displayName}
-        </span>
+        <span className={styles.roomName}>{room.displayName}</span>
         <LiveStatusTag status={room.lastLiveStatus} />
         <Space size={0}>
           {room.lastLiveStatus === "live" ? (
@@ -102,9 +100,12 @@ export default function WallLiveCard({
                   className={styles.textButton}
                   type="text"
                   size="small"
-                  aria-label={muted ? "取消静音" : "静音"}
-                  icon={muted ? <MutedOutlined /> : <SoundOutlined />}
-                  onClick={() => setMuted((value) => !value)}
+                  aria-label={audio.muted || audio.volume === 0 ? "取消静音" : "静音"}
+                  icon={audio.muted || audio.volume === 0 ? <MutedOutlined /> : <SoundOutlined />}
+                  onClick={() => setRoomAudio(room.id, {
+                    muted: !audio.muted && audio.volume > 0,
+                    volume: audio.volume || 1,
+                  })}
                 />
               )}
               <Button
@@ -125,10 +126,7 @@ export default function WallLiveCard({
             icon={<ReloadOutlined />}
             onClick={() => setReloadTick((value) => value + 1)}
           />
-          <Popconfirm
-            title="移除该路？录制不受影响"
-            onConfirm={() => onRemove(room, slot)}
-          >
+          <Popconfirm title="确认移除？" onConfirm={() => onRemove(room, slot)}>
             <Button
               className={styles.textButton}
               type="text"
@@ -152,8 +150,10 @@ export default function WallLiveCard({
             <VideoPlayer
               key={`${room.id}-${reloadTick}`}
               roomId={room.id}
+              wall
               platform={room.platform}
-              muted={isMirror ? true : muted}
+              audioSettings={audio}
+              onAudioSettingsChange={(settings) => setRoomAudio(room.id, settings)}
               fill={fill}
               onVideoElementChange={onVideoElementChange}
             />

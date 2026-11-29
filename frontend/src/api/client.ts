@@ -10,10 +10,10 @@ function httpOrigin(): string {
   return window.location.origin;
 }
 
-export function previewWsUrl(roomId: string): string {
+export function previewWsUrl(roomId: string, wall = false): string {
   const origin = httpOrigin();
   const wsBase = origin.startsWith('https') ? `wss://${origin.slice(8)}` : `ws://${origin.slice(7)}`;
-  return `${wsBase}/ws/preview/${roomId}`;
+  return `${wsBase}/ws/preview/${roomId}${wall ? '?wall=1' : ''}`;
 }
 
 export const http = axios.create({ baseURL: API_BASE, timeout: 10000 });

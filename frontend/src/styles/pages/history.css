@@ -1,3 +1,23 @@
+.lr-history-header,
+.lr-history-header__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.lr-history-header__title h4,
+.lr-history-header__group {
+  white-space: nowrap;
+}
+
+.lr-history-header__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lr-text-secondary);
+}
+
 .lr-history-page .ant-table-tbody > tr {
   height: 70px;
 }

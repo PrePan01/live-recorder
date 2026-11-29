@@ -42,6 +42,38 @@ function socket() {
 }
 function manager(max = 4) { return new PreviewManager({} as Services, max); }
 
+it('keeps separate preview quotas and a shared recording subscription', () => {
+  const preview = manager();
+  for (let slot = 0; slot < 9; slot++) {
+    const id = `wall-${slot}`;
+    expect(preview.canAccept(id, true)).toBe(true);
+    preview.addClient(id, socket().ws, false, false, true);
+  }
+  expect(preview.canAccept('next', true)).toBe(false);
+  expect(preview.canAccept('wall-0', true)).toBe(true);
+  for (let slot = 0; slot < 4; slot++) {
+    const id = `wall-${slot}`;
+    expect(preview.canAccept(id)).toBe(true);
+    preview.addClient(id, socket().ws);
+  }
+  expect(preview.canAccept('wall-4')).toBe(false);
+
+  const owner = socket();
+  preview.addClient('recorded', owner.ws);
+  const bytes: Buffer[] = [];
+  const release = preview.subscribeMedia('recorded', {
+    frame: chunk => { bytes.push(chunk); return true; },
+    reset() {},
+  });
+  owner.ws.emit('close');
+  expect(preview.hasClients('recorded')).toBe(true);
+  preview.broadcastFrame('recorded', Buffer.concat([init(), frame()]));
+  expect(bytes).toHaveLength(1);
+  release();
+  expect(preview.hasClients('recorded')).toBe(false);
+  preview.closeAll(1001);
+});
+
 describe('preview initialization across source changes', () => {
   it.each(['hvc1', 'av01', 'vp09'])('bootstraps enhanced %s from a real keyframe and refreshes its codec configuration', codec => {
     const preview = manager();

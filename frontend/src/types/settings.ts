@@ -1,6 +1,7 @@
 import type { Platform } from "./room";
 
 export type Quality = "original" | "1080p" | "720p" | "540p" | "360p";
+export type WallRecordingQuality = "720p" | "1080p" | "1440p" | "4k";
 
 export type RecordingFormat = "source_flv" | "mp4_after";
 
@@ -53,6 +54,7 @@ export interface Settings {
     queued: number;
   };
   quality: Quality;
+  wallRecordingQuality?: WallRecordingQuality;
   recordingFormat: RecordingFormat;
   autoRecord: boolean;
   danmaku: { enabled: boolean };
@@ -84,6 +86,7 @@ export interface SettingsDefaults {
     | "maxConcurrentRecordings"
     | "checkIntervalSec"
     | "quality"
+    | "wallRecordingQuality"
     | "autoRecord"
     | "danmaku"
     | "theme"
@@ -118,6 +121,7 @@ export interface SettingsInput {
   maxConcurrentRecordings?: number;
   checkIntervalSec?: Partial<PlatformIntervals>;
   quality?: Quality;
+  wallRecordingQuality?: WallRecordingQuality;
   recordingFormat?: RecordingFormat;
   autoRecord?: boolean;
   danmaku?: { enabled?: boolean };

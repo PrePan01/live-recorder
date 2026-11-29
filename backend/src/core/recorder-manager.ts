@@ -74,9 +74,11 @@ export class RecorderManager {
   private backgroundTasks = 0;
   /** 正在退出：只等写流落盘，不再收尾/通知/跑后处理（状态交给下次启动的恢复流程）。 */
   private shuttingDown = false;
+  wallRecorder: import("../recorder/wall-recording.js").WallRecorder | null = null;
 
   get busy(): boolean {
     return (
+      Boolean(this.wallRecorder?.busy) ||
       this.active.size > 0 ||
       this.starting.size > 0 ||
       this.backgroundTasks > 0 ||
@@ -189,6 +191,7 @@ export class RecorderManager {
       get active() {
         return manager.active;
       },
+      hasWallRecordingSource: roomId => this.wallRecorder?.hasSource(roomId) ?? false,
       beginStartupTrace: (...args) => this.beginStartupTrace(...args),
       settings: (...args) => this.settings(...args),
       get highlightBuffers() {
@@ -318,7 +321,7 @@ export class RecorderManager {
     return (
       !this.shuttingDown &&
       this.settings().preventSleepWhileRecording !== false &&
-      (this.active.size > 0 || this.starting.size > 0)
+      (this.active.size > 0 || this.starting.size > 0 || Boolean(this.wallRecorder?.activeTaskId))
     );
   }
   private get systemSleepIntervals() {
@@ -348,8 +351,45 @@ export class RecorderManager {
   activeRoomIds(): string[] {
     return this.sessionController.activeRoomIds();
   }
+
+  private activeRecordingTasks(): Array<{ id: string; stop: () => Promise<unknown> }> {
+    const tasks = this.activeRoomIds().map(id => ({ id, stop: () => this.stopRecording(id) }));
+    const wall = this.wallRecorder;
+    const id = wall?.activeTaskId;
+    if (!wall || !id) return tasks;
+    return [...tasks, { id, stop: async () => {
+      const result = await wall.stop(id);
+      if (result.state === 'failed') throw new Error(result.error ?? '直播墙录像保存失败');
+    } }];
+  }
+
+  get activeRecordingCount(): number {
+    return this.activeRecordingTasks().length;
+  }
+
+  async stopAllRecordings(): Promise<{ stopped: string[]; failed: string[] }> {
+    const tasks = this.activeRecordingTasks();
+    const results = await Promise.allSettled(tasks.map(task => task.stop()));
+    const stopped: string[] = [];
+    const failed: string[] = [];
+    results.forEach((result, index) => {
+      (result.status === 'fulfilled' ? stopped : failed).push(tasks[index]!.id);
+    });
+    return { stopped, failed };
+  }
   recordingDownloadBytesPerSecond(): number {
-    return this.sessionController.recordingDownloadBytesPerSecond();
+    const now = this.services.clock.now();
+    let speed = 0;
+    for (const [roomId, session] of this.active) {
+      if (this.previewSessions.get(roomId)?.recording?.session !== session)
+        speed += session.downloadSpeed.bytesPerSecond(now);
+    }
+    // A preview upstream can feed both recording types and multiple wall slots.
+    for (const [roomId, session] of this.previewSessions) {
+      if (session.recording || this.wallRecorder?.hasSource(roomId))
+        speed += session.downloadSpeed.bytesPerSecond(now);
+    }
+    return speed;
   }
   private recordingMediaNow(
     roomId: string,
@@ -420,7 +460,7 @@ export class RecorderManager {
       type: "service:status",
       data: {
         state: "running",
-        activeRecordings: this.active.size,
+        activeRecordings: this.activeRecordingCount,
         setupCompleted: Boolean(
           this.services.settings.load()?.recordingDirectory?.length,
         ),

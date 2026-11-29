@@ -7,6 +7,7 @@ export type AppEvent =
   | { type: 'recording:updated'; data: Recording }
   | { type: 'pipeline:updated'; data: { run: PipelineRun; artifacts: PipelineArtifact[] } }
   | { type: 'recording:deleted'; data: { id: string } }
+  | { type: 'wall-recording:updated'; data: import('../recorder/wall-types.js').WallTask }
   | { type: 'alert:created'; data: Alert }
   | { type: 'alert:updated'; data: Alert }
   | { type: 'settings:updated'; data: SettingsView }

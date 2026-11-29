@@ -38,6 +38,8 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
           SELECT file_path AS path FROM recordings WHERE file_path IS NOT NULL
           UNION SELECT cover_path AS path FROM recordings WHERE cover_path IS NOT NULL
           UNION SELECT path FROM pipeline_artifacts WHERE path IS NOT NULL
+          UNION SELECT filePath AS path FROM wall_recordings
+          UNION SELECT filePath || '.partial' AS path FROM wall_recordings
         `).all() as { path: string }[];
         const files = new Set(rows.map((row) => row.path).filter(Boolean));
         for (const row of services.db.prepare("SELECT file_path AS path FROM recordings WHERE platform='youtube' AND file_path IS NOT NULL").all() as Array<{ path: string }>) {
@@ -74,6 +76,7 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
           DELETE FROM room_tags;
           DELETE FROM tags;
           DELETE FROM recordings;
+          DELETE FROM wall_recordings;
           -- 开播预测的样本/校准/覆盖数据随房间一起清空；live_events 有指向 rooms 的外键，
           -- 必须先删，否则下面的 DELETE FROM rooms 会整单失败、重置什么都清不掉。
           DELETE FROM live_events;
@@ -91,6 +94,7 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
       services.schedules.clearIndex();
       services.keywordPlans.clearIndex();
       services.manager.clearPendingConfirmations();
+      services.manager.wallRecorder?.clearRecent();
       services.statsCache = undefined;
       services.notifier.reset();
       services.qmsg.invalidate();

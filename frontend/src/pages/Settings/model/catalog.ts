@@ -127,6 +127,14 @@ export const DEFINITIONS: SettingDefinition[] = [
     "无法获取所选清晰度时，自动使用当前可录制的最高清晰度；影响新录制。",
   ),
   field(
+    "wall-recording-quality",
+    "recording",
+    "settings",
+    "wallRecordingQuality",
+    "直播墙录制清晰度",
+    "设置整张直播墙录像的分辨率，对下次录制生效。",
+  ),
+  field(
     "concurrency",
     "recording",
     "settings",

@@ -3,6 +3,7 @@ import { YOUTUBE_COOKIE_KEY } from "../../security/keys.js";
 import type { Services } from "../../core/services.js";
 import { DEFAULT_SETTINGS } from "../../config/defaults.js";
 import type { AppSettings, SettingsView } from "../../types/index.js";
+import { resolveWallRecordingQuality } from "../../types/settings.js";
 import {
   DOUYIN_COOKIE_KEY,
   BILIBILI_COOKIE_KEY,
@@ -28,6 +29,7 @@ export async function settingsView(services: Services): Promise<SettingsView> {
     recordingDirectory: settings.recordingDirectory,
     maxConcurrentRecordings: settings.maxConcurrentRecordings,
     quality: settings.quality,
+    wallRecordingQuality: resolveWallRecordingQuality(settings.wallRecordingQuality),
     recordingFormat: settings.recordingFormat ?? "source_flv",
     autoRecord: settings.autoRecord ?? false,
     checkIntervalSec: settings.checkIntervalSec,

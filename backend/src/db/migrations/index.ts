@@ -1092,6 +1092,20 @@ ALTER TABLE rooms ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0;
     for (const object of objects) db.exec(object.sql);
     if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Foreign key validation failed after platform upgrade');
   } },
+  { version: 60, sql: `
+    CREATE TABLE wall_recordings (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      state TEXT NOT NULL,
+      startedAt TEXT NOT NULL,
+      endedAt TEXT,
+      durationMs INTEGER NOT NULL DEFAULT 0,
+      sizeBytes INTEGER NOT NULL DEFAULT 0,
+      filePath TEXT NOT NULL,
+      error TEXT
+    );
+    CREATE INDEX idx_wall_recordings_started ON wall_recordings(startedAt DESC);
+  ` },
 ];
 
 /** 条件补列：列在则跳过（幂等），ALTER 前唯一判据 pragma_table_info。 */

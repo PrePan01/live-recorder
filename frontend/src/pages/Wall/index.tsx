@@ -15,13 +15,13 @@ import {
 import { useRoomStore } from "../../stores/roomStore";
 import { usePreviewStore } from "../../stores/previewStore";
 import {
-  applyGridLayout,
   getWallCapacity,
   getWallLayout,
   useWallStore,
   type WallGrid as GridLayout,
 } from "../../stores/wallStore";
 import WallGrid from "./components/WallGrid/WallGrid";
+import WallRecordingControls from "./components/WallRecordingControls";
 import MemphisRadioGroup from "../../components/MemphisRadioGroup";
 import { PlatformIcon } from "../../components/PlatformLogo";
 import LiveStatusTag from "../../components/LiveStatusTag";
@@ -32,15 +32,10 @@ import { enterWallFullscreen as requestWallFullscreen } from "../../utils/wall/w
 import { topModalDialog } from "../../utils/foregroundDialog";
 
 const GRID_OPTIONS = [
-  { label: "2x2", value: "2x2" },
-  { label: "3x3", value: "3x3" },
+  { label: "2×2", value: "2x2" },
+  { label: "3×3", value: "3x3" },
   {
-    label: (
-      <span className={styles.gridOptionLabel}>
-        <span className={styles.gridOptionTitle}>3×1</span>
-        <small>支持镜像</small>
-      </span>
-    ),
+    label: <span title="支持同一直播间镜像">3×1</span>,
     value: "3x1",
   },
 ] satisfies { label: ReactNode; value: GridLayout }[];
@@ -48,26 +43,8 @@ const GRID_OPTIONS = [
 export default function Wall() {
   const { message } = App.useApp();
   const { rooms, fetchRooms } = useRoomStore();
-  const openPreview = usePreviewStore((s) => s.open);
   const openPreviewModal = usePreviewStore((s) => s.openModal);
-  const closePreview = usePreviewStore((s) => s.close);
-  const activeModalRoomId = usePreviewStore((s) => s.activeModal?.roomId);
-  const activeModalRoomIdRef = useRef(activeModalRoomId);
-  useEffect(() => {
-    activeModalRoomIdRef.current = activeModalRoomId;
-  }, [activeModalRoomId]);
-  // 观看弹窗的画中画由应用布局持有；直播墙只释放自己独占的预览会话。
-  const closeWallPreview = useCallback(
-    (roomId: string) => {
-      if (roomId !== activeModalRoomIdRef.current) closePreview(roomId);
-    },
-    [closePreview],
-  );
   const wallRoomIds = useWallStore((s) => s.roomIds);
-  const wallRoomIdsRef = useRef(wallRoomIds);
-  useEffect(() => {
-    wallRoomIdsRef.current = wallRoomIds;
-  }, [wallRoomIds]);
   const grid = useWallStore((s) => s.grid);
   const setGrid = useWallStore((s) => s.setGrid);
   const addRooms = useWallStore((s) => s.addRooms);
@@ -131,12 +108,8 @@ export default function Wall() {
       mounted.current = false;
       void restoreFullscreen.current?.().catch(() => {});
       restoreFullscreen.current = null;
-      // 离开直播墙时释放本页打开的预览，避免 openRoomIds 泄漏。
-      wallRoomIdsRef.current.forEach((rid) => {
-        if (rid) closeWallPreview(rid);
-      });
     };
-  }, [closeWallPreview]);
+  }, []);
 
   useEffect(() => {
     if (!wallFullscreen) return;
@@ -204,7 +177,6 @@ export default function Wall() {
   const handleAdd = () => {
     if (pickedIds.length === 0) return;
     const res = addRooms(pickedIds);
-    res.added.forEach((id) => openPreview(id));
     setPickedIds([]);
     setAddOpen(false);
     message.info(`已添加 ${res.added.length} 路到直播墙`);
@@ -217,29 +189,16 @@ export default function Wall() {
       setSlotPicker(null);
       return;
     }
-    openPreview(roomId);
     setSlotPicker(null);
   };
 
-  const handleRemove = (room: Room, slot: number) => {
-    // 该房间可能还占着别的格子（3x1），只有最后一格被移除时才释放预览会话。
-    const stillOnWall = wallRoomIds.some(
-      (id, index) => id === room.id && index !== slot,
-    );
+  const handleRemove = (_room: Room, slot: number) => {
     removeWallSlot(slot);
-    if (!stillOnWall) closeWallPreview(room.id);
     setPickedIds([]);
   };
 
   const handleGridChange = (value: string | number) => {
-    const nextGrid = value as GridLayout;
-    const kept = new Set(
-      applyGridLayout(wallRoomIds, nextGrid).filter(Boolean),
-    );
-    wallRoomIds.forEach((roomId) => {
-      if (roomId && !kept.has(roomId)) closeWallPreview(roomId);
-    });
-    setGrid(nextGrid);
+    setGrid(value as GridLayout);
   };
 
   const handleRoomFullscreen = (room: Room) => {
@@ -256,23 +215,19 @@ export default function Wall() {
 
   return (
     <div className={`lr-page ${fill ? styles.fillPage : ""}`}>
-      <Space className="lr-page-header" wrap>
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          直播墙
-        </Typography.Title>
-        <Space className="lr-page-actions" wrap>
+      <div className={`lr-page-header ${styles.header}`}>
+        <div className={styles.heading}>
+          <Typography.Title level={4}>直播墙</Typography.Title>
           <MemphisRadioGroup
+            aria-label="直播墙布局"
+            name="wall-grid-layout"
             className={styles.gridSelector}
             options={GRID_OPTIONS}
             value={grid}
             onChange={(event) => handleGridChange(event.target.value)}
           />
-          <Button
-            icon={<FullscreenOutlined />}
-            aria-label="全屏直播墙"
-            onClick={() => void enterWallFullscreen()}
-            disabled={wallRooms.length === 0}
-          ></Button>
+        </div>
+        <div className={styles.roomActions}>
           <Button
             icon={<PlusOutlined />}
             onClick={() => setAddOpen(true)}
@@ -280,8 +235,17 @@ export default function Wall() {
           >
             添加房间
           </Button>
-        </Space>
-      </Space>
+          <Button
+            icon={<FullscreenOutlined />}
+            aria-label="全屏直播墙"
+            onClick={() => void enterWallFullscreen()}
+            disabled={wallRooms.length === 0}
+          >
+            全屏
+          </Button>
+        </div>
+        <WallRecordingControls rooms={wallRooms} />
+      </div>
       <div
         ref={videoAreaRef}
         className={`${styles.videoArea} ${wallFullscreen ? styles.fullscreen : ""}`}
@@ -299,6 +263,7 @@ export default function Wall() {
           <Button
             className={styles.exitFullscreen}
             icon={<FullscreenExitOutlined />}
+            aria-label="退出直播墙全屏"
             onClick={() => void exitWallFullscreen()}
           ></Button>
         )}

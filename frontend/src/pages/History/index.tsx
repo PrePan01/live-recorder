@@ -16,6 +16,8 @@ import {
 } from "antd";
 import { ExportOutlined, CopyOutlined } from "@ant-design/icons";
 import { buildRecordingColumns } from "../../utils/recording/recordingColumns";
+import MemphisRadioGroup from "../../components/MemphisRadioGroup";
+import WallRecordingHistory from "./components/WallRecordingHistory";
 import PipelineDrawer from "./components/PipelineDrawer";
 import { DanmakuPlayerModal } from "../../components/danmuku/DanmakuPlayerModal";
 import ExportTasksDrawer from "./components/ExportTasksDrawer";
@@ -36,6 +38,43 @@ import type { ExportJob } from "../../types/export";
 import type { Recording } from "../../types/recording";
 
 export default function History() {
+  const [category, setCategory] = useState<"rooms" | "wall">("rooms");
+  const [grouped, setGrouped] = useState(false);
+  return (
+    <div className="lr-page lr-history-page">
+      <div className="lr-page-header lr-history-header">
+        <div className="lr-history-header__title">
+          <Typography.Title level={4}>录制历史</Typography.Title>
+          <MemphisRadioGroup
+            aria-label="录像分类"
+            name="recording-history-category"
+            value={category}
+            onChange={(event) => setCategory(event.target.value)}
+            options={[
+              { label: "直播间", value: "rooms" },
+              { label: "直播墙", value: "wall" },
+            ]}
+          />
+        </div>
+        {category === "rooms" && (
+          <label className="lr-history-header__group" htmlFor="recording-history-group">
+            按场次分组
+            <Switch
+              id="recording-history-group"
+              aria-label="按场次分组"
+              checked={grouped}
+              onChange={setGrouped}
+            />
+          </label>
+        )}
+      </div>
+      <RoomHistory grouped={grouped} hidden={category !== "rooms"} />
+      {category === "wall" && <WallRecordingHistory />}
+    </div>
+  );
+}
+
+function RoomHistory({ grouped, hidden }: { grouped: boolean; hidden: boolean }) {
   const { message } = App.useApp();
   const {
     items,
@@ -59,7 +98,6 @@ export default function History() {
   const requestTwoFactorPrompt = useUploadStore(
     (s) => s.requestTwoFactorPrompt,
   );
-  const [grouped, setGrouped] = useState(false);
   const [titleInput, setTitleInput] = useState("");
   const [titleSearch, setTitleSearch] = useState("");
   // 支持 /history?roomId= 深链（设置页告警「查看」入口落点，仅初始化读取一次）。
@@ -366,20 +404,7 @@ export default function History() {
     useResizableColumns<Recording>(columns);
 
   return (
-    <div className="lr-page lr-history-page">
-      <Space className="lr-page-header" wrap>
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          录制历史
-        </Typography.Title>
-        <Space>
-          <Typography.Text type="secondary">按场次分组</Typography.Text>
-          <Switch
-            aria-label="按场次分组"
-            checked={grouped}
-            onChange={setGrouped}
-          />
-        </Space>
-      </Space>
+    <div hidden={hidden}>
       <Space className="lr-filter-bar" wrap>
         <Input.Search
           allowClear
