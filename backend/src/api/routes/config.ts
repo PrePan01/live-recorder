@@ -1,3 +1,4 @@
+import { isPlatform } from '../../types/room.js';
 import { validateRoomPolicy, type RoomPolicyPatch } from '../../config/room-policy.js';
 import { saveXiaohongshuSource } from '../../platform/xiaohongshu/source-store.js';
 import { writeFile } from 'node:fs/promises';
@@ -42,6 +43,7 @@ export interface ExportConfig {
   version: 1;
   exportedAt: string;
   appearance?: { showStatusBarAlerts?: boolean; showLiveRoomCover?: boolean };
+  previewShortcuts?: Record<string, unknown>;
   settings: Awaited<ReturnType<typeof settingsView>>;
   rooms: ReturnType<Services['rooms']['list']>;
   tags: ReturnType<Services['tags']['list']>;
@@ -129,7 +131,7 @@ function importRecordingArchive(services: Services, input: unknown): RecordingIm
   );
   services.db.transaction(() => {
     for (const group of groups) {
-      if (!group || (group.platform !== 'bilibili' && group.platform !== 'douyin' && group.platform !== 'xiaohongshu' && group.platform !== 'youtube') || typeof group.url !== 'string') continue;
+      if (!group || !isPlatform(group.platform) || typeof group.url !== 'string') continue;
       const room = roomsByUrl.get(`${group.platform}|${persistedRoomUrl(services, group.platform, group.url)}`);
       if (!room) {
         summary.skippedRooms += 1;
@@ -192,7 +194,12 @@ async function buildExportConfig(services: Services): Promise<ExportConfig> {
 }
 
 /** 把导出内容写入指定路径，返回实际写入的文件名。 */
-export async function exportConfigToPath(services: Services, target: string, appearance?: unknown): Promise<string> {
+export async function exportConfigToPath(
+  services: Services,
+  target: string,
+  appearance?: unknown,
+  previewShortcuts?: unknown,
+): Promise<string> {
   const filePath = /\.json$/i.test(target) ? target : `${target}.json`;
   const config = await buildExportConfig(services);
   const showStatusBarAlerts = (appearance as { showStatusBarAlerts?: unknown } | null)?.showStatusBarAlerts;
@@ -202,6 +209,10 @@ export async function exportConfigToPath(services: Services, target: string, app
   const showLiveRoomCover = (appearance as { showLiveRoomCover?: unknown } | null)?.showLiveRoomCover;
   if (typeof showLiveRoomCover === 'boolean') {
     config.appearance = { ...config.appearance, showLiveRoomCover };
+  }
+  // The client resolves the bindings against the target platform on import.
+  if (previewShortcuts && typeof previewShortcuts === 'object' && !Array.isArray(previewShortcuts)) {
+    config.previewShortcuts = previewShortcuts as Record<string, unknown>;
   }
   const payload = `${JSON.stringify({ config }, null, 2)}\n`;
   await writeFile(filePath, payload, 'utf8');
@@ -219,8 +230,11 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services): 
     if (picked.status === 'unsupported') return reply.send({ ok: true, saved: false, path: null, reason: 'no-dialog' });
     if (picked.status === 'cancelled') return reply.send({ ok: true, saved: false, path: null, reason: 'cancelled' });
     try {
-      const { appearance } = (req.body ?? {}) as { appearance?: unknown };
-      const filePath = await exportConfigToPath(services, picked.path, appearance);
+      const { appearance, previewShortcuts } = (req.body ?? {}) as {
+        appearance?: unknown;
+        previewShortcuts?: unknown;
+      };
+      const filePath = await exportConfigToPath(services, picked.path, appearance, previewShortcuts);
       return reply.send({ ok: true, saved: true, path: filePath, reason: null });
     } catch {
       throw new AppError('CONFIG_EXPORT_FAILED', '无法写入所选位置');
@@ -244,11 +258,13 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services): 
       const merged: AppSettings = {
         ...current,
         ...incoming.settings,
-        checkIntervalSec: { youtube: 120, xiaohongshu: 120, ...current.checkIntervalSec, ...incoming.settings.checkIntervalSec },
+        checkIntervalSec: { youtube: 120, xiaohongshu: 120, douyu: 60, huya: 60, ...current.checkIntervalSec, ...incoming.settings.checkIntervalSec },
         mail: { ...current.mail, ...incoming.settings.mail } as AppSettings['mail'],
       };
       delete (merged as unknown as Record<string, unknown>).xiaohongshuCookie;
       delete (merged as unknown as Record<string, unknown>).youtubeCookie;
+      delete (merged as unknown as Record<string, unknown>).douyuCookie;
+      delete (merged as unknown as Record<string, unknown>).huyaCookie;
       validateSettings(merged);
       services.settings.save(merged);
       appliedSettings = true;
@@ -291,7 +307,7 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services): 
       const existing = new Map(services.rooms.list().map((r) => [`${r.platform}|${r.url}`, r]));
       try {
         for (const item of incoming.rooms) {
-          if (!item || typeof item.url !== 'string' || (item.platform !== 'bilibili' && item.platform !== 'douyin' && item.platform !== 'xiaohongshu' && item.platform !== 'youtube')) continue;
+          if (!item || typeof item.url !== 'string' || !isPlatform(item.platform)) continue;
           const policy = validateRoomPolicy({ ...item });
           // 旧版备份可能仅订阅邮件；新版将其并入开播提醒，废弃位不再保留为开启状态。
           if (policy.liveEmailNotificationEnabled === true) policy.liveNotificationEnabled = true;

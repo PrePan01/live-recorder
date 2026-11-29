@@ -14,6 +14,10 @@ export class DownloadSpeed {
     return bytes;
   }
 
+  reset(): void {
+    this.samples.clear();
+  }
+
   private prune(now: number): void {
     for (const time of this.samples.keys()) {
       if (now - time >= 1000 || time > now) this.samples.delete(time);

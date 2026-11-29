@@ -1,10 +1,12 @@
 import { create } from './createStore';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { Room } from '../types/room';
+import type { VideoAudioSettings } from '../components/video/types';
 
 export const STORAGE_KEY = 'lr-wall-store';
 
 export type WallGrid = '2x2' | '3x3' | '3x1';
+export const DEFAULT_WALL_AUDIO: VideoAudioSettings = { muted: false, volume: 1 };
 
 export interface WallLayout {
   columns: number;
@@ -87,8 +89,14 @@ export function applyAddRooms(
   return { nextIds, added, dropped };
 }
 
+function filterRoomAudio(audio: Record<string, VideoAudioSettings>, slots: (string | null)[]) {
+  return Object.fromEntries(Object.entries(audio).filter(([roomId]) => slots.includes(roomId)));
+}
+
 interface WallState {
   roomIds: (string | null)[];
+  roomAudio: Record<string, VideoAudioSettings>;
+  setRoomAudio: (roomId: string, audio: VideoAudioSettings) => void;
   grid: WallGrid;
   setGrid: (grid: WallGrid) => void;
   addRooms: (batch: string[]) => AddRoomsResult;
@@ -108,13 +116,19 @@ export const useWallStore = create<WallState>()(
   persist(
     (set, get) => ({
       roomIds: [],
+      roomAudio: {},
       grid: '2x2',
-      setGrid: (grid) => set((s) => ({
-        grid,
+      setRoomAudio: (roomId, audio) => set((s) => {
+        const current = s.roomAudio[roomId] ?? DEFAULT_WALL_AUDIO;
+        if (!s.roomIds.includes(roomId) || (current.muted === audio.muted && current.volume === audio.volume)) return s;
+        return { roomAudio: { ...s.roomAudio, [roomId]: audio } };
+      }),
+      setGrid: (grid) => set((s) => {
         // 缩容不能留下越界的播放器，因此只保留前 capacity 个物理槽位（含刻意的空位）；
         // 目标布局不允许重复时顺带去掉重复项，例如 3x1 -> 2x2。
-        roomIds: applyGridLayout(s.roomIds, grid),
-      })),
+        const roomIds = applyGridLayout(s.roomIds, grid);
+        return { grid, roomIds, roomAudio: filterRoomAudio(s.roomAudio, roomIds) };
+      }),
       swapSlots: (from, to) => {
         set((s) => {
           const capacity = Math.max(getWallCapacity(s.grid), s.roomIds.length);
@@ -156,7 +170,7 @@ export const useWallStore = create<WallState>()(
           if (!Number.isInteger(slot) || slot < 0 || slot >= s.roomIds.length || s.roomIds[slot] == null) return s;
           const roomIds = [...s.roomIds];
           roomIds[slot] = null;
-          return { roomIds };
+          return { roomIds, roomAudio: filterRoomAudio(s.roomAudio, roomIds) };
         });
       },
       reconcile: (rooms) => {
@@ -165,14 +179,14 @@ export const useWallStore = create<WallState>()(
           const valid = new Set(rooms.filter((r) => r.enabled).map((r) => r.id));
           const next = s.roomIds.map((id) => id !== null && valid.has(id) ? id : null);
           if (next.every((id, index) => id === s.roomIds[index])) return s;
-          return { roomIds: next };
+          return { roomIds: next, roomAudio: filterRoomAudio(s.roomAudio, next) };
         });
       },
     }),
     {
       name: STORAGE_KEY,
       storage: createJSONStorage(() => localStorage),
-      partialize: (s) => ({ roomIds: s.roomIds, grid: s.grid }),
+      partialize: (s) => ({ roomIds: s.roomIds, grid: s.grid, roomAudio: s.roomAudio }),
     },
   ),
 );

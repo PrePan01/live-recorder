@@ -17,6 +17,29 @@ function setup() {
   return { services, app };
 }
 describe("settings redesign API", () => {
+  it("defaults older settings to 1080p and persists each wall recording quality independently", async () => {
+    const { services, app } = setup();
+    try {
+      const settings = services.settings.load()!;
+      delete settings.wallRecordingQuality;
+      services.settings.save(settings);
+      const url = "/api/v1/settings";
+      const current = await app.inject({ url, headers });
+      expect(current.json().settings.wallRecordingQuality).toBe("1080p");
+      for (const wallRecordingQuality of ["720p", "1080p", "1440p", "4k"]) {
+        const result = await app.inject({ method: "PUT", url, headers, payload: { wallRecordingQuality } });
+        expect(result.statusCode).toBe(200);
+        expect(result.json().settings).toMatchObject({ quality: settings.quality, wallRecordingQuality });
+        expect(services.settings.load()?.wallRecordingQuality).toBe(wallRecordingQuality);
+      }
+      const invalid = await app.inject({ method: "PUT", url, headers, payload: { wallRecordingQuality: "540p" } });
+      expect(invalid.statusCode).toBe(422);
+      expect(services.settings.load()?.wallRecordingQuality).toBe("4k");
+    } finally {
+      await app.close();
+    }
+  });
+
   it("accepts 1–3600 seconds for every platform and rejects invalid writes atomically", async () => {
     const { services, app } = setup();
     try {
@@ -83,6 +106,7 @@ describe("settings redesign API", () => {
     expect(res.statusCode).toBe(200);
     const { defaults } = res.json();
     expect(defaults.settings.theme).toBe(DEFAULT_SETTINGS.theme);
+    expect(defaults.settings.wallRecordingQuality).toBe("1080p");
     expect(defaults.settings.checkIntervalSec).toEqual(
       DEFAULT_SETTINGS.checkIntervalSec,
     );

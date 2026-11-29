@@ -77,7 +77,7 @@ function RecordingStatusTag({ count }: { count: number | undefined }) {
     try {
       const result = await stopAllRecordings();
       if (result.failed.length) {
-        setError(`${result.failed.length} 个直播间停止失败，请重试。`);
+        setError(`${result.failed.length} 个录制任务停止失败，请重试。`);
       } else {
         setOpen(false);
       }

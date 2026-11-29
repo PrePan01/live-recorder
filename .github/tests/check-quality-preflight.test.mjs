@@ -34,7 +34,7 @@ test('release PR rejects missing release notes before installing any dependencie
   const result = qualityFixture({ releasePr: true });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Missing release notes for 1\.5\.3/);
-  assert(!result.stdout.includes('npm --prefix'));
+  assert(!result.stdout.includes('[quality] npm '));
 });
 
 test('release PR accepts matching notes and rejects inconsistent manifest versions', () => {
@@ -49,14 +49,14 @@ test('shared quality still rejects inconsistent manifest versions', () => {
   const result = qualityFixture({ frontendVersion: '1.5.4', notes: true });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Expected every manifest to use version 1\.5\.3/);
-  assert(!result.stdout.includes('npm --prefix'));
+  assert(!result.stdout.includes('[quality] npm '));
 });
 
 test('main PR and post-merge quality do not require release notes', () => {
   for (const notes of [false, true]) {
     const result = qualityFixture({ notes });
     assert.equal(result.status, 1); // npm 被禁用，预检本身已通过。
-    assert.match(result.stdout, /npm --prefix backend ci --include=dev/);
+    assert.match(result.stdout, /\[quality\] npm ci --include=dev/);
     assert.match(result.stderr, /npm.*ENOENT/);
     assert(!result.stdout.includes('scripts/check-release-notes.mjs'));
     assert(!result.stderr.includes('Missing release notes'));

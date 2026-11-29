@@ -1,6 +1,6 @@
 import { normalizeNotifications, validateNotifications } from './notifications.js';
 import { AppError } from '../types/error.js';
-import type { AppSettings } from '../types/settings.js';
+import { isWallRecordingQuality, type AppSettings } from '../types/settings.js';
 import path from 'node:path';
 import { CHECK_INTERVAL_MIN_SEC, CHECK_INTERVAL_MAX_SEC } from './check-guard.js';
 import { validatePipelineConfig } from './pipeline.js';
@@ -26,6 +26,9 @@ export function validateSettings(input: unknown): AppSettings {
   }
   if (s.quality !== undefined && s.quality !== 'original' && s.quality !== '1080p' && s.quality !== '720p' && s.quality !== '540p' && s.quality !== '360p') {
     throw new AppError('CONFIG_INVALID', 'quality 仅支持 original / 1080p / 720p / 540p / 360p');
+  }
+  if (s.wallRecordingQuality !== undefined && !isWallRecordingQuality(s.wallRecordingQuality)) {
+    throw new AppError('CONFIG_INVALID', '直播墙录制清晰度仅支持 720p、1080p、1440p 和 4K');
   }
   if (s.autoRecord !== undefined && typeof s.autoRecord !== 'boolean') {
     throw new AppError('CONFIG_INVALID', 'autoRecord 必须为布尔值');
@@ -53,7 +56,7 @@ export function validateSettings(input: unknown): AppSettings {
     typeof value === 'number' && Number.isSafeInteger(value) &&
     value >= CHECK_INTERVAL_MIN_SEC && value <= CHECK_INTERVAL_MAX_SEC;
   if (!ci || ![ci.default, ci.bilibili, ci.douyin].every(validInterval) ||
-      [ci.youtube, ci.xiaohongshu].some(value => value !== undefined && !validInterval(value))) {
+      [ci.youtube, ci.xiaohongshu, ci.douyu, ci.huya].some(value => value !== undefined && !validInterval(value))) {
     throw new AppError('CONFIG_INVALID', `检测间隔需为 ${CHECK_INTERVAL_MIN_SEC}~${CHECK_INTERVAL_MAX_SEC} 秒的整数`);
   }
   const r = s.retry;

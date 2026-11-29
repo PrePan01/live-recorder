@@ -6,6 +6,8 @@ import { defaultMessageFor, AppError, httpStatusFor } from '../types/error.js';
 import type { Services } from '../core/services.js';
 import { registerRoomRoutes } from './routes/rooms.js';
 import { registerRecordingRoutes } from './routes/recordings.js';
+import { registerWallRecordingRoutes } from './routes/wall-recordings.js';
+import { WallRecorder } from '../recorder/wall-recording.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerClipQueueRoutes } from './routes/clip-queue.js';
 import { registerSettingsRoutes } from './routes/settings.js';
@@ -55,6 +57,9 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   const sse = new SSEBroadcaster();
   const preview = new PreviewManager(services);
   services.manager.preview = preview;
+  const wallRecorder = new WallRecorder(services, preview);
+  services.manager.wallRecorder = wallRecorder;
+  void wallRecorder.recover().catch(() => {});
   // 最后一个预览客户端断开时，停止该房间的 preview-only 拉流（#163）。
   preview.onRoomEmpty = (roomId) => {
     void services.manager.stopPreviewStream(roomId).catch(() => undefined);
@@ -159,6 +164,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   registerNativeBrowserRoutes(app, 'douyin', services.douyinNative);
   registerRoomRoutes(app, services);
   registerRecordingRoutes(app, services);
+  registerWallRecordingRoutes(app, wallRecorder);
   registerClipQueueRoutes(app, services);
   registerTaskRoutes(app, services);
   registerSettingsRoutes(app, services);
@@ -189,6 +195,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
     services.notifier.stop();
     await services.qmsg.dispose();
     ws.dispose();
+    await wallRecorder.shutdown();
     preview.closeAll(1001);
   });
   app.addHook('onClose', async () => {

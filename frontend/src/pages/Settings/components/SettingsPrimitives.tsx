@@ -122,6 +122,10 @@ const OPTIONS: Record<string, Array<{ value: string; label: string }>> = {
       label: value,
     })),
   ],
+  "wall-recording-quality": [
+    ...["720p", "1080p", "1440p"].map((value) => ({ value, label: value })),
+    { value: "4k", label: "4K" },
+  ],
   "encoding-mode": [
     { value: "auto", label: "自动（硬件优先）" },
     { value: "software", label: "仅软件" },

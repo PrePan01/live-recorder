@@ -12,13 +12,20 @@ export interface IntegrityCheckDetail {
   detail: string;
 }
 
-export async function checkFileIntegrityDetailed(
+export const TEMPORARILY_UNREADABLE_RECORDING = "录像文件暂不可访问，请检查存储设备与读取权限后重试";
+
+type MediaProbeResult<T> =
+  | { outcome: "ok"; data: T }
+  | { outcome: "failed" | "unverifiable"; detail: string };
+
+export function probeMediaFile<T>(
   filePath: string,
+  selection: string[],
   timeoutMs = FFPROBE_TIMEOUT_MS,
-): Promise<IntegrityCheckDetail> {
+): Promise<MediaProbeResult<T>> {
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (result: IntegrityCheckDetail) => {
+    const finish = (result: MediaProbeResult<T>) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -29,8 +36,7 @@ export async function checkFileIntegrityDetailed(
       [
         "-v",
         "error",
-        "-show_entries",
-        "format=duration",
+        ...selection,
         "-of",
         "json",
         filePath,
@@ -64,7 +70,7 @@ export async function checkFileIntegrityDetailed(
         ) {
           finish({
             outcome: "unverifiable",
-            detail: "录像文件暂不可访问，请检查存储设备与读取权限后重试",
+            detail: TEMPORARILY_UNREADABLE_RECORDING,
           });
           return;
         }
@@ -74,7 +80,7 @@ export async function checkFileIntegrityDetailed(
         } catch {
           finish({
             outcome: "unverifiable",
-            detail: "录像文件暂不可访问，请检查存储设备与读取权限后重试",
+            detail: TEMPORARILY_UNREADABLE_RECORDING,
           });
           return;
         }
@@ -82,18 +88,26 @@ export async function checkFileIntegrityDetailed(
         return;
       }
       try {
-        const parsed = JSON.parse(out) as { format?: { duration?: string } };
-        const duration = Number(parsed.format?.duration ?? 0);
-        finish(
-          Number.isFinite(duration) && duration > 0
-            ? { outcome: "ok", detail: "" }
-            : { outcome: "failed", detail: "时长为 0" },
-        );
+        finish({ outcome: "ok", data: JSON.parse(out) as T });
       } catch {
         finish({ outcome: "failed", detail: "无法解析媒体信息" });
       }
     });
   });
+}
+
+export async function checkFileIntegrityDetailed(
+  filePath: string,
+  timeoutMs = FFPROBE_TIMEOUT_MS,
+): Promise<IntegrityCheckDetail> {
+  const result = await probeMediaFile<{ format?: { duration?: string } }>(
+    filePath, ["-show_entries", "format=duration"], timeoutMs,
+  );
+  if (result.outcome !== "ok") return result;
+  const duration = Number(result.data?.format?.duration ?? 0);
+  return Number.isFinite(duration) && duration > 0
+    ? { outcome: "ok", detail: "" }
+    : { outcome: "failed", detail: "时长为 0" };
 }
 
 /** Legacy callers share the same classification and timeout semantics. */

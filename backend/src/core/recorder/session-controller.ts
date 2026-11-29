@@ -219,15 +219,6 @@ export class RecordingSessions {
     return [...this.active.keys()];
   }
 
-  recordingDownloadBytesPerSecond(): number {
-    const now = this.services.clock.now();
-    let speed = 0;
-    for (const session of this.active.values()) {
-      speed += session.downloadSpeed.bytesPerSecond(now);
-    }
-    return speed;
-  }
-
   recordingMediaNow(roomId: string, recordingId: string): number | null {
     const session = this.active.get(roomId);
     if (

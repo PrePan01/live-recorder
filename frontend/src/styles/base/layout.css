@@ -159,6 +159,10 @@
   padding: clamp(12px, 2vw, 24px);
 }
 
+.lr-app-content__inner:has(> :is(.lr-monitor-page, .lr-rooms-page)) {
+  overflow-x: clip;
+}
+
 .lr-app-footer {
   border-top: 3px solid var(--lr-ink);
   background: var(--lr-surface) !important;

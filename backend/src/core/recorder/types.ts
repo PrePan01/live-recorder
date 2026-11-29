@@ -91,6 +91,7 @@ export interface ActiveSession {
 export interface PreviewSession {
   streamSessionId?: string;
   engine: import("../../recorder/engine.js").RecordingEngine;
+  downloadSpeed: DownloadSpeed;
   /** The actual quality of this already-open upstream stream. */
   actualQuality: string;
   input?: import("../../platform/adapter.js").StreamUrlResult;

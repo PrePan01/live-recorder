@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { openDatabase } from '../../src/db/connection.ts';
+import { openDatabase } from '../../src/db/connection.js';
 import {
   currentSchemaVersion,
   ensureCriticalColumns,
   runMigrations,
-} from '../../src/db/migrations/index.ts';
-import { RecordingRepository } from '../../src/db/repositories/recording.repo.ts';
+} from '../../src/db/migrations/index.js';
+import { RecordingRepository } from '../../src/db/repositories/recording.repo.js';
 
 /**
  * P0 事故复刻（rec_01M3NY370…「no such column: gap_count」）：
@@ -62,7 +62,7 @@ describe('迁移 43 条件补列（gap_count 缺列事故修复）', () => {
     // ① 迁移 43 条件补列
     expect(runMigrations(db)).toBe(1);
     expect(hasGapCount(db)).toBe(true);
-    expect(currentSchemaVersion(db)).toBe(57);
+    expect(currentSchemaVersion(db)).toBe(60);
     // 幂等：再跑不补不报
     expect(runMigrations(db)).toBe(0);
 

@@ -15,6 +15,7 @@ export type ServerEvent =
   | { type: 'recording:updated'; recording: Recording }
   | { type: 'pipeline:updated'; pipeline: { run: PipelineRun; artifacts: PipelineArtifact[] } }
   | { type: 'recording:deleted'; recordingId: string }
+  | { type: 'wall-recording:updated'; task: import('../api/wallRecordings').WallTask }
   | { type: 'alert:created'; alert: Alert }
   | { type: 'alert:updated'; alert: Alert }
   | { type: 'settings:updated'; settings: Settings }
@@ -33,6 +34,7 @@ export const SSE_EVENT_NAMES = [
   'recording:updated',
   'pipeline:updated',
   'recording:deleted',
+  'wall-recording:updated',
   'alert:created',
   'alert:updated',
   'settings:updated',

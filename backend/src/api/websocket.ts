@@ -163,10 +163,19 @@ class FlvInitExtractor {
 
 /** 预览会话上限：最多 4 个活跃预览会话（按房间计数）。 */
 export const PREVIEW_MAX_SESSIONS = 4;
+export const WALL_PREVIEW_MAX_SESSIONS = 9;
+
+interface MediaSubscriber {
+  ready?(): boolean;
+  frame(chunk: Buffer): boolean;
+  reset(): void;
+}
 
 export class PreviewManager {
   private progressClients = new WeakSet<WebSocket>();
   private replacementClients = new WeakSet<WebSocket>();
+  private wallClients = new WeakSet<WebSocket>();
+  private mediaSubscribers = new Map<string, Map<MediaSubscriber, boolean>>();
   private rooms = new Map<string, PreviewRoom>();
   private emptyRoomTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 某房间最后一个预览客户端断开时回调（用于停止 preview-only 拉流）。 */
@@ -175,13 +184,48 @@ export class PreviewManager {
   constructor(private services: Services, private maxSessions = PREVIEW_MAX_SESSIONS) {}
 
   /** 会话=房间：每个被预览的房间算一个会话（同一房间多个 socket 共享一个会话）。 */
-  canAccept(roomId?: string): boolean {
-    // 同一房间重连不新增会话，即使已达总上限也必须允许，否则重开预览会永久收到 4003。
-    return (roomId !== undefined && this.hasClients(roomId)) || this.activeCount < this.maxSessions;
+  canAccept(roomId?: string, wall = false): boolean {
+    let count = 0;
+    for (const [id, room] of this.rooms) {
+      if (![...room.sockets.keys()].some(ws => this.wallClients.has(ws) === wall)) continue;
+      if (id === roomId) return true;
+      count++;
+    }
+    return count < (wall ? WALL_PREVIEW_MAX_SESSIONS : this.maxSessions);
   }
 
   hasClients(roomId: string): boolean {
-    return (this.rooms.get(roomId)?.sockets.size ?? 0) > 0;
+    return Boolean(this.rooms.get(roomId)?.sockets.size || this.mediaSubscribers.get(roomId)?.size);
+  }
+
+  subscribeMedia(roomId: string, subscriber: MediaSubscriber): () => void {
+    this.clearEmptyRoomTimer(roomId);
+    const room = this.roomFor(roomId);
+    const subscribers = this.mediaSubscribers.get(roomId) ?? new Map<MediaSubscriber, boolean>();
+    this.mediaSubscribers.set(roomId, subscribers);
+    subscribers.set(subscriber, false);
+    if (this.hasPlayableStart(room)) this.startMediaSubscriber(room, subscribers, subscriber);
+    return () => {
+      if (!subscribers.delete(subscriber)) return;
+      if (!subscribers.size) this.mediaSubscribers.delete(roomId);
+      if (!this.hasClients(roomId)) this.deferRoomEmpty(roomId);
+    };
+  }
+
+  private startMediaSubscriber(room: PreviewRoom, subscribers: Map<MediaSubscriber, boolean>, subscriber: MediaSubscriber): void {
+    if (subscriber.ready?.() === false) return;
+    const accepted = subscriber.frame(Buffer.concat([room.header!, ...room.tail, room.pendingTags]));
+    subscribers.set(subscriber, accepted);
+    if (!accepted) subscriber.reset();
+  }
+
+  private resetMediaSubscribers(roomId: string): void {
+    const subscribers = this.mediaSubscribers.get(roomId);
+    if (!subscribers) return;
+    for (const [subscriber, streaming] of subscribers) {
+      subscribers.set(subscriber, false);
+      if (streaming) subscriber.reset();
+    }
   }
 
   private roomFor(roomId: string): PreviewRoom {
@@ -196,13 +240,14 @@ export class PreviewManager {
     return room;
   }
 
-  addClient(roomId: string, ws: WebSocket, progress = false, replacement = false): void {
+  addClient(roomId: string, ws: WebSocket, progress = false, replacement = false, wall = false): void {
     this.clearEmptyRoomTimer(roomId);
     const room = this.roomFor(roomId);
     room.sockets.set(ws, 'waiting');
+    if (wall) this.wallClients.add(ws);
     ws.on('close', () => {
       room.sockets.delete(ws);
-      if (this.rooms.get(roomId) === room && room.sockets.size === 0) this.deferRoomEmpty(roomId);
+      if (this.rooms.get(roomId) === room && !this.hasClients(roomId)) this.deferRoomEmpty(roomId);
     });
     if (progress) {
       this.progressClients.add(ws);
@@ -240,7 +285,7 @@ export class PreviewManager {
       this.emptyRoomTimers.delete(roomId);
       // 新客户端可能在旧 socket close 后立即连入；只有宽限期结束时仍无人观看
       // 才停止 preview-only 上游流。
-      if ((this.rooms.get(roomId)?.sockets.size ?? 0) === 0)
+      if (!this.hasClients(roomId))
         this.onRoomEmpty?.(roomId);
     }, PREVIEW_IDLE_GRACE_MS);
     this.emptyRoomTimers.set(roomId, timer);
@@ -265,6 +310,16 @@ export class PreviewManager {
     const liveChunk = room.extractor.rawStart ?? chunk;
     room.extractor.rawStart = null;
     const ready = this.hasPlayableStart(room);
+    const subscribers = this.mediaSubscribers.get(roomId);
+    if (subscribers) {
+      for (const [subscriber, streaming] of subscribers) {
+        if (!streaming && ready) this.startMediaSubscriber(room, subscribers, subscriber);
+        else if ((streaming || raw) && !subscriber.frame(liveChunk)) {
+          subscribers.set(subscriber, false);
+          subscriber.reset();
+        } else if (raw) subscribers.set(subscriber, true);
+      }
+    }
     let tail: Buffer | undefined;
     for (const [ws, state] of room.sockets) {
       if (ws.readyState !== WebSocket.OPEN) continue;
@@ -401,6 +456,7 @@ export class PreviewManager {
       if (previous) {
         this.clearTail(room);
         this.switchStreamingClients(room);
+        this.resetMediaSubscribers(roomId);
         console.log(`[preview] configuration-changed room=…${roomId.slice(-6)} type=${tag[0]}`);
       }
     }
@@ -409,6 +465,7 @@ export class PreviewManager {
   /** 录制正常结束或断流：先下发 stream_end，再按对应关闭码收口。 */
   closeRoom(roomId: string, code: number, reason?: PreviewEndReason): void {
     this.clearEmptyRoomTimer(roomId);
+    this.resetMediaSubscribers(roomId);
     const room = this.rooms.get(roomId);
     if (!room) return;
     for (const ws of room.sockets.keys()) closePreviewSocket(ws, code, reason);
@@ -417,6 +474,7 @@ export class PreviewManager {
 
   /** 新录制/新分段开始：清空该房间流头初始化段与近期尾部，确保下一段流的 FLV init 被重新捕获（跨录制不残留旧头）。 */
   resetRoom(roomId: string): void {
+    this.resetMediaSubscribers(roomId);
     const room = this.rooms.get(roomId);
     if (!room) return;
     this.switchStreamingClients(room);
@@ -450,6 +508,8 @@ export class PreviewManager {
    * 必须主动 terminate（直播墙开着预览退出/重启卡住的根因）。
    */
   closeAll(code: number): void {
+    for (const roomId of this.mediaSubscribers.keys()) this.resetMediaSubscribers(roomId);
+    this.mediaSubscribers.clear();
     for (const roomId of [...this.rooms.keys()]) {
       this.clearEmptyRoomTimer(roomId);
       const room = this.rooms.get(roomId);
@@ -516,7 +576,8 @@ export function attachWebSocketUpgrade(services: Services, preview: PreviewManag
       ));
       return;
     }
-    if (!preview.canAccept(roomId)) {
+    const wall = url.searchParams.get('wall') === '1';
+    if (!preview.canAccept(roomId, wall)) {
       wss.handleUpgrade(req, socket, head, (ws) => ws.close(WS_CLOSE.LIMIT));
       return;
     }
@@ -525,6 +586,7 @@ export function attachWebSocketUpgrade(services: Services, preview: PreviewManag
         roomId, ws,
         url.searchParams.get('progress') === '1',
         url.searchParams.get('replacement') === '1',
+        wall,
       );
       // Register the watcher first. This also reactivates an on-demand preview
       // encoder when joining an existing recording or reconnecting after handoff.
