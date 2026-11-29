@@ -2,7 +2,6 @@ import type { Dispatch, SetStateAction } from "react";
 import type { ReactNode } from "react";
 import {
   Button,
-  Popconfirm,
   Popover,
   Progress,
   Space,
@@ -11,11 +10,8 @@ import {
   Typography,
 } from "antd";
 import {
-  PlayCircleOutlined,
-  DeleteOutlined,
   EditOutlined,
   ExperimentOutlined,
-  FolderOpenOutlined,
   InfoCircleOutlined,
 } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
@@ -23,7 +19,8 @@ import { ApiError } from "../../types/error";
 import { failurePrimaryText } from "../error/failureReason";
 import { describeError } from "../error/errorMap";
 import { formatBytes, formatDurationChineseMs, formatTime } from "../format";
-import { IntegrityTag, RecordingStateTag } from "../../components/StatusTags";
+import { IntegrityTag } from "../../components/StatusTags";
+import { RecordingActions, RecordingStatusCell } from "../../pages/History/components/RecordingTableCells";
 import { PlatformLogoTag } from "../../components/PlatformLogo";
 import { describeEndReason, isInterruptedEnd } from "./recordingEndReason";
 import { uploadPhaseLabel, uploadPhaseText } from "../upload/uploadProgress";
@@ -243,19 +240,7 @@ export function buildRecordingColumns(
               ) : null}
             </Space>
           ) : null;
-        return (
-          <Popover content={content} trigger={["hover", "focus"]}>
-            <span
-              tabIndex={0}
-              style={{
-                display: "inline-block",
-                cursor: content ? "help" : undefined,
-              }}
-            >
-              <RecordingStateTag state={s} />
-            </span>
-          </Popover>
-        );
+        return <RecordingStatusCell state={s} detail={content} />;
       },
     },
     {
@@ -441,39 +426,22 @@ export function buildRecordingColumns(
       width: 180,
       fixed: "right",
       render: (_, r) => (
-        <Space size={0} wrap>
-          {/*<Button
-            size="small"
-            type="link"
-            icon={<PlayCircleOutlined />}
-            disabled={r.state !== "completed" || !r.filePath}
-            onClick={async () => {
-              try {
-                await playRecording(r.id);
-              } catch (e) {
-                message.error(
-                  e instanceof ApiError && e.status === 404
-                    ? e.code === "RESOURCE_NOT_FOUND" ? "录像文件已删除或不可访问" : "播放接口不可用，请更新或重启本地服务"
-                    : e instanceof ApiError
-                      ? describeError(e.code, e.message, r.platform)
-                      : "无法打开系统默认播放器，请检查文件关联",
-                );
-              }
-            }}
-          >
-            播放
-          </Button>*/}
-          <Tooltip title="播放录像">
-            <Button
-              size="small"
-              type="link"
-              icon={<PlayCircleOutlined />}
-              disabled={r.state !== "completed" || !r.filePath}
-              onClick={() => deps.openDanmakuPlayer(r)}
-            >
-              播放
-            </Button>
-          </Tooltip>
+        <RecordingActions
+          playDisabled={r.state !== "completed" || !r.filePath}
+          directoryDisabled={!r.filePath}
+          deleteDisabled={!r.filePath || r.state === "recording" || r.state === "reconnecting"}
+          onPlay={() => deps.openDanmakuPlayer(r)}
+          onOpenDirectory={() =>
+            void openDirectory(r.id).catch((e) =>
+              message.error(e instanceof ApiError ? describeError(e.code, e.message, r.platform) : "无法打开目录"),
+            )
+          }
+          onDelete={() =>
+            void removeRecording(r.id).catch((e) =>
+              message.error(e instanceof ApiError ? describeError(e.code, e.message, r.platform) : "删除失败"),
+            )
+          }
+        >
           <Button
             size="small"
             type="link"
@@ -494,50 +462,7 @@ export function buildRecordingColumns(
                 ? "处理已录部分"
                 : "管线"}
           </Button>
-          <Button
-            size="small"
-            type="link"
-            icon={<FolderOpenOutlined />}
-            disabled={!r.filePath}
-            onClick={() =>
-              void openDirectory(r.id).catch((e) =>
-                message.error(
-                  e instanceof ApiError
-                    ? describeError(e.code, e.message, r.platform)
-                    : "无法打开目录",
-                ),
-              )
-            }
-          >
-            目录
-          </Button>
-          <Popconfirm
-            title="删除将连带删除录制文件，且不可恢复。确定？"
-            onConfirm={() =>
-              void removeRecording(r.id).catch((e) =>
-                message.error(
-                  e instanceof ApiError
-                    ? describeError(e.code, e.message, r.platform)
-                    : "删除失败",
-                ),
-              )
-            }
-          >
-            <Button
-              size="small"
-              type="link"
-              danger
-              icon={<DeleteOutlined />}
-              disabled={
-                !r.filePath ||
-                r.state === "recording" ||
-                r.state === "reconnecting"
-              }
-            >
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
+        </RecordingActions>
       ),
     },
   ];

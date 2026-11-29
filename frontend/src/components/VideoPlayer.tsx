@@ -6,6 +6,7 @@ export type { VideoPlayerProps } from "./video/types";
 export default function VideoPlayer(props: VideoPlayerProps) {
   const {
     muted = true,
+    audioSettings,
     thumbnail = false,
     fill = false,
     aspectRatio,
@@ -90,7 +91,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
       <video
         ref={attachVideoRef}
         controls={!thumbnail}
-        muted={thumbnail || muted}
+        muted={thumbnail || (audioSettings ? true : muted)}
         playsInline
         autoPlay={!seek}
         className="lr-video-player__video"

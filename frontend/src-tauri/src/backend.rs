@@ -317,11 +317,15 @@ impl BackendManager {
     }
 
     fn stop_inner(&self) -> Result<(), String> {
+        let instance = self.instance.lock().map_err(|_| "实例锁不可用")?.clone();
         if let Some(child) = self.child.lock().map_err(|_| "进程管理锁不可用")?.take() {
+            if let Some(instance) = instance.as_ref().filter(|instance| instance.pid == child.id()) {
+                finish_wall_recording(instance);
+            }
             stop_child(child)?;
-        } else if let Some(instance) = self.instance.lock().map_err(|_| "实例锁不可用")?.as_ref()
-        {
+        } else if let Some(instance) = instance.as_ref() {
             if fetch_health(instance.port).is_some_and(|health| health_matches(instance, &health)) {
+                finish_wall_recording(instance);
                 stop_existing_pid(instance.pid)?;
             }
         }
@@ -852,6 +856,42 @@ pub fn fetch_health(port: u16) -> Option<Health> {
         service_status: Health,
     }
     resp.json::<Envelope>().ok().map(|body| body.service_status)
+}
+
+// Windows taskkill can bypass Node shutdown hooks. Give the active wall recording
+// its normal MP4 finalization before requesting process termination.
+fn finish_wall_recording(instance: &AppInstance) {
+    if !fetch_health(instance.port).is_some_and(|health| health_matches(instance, &health)) {
+        return;
+    }
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8))
+        .build()
+    else {
+        return;
+    };
+    #[derive(Deserialize)]
+    struct Current {
+        task: Option<WallTask>,
+    }
+    #[derive(Deserialize)]
+    struct WallTask {
+        id: String,
+        state: String,
+    }
+    let url = format!("http://{HOST}:{}/api/v1/wall-recordings", instance.port);
+    let result = client.get(format!("{url}/current")).timeout(Duration::from_millis(800)).send();
+    let Some(task) = result.ok().and_then(|response| response.json::<Current>().ok()).and_then(|body| body.task) else {
+        return;
+    };
+    if matches!(task.state.as_str(), "recording" | "saving")
+        && task.id.len() == 36
+        && task.id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    {
+        let _ = client.post(format!("{url}/{}/stop", task.id)).send();
+    }
 }
 
 fn ready_file_path() -> Option<PathBuf> {

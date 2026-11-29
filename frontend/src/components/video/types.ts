@@ -1,13 +1,23 @@
+import type { Platform } from "../../types/room";
+
+export interface VideoAudioSettings {
+  muted: boolean;
+  volume: number;
+}
+
 export interface VideoPlayerProps {
   roomId: string;
+  wall?: boolean;
   muted?: boolean;
+  audioSettings?: VideoAudioSettings;
+  onAudioSettingsChange?: (settings: VideoAudioSettings) => void;
   /** 观看弹窗记住上次手动设置的音量和静音状态。 */
   rememberAudio?: boolean;
   /** Hover cover: silent, no controls/retries, bounded buffers. */
   thumbnail?: boolean;
   onPreviewError?: () => void;
   /** 平台：douyin 无 Cookie 受限时加载超时给明确提示 */
-  platform?: "bilibili" | "douyin" | "xiaohongshu" | "youtube";
+  platform?: Platform;
   /** 竖屏墙：不写死宽高比，画面撑满容器高度并按真实比例显示。 */
   fill?: boolean;
   /** 直播墙窗口模式中供重复格子镜像主画面。 */

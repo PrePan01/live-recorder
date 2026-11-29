@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_WALL_AUDIO,
   applyAddRooms,
   applyGridLayout,
   getWallCapacity,
@@ -43,8 +44,19 @@ it('adds a room directly into the selected empty slot', () => {
 });
 
 afterEach(() => {
-  useWallStore.setState({ roomIds: [], grid: '2x2' });
+  useWallStore.setState({ roomIds: [], roomAudio: {}, grid: '2x2' });
   vi.restoreAllMocks();
+});
+
+it('defaults to audible and keeps audio settings until the last mirror is removed', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  useWallStore.setState({ roomIds: ['a', 'a'], grid: '3x1' });
+  expect(useWallStore.getState().roomAudio.a ?? DEFAULT_WALL_AUDIO).toEqual({ muted: false, volume: 1 });
+  useWallStore.getState().setRoomAudio('a', { muted: true, volume: 0.4 });
+  useWallStore.getState().removeSlot(0);
+  expect(useWallStore.getState().roomAudio.a).toEqual({ muted: true, volume: 0.4 });
+  useWallStore.getState().removeSlot(1);
+  expect(useWallStore.getState().roomAudio.a).toBeUndefined();
 });
 
 it('uses the selected grid capacity and removes off-grid rooms when reducing the layout', () => {

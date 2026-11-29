@@ -25,6 +25,12 @@ function vint(
   return { value, bytes, unknown };
 }
 
+export interface MatroskaMediaBlock {
+  type: "video" | "audio";
+  timestampMs: number;
+  bytes: Buffer;
+}
+
 export class MatroskaLiveParser {
   private storage = Buffer.allocUnsafe(64 * 1024);
   private pending = this.storage.subarray(0, 0);
@@ -41,10 +47,14 @@ export class MatroskaLiveParser {
   width = 0;
   height = 0;
   private videoTrack = 0;
+  private audioTrack = 0;
   private recordingClusters: Buffer[] = [];
   private recordingBytes = 0;
   recordingStartMs = 0;
-  constructor(private readonly retainRecordingBootstrap = false) {}
+  constructor(
+    private readonly retainRecordingBootstrap = false,
+    private readonly onMediaBlock?: (block: MatroskaMediaBlock) => void,
+  ) {}
   recordingBootstrap(): Buffer | null {
     return this.header && this.recordingClusters.length
       ? Buffer.concat([this.header, ...this.recordingClusters]) : null;
@@ -102,6 +112,7 @@ export class MatroskaLiveParser {
           i = start + length.value;
         }
         if (type === 1) this.videoTrack = number;
+        if (type === 2) this.audioTrack = number;
         this.readTracks(value);
       }
       if (id.value === 0xe0) this.readTracks(value);
@@ -175,12 +186,18 @@ export class MatroskaLiveParser {
             const track = vint(payload, at);
             if (track && track.value === this.videoTrack && len.value >= track.bytes + 3 && firstVideoKeyframe === undefined)
               firstVideoKeyframe = Boolean(payload[at + track.bytes + 2]! & 0x80);
-            if (track && len.value >= track.bytes + 3)
-              this.timestampMs = Math.max(
-                this.timestampMs,
-                clusterTime +
-                  payload.readInt16BE(at + track.bytes) * this.scale,
-              );
+            if (track && len.value >= track.bytes + 3) {
+              const timestampMs = clusterTime + payload.readInt16BE(at + track.bytes) * this.scale;
+              this.timestampMs = Math.max(this.timestampMs, timestampMs);
+              if (this.onMediaBlock) {
+                const type = track.value === this.videoTrack ? "video"
+                  : track.value === this.audioTrack ? "audio" : null;
+                // The wall muxer emits one raw frame or PCM packet per block.
+                if (type && !(payload[at + track.bytes + 2]! & 0x06)) {
+                  this.onMediaBlock({ type, timestampMs, bytes: payload.subarray(at + track.bytes + 3, at + len.value) });
+                }
+              }
+            }
           }
           this.timestampMs = Math.max(this.timestampMs, clusterTime);
           pos = at + len.value;

@@ -42,7 +42,10 @@ const EVENTS = mpegts.Events as unknown as Record<
 
 export function useVideoPlayback({
   roomId,
+  wall = false,
   muted = true,
+  audioSettings,
+  onAudioSettingsChange,
   rememberAudio = false,
   thumbnail = false,
   onPreviewError,
@@ -87,6 +90,8 @@ export function useVideoPlayback({
   const hasEverPlayedRef = useRef(false);
   const currentRoomIdRef = useRef(roomId);
   const audioPreferenceRef = useRef({ muted, volume: 1 });
+  const audioSettingsChangeRef = useRef(onAudioSettingsChange);
+  audioSettingsChangeRef.current = onAudioSettingsChange;
   const temporarilyMutedRef = useRef(false);
   const [state, setState] = useState<"loading" | "playing" | "ended" | "error">(
     "loading",
@@ -94,6 +99,15 @@ export function useVideoPlayback({
   const [errorMsg, setErrorMsg] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
   const [loadProgress, setLoadProgress] = useState(initialPreviewLoadProgress);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !audioSettings || thumbnail) return;
+    audioPreferenceRef.current = audioSettings;
+    if (video.volume !== audioSettings.volume) video.volume = audioSettings.volume;
+    if (!temporarilyMutedRef.current && video.muted !== audioSettings.muted)
+      video.muted = audioSettings.muted;
+  }, [audioSettings, thumbnail]);
 
   // 仅观看弹窗持久化；封面和直播墙的静音状态不覆盖观看偏好。
   useEffect(() => {
@@ -112,6 +126,7 @@ export function useVideoPlayback({
         };
         if (rememberAudio && !thumbnail)
           writePref(AUDIO_PREF_KEY, audioPreferenceRef.current);
+        if (!thumbnail) audioSettingsChangeRef.current?.(audioPreferenceRef.current);
       }
     };
     video.addEventListener("volumechange", rememberAudioPreference);
@@ -291,7 +306,7 @@ export function useVideoPlayback({
       const instance: mpegts.Player = mpegts.createPlayer(
         {
           type: "flv",
-          url: previewWsUrl(roomId),
+          url: previewWsUrl(roomId, wall),
           isLive: true,
           ...(thumbnail ? { hasAudio: false } : {}),
         },
@@ -414,6 +429,7 @@ export function useVideoPlayback({
     };
   }, [
     roomId,
+    wall,
     platform,
     reloadToken,
     isSeeking,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, DEFAULT_DISK_GUARD, DEFAULT_RETRY } from '../../src/config/defaults.ts';
-import { validateSettings } from '../../src/config/schema.ts';
-import { AppError, httpStatusFor } from '../../src/types/error.ts';
+import { DEFAULT_SETTINGS, DEFAULT_DISK_GUARD, DEFAULT_RETRY } from '../../src/config/defaults.js';
+import { validateSettings } from '../../src/config/schema.js';
+import { AppError, httpStatusFor } from '../../src/types/error.js';
 
 describe('config defaults', () => {
   it('matches frozen review defaults', () => {
@@ -11,7 +11,7 @@ describe('config defaults', () => {
     expect(DEFAULT_DISK_GUARD.minFreePercent).toBe(10);
     expect(DEFAULT_SETTINGS.maxConcurrentRecordings).toBe(2);
     expect(DEFAULT_SETTINGS.autoRecord).toBe(false);
-    expect(DEFAULT_SETTINGS.checkIntervalSec).toEqual({ default: 60, bilibili: 60, douyin: 120, youtube: 120, xiaohongshu: 120 });
+    expect(DEFAULT_SETTINGS.checkIntervalSec).toEqual({ default: 60, bilibili: 60, douyin: 120, youtube: 120, xiaohongshu: 120, douyu: 60, huya: 60 });
     expect(DEFAULT_SETTINGS.dedupeWindowMinutes).toBe(30);
   });
 

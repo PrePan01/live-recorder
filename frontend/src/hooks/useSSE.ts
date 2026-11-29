@@ -17,6 +17,8 @@ import { bridge, useBootStore } from '../stores/bootStore';
 import { useServiceStore } from '../stores/serviceStore';
 import { useRoomStore } from '../stores/roomStore';
 import { refreshStreamHealth, useStreamHealthStore } from '../stores/streamHealthStore';
+import { refreshWallTask } from '../stores/wallRecordingStore';
+import type { WallTask } from '../api/wallRecordings';
 
 const RECONNECT_DELAYS_MS = [5_000, 15_000, 45_000];
 
@@ -43,6 +45,8 @@ function toServerEvent(type: ServerEvent['type'], payload: Record<string, unknow
       };
     case 'recording:deleted':
       return { type, recordingId: (payload as { id: string }).id };
+    case 'wall-recording:updated':
+      return { type, task: payload as unknown as WallTask };
     case 'alert:created':
     case 'alert:updated':
       return { type, alert: payload as unknown as Alert };
@@ -116,6 +120,7 @@ export function useSSE() {
           useRoomStore.getState().fetchRooms(true),
           useServiceStore.getState().fetchStatus(),
           refreshStreamHealth(),
+          refreshWallTask().catch(() => undefined),
         ]).catch(() => undefined).finally(() => {
           if (disposed) return;
           applyingSnapshot = false;

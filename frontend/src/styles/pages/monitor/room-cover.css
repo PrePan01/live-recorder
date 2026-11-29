@@ -49,6 +49,21 @@
   opacity: 1;
 }
 
+.lr-room-cover__watch {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lr-room-cover__watch:focus-visible {
+  outline: 3px solid var(--lr-primary);
+  outline-offset: -3px;
+}
+
 .lr-room-cover__image,
 .lr-room-cover__backdrop {
   position: absolute;

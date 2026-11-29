@@ -15,6 +15,7 @@ import { SeekIndexWriter, endSeekWriter } from "../../storage/seek-index.js";
 import { AppError } from "../../types/error.js";
 import { ROOM_TITLE_VARIABLE } from "../../types/index.js";
 import type { AppSettings, ErrorObject, Room } from "../../types/index.js";
+import { DownloadSpeed } from "../download-speed.js";
 import type { Notifier } from "../notifier.js";
 import { type PerformanceTrace } from "../performance-diagnostics.js";
 import { writeFailure } from "../recording-failure.js";
@@ -33,6 +34,7 @@ const PREVIEW_STATUS_WAIT_MS = 1_000;
 interface PreviewControllerHost {
   readonly preview: PreviewSink | null;
   readonly active: Map<string, ActiveSession>;
+  hasWallRecordingSource(roomId: string): boolean;
   beginStartupTrace(
     kind: "preview_start" | "recording_start",
     room: Room,
@@ -378,6 +380,7 @@ export class PreviewController {
           ? { streamSessionId: stream.streamSessionId }
           : {}),
         engine,
+        downloadSpeed: new DownloadSpeed(),
         actualQuality: stream.actualQuality,
         input: stream,
         hasReceivedData: false,
@@ -389,10 +392,7 @@ export class PreviewController {
       };
       this.previewSessions.set(roomId, session);
       engine.setDownloadObserver?.((bytes) => {
-        session.recording?.session.downloadSpeed.add(
-          bytes,
-          this.services.clock.now(),
-        );
+        session.downloadSpeed.add(bytes, this.services.clock.now());
       });
       session.done = (async () => {
         let streamError: ErrorObject | null = null;
@@ -417,6 +417,8 @@ export class PreviewController {
                 }
               }
               session.lastDataAt = this.services.clock.now();
+              if (!engine.setDownloadObserver)
+                session.downloadSpeed.add(event.chunk.length, session.lastDataAt);
               if (!gotData) {
                 gotData = true;
                 this.previewStartupRetries.delete(roomId);
@@ -425,11 +427,6 @@ export class PreviewController {
               }
               const sharedRecording = session.recording;
               if (sharedRecording) {
-                if (!engine.setDownloadObserver)
-                  sharedRecording.session.downloadSpeed.add(
-                    event.chunk.length,
-                    this.services.clock.now(),
-                  );
                 try {
                   await this.appendSharedPreviewRecording(
                     sharedRecording,
@@ -870,6 +867,8 @@ export class PreviewController {
     }
 
     previewSession.engine.setRecordingActive?.(true);
+    // Keep the wall's existing samples when a room recording joins its upstream.
+    if (!this.host.hasWallRecordingSource(room.id)) previewSession.downloadSpeed.reset();
     previewSession.recording = sharedRecording;
     this.host.active.set(room.id, session);
     // 弹幕采集随录制启动（异步起、失败只降级弹幕自身，不阻塞录制路径）。

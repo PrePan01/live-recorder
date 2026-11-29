@@ -13,6 +13,7 @@ import mpegts from "mpegts.js";
 import { recordingFileUrl } from "../../api/recordings";
 import { fetchRecordingPosition } from "../../api/recordings";
 import { FilePlaybackClock } from "../../utils/player/filePlaybackClock";
+import { NativePlaybackSeek } from "../../utils/player/nativePlaybackSeek";
 import {
   createRecordingMarker,
   deleteRecordingMarker,
@@ -31,6 +32,8 @@ import { ApiError } from "../../types/error";
 import { describeError } from "../../utils/error/errorMap";
 import { DanmakuLayer } from "./DanmakuLayer";
 import { useDanmakuListModal, useDanmakuListVisibility } from "./DanmakuListModalLayout";
+import { topModalDialog } from "../../utils/foregroundDialog";
+import { isReplayAltShortcut } from "../../utils/keyboardShortcuts";
 import RecordingTrack from "../RecordingTrack";
 import { MarkerNavPanel } from "../MarkerNavPanel";
 import DanmakuSettings from "./DanmakuSettings";
@@ -42,6 +45,8 @@ import {
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
 import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
+
+const replayKeyboardActive = () => topModalDialog()?.classList.contains("lr-danmaku-player-modal") ?? false;
 
 const PLAYBACK_RATES = Array.from({ length: 11 }, (_, index) => {
   const value = 0.5 + index * 0.25;
@@ -86,11 +91,16 @@ export function DanmakuPlayerModal({
   const exportBusyRef = useRef(false);
   const previewEnd = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const nativeSeekRef = useRef<NativePlaybackSeek | null>(null);
+  const [nativeSeeking, setNativeSeeking] = useState(false);
   const playbackPrefsRef = useRef({ volume: 1, muted: false, rate: 1 });
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(
     null,
   );
   const attachVideo = useCallback((element: HTMLVideoElement | null) => {
+    nativeSeekRef.current?.dispose();
+    nativeSeekRef.current = null;
+    setNativeSeeking(false);
     if (element) {
       element.volume = playbackPrefsRef.current.volume;
       element.muted = playbackPrefsRef.current.muted;
@@ -137,6 +147,8 @@ export function DanmakuPlayerModal({
   >(null);
   const failed = playbackError !== null;
   const reportPlaybackError = useCallback(() => {
+    nativeSeekRef.current?.dispose();
+    setNativeSeeking(false);
     setPlaybackError((error) => error ?? "checking");
     setPlaying(false);
   }, []);
@@ -158,7 +170,7 @@ export function DanmakuPlayerModal({
     recordingFileUrl(recordingId) +
     (compatiblePlayback
       ? `?second=${playbackStart}&generation=${playbackGeneration}`
-      : "");
+      : isNative ? "?playback=mp4" : "");
 
   useEffect(() => {
     if (playbackError !== "checking") return;
@@ -184,6 +196,7 @@ export function DanmakuPlayerModal({
     if (compatiblePlayback) return fileClockRef.current.read(video);
     return video &&
       video.readyState >= 2 &&
+      !nativeSeekRef.current?.busy &&
       !video.seeking &&
       Number.isFinite(video.currentTime)
       ? video.currentTime
@@ -334,19 +347,42 @@ export function DanmakuPlayerModal({
       )
         return;
       const target = Math.max(0, Math.min(mediaDuration, second));
+      setCurrent(target);
+      if (isNative) {
+        if (!nativeSeekRef.current?.busy) {
+          // Retire the old danmaku window once per burst; fetch only the
+          // position actually reached by the final seek.
+          ++loadSeqRef.current;
+          loadAbortRef.current?.abort();
+          loadingRef.current = false;
+          setMessages([]);
+          setGaps([]);
+          setSeekTick((tick) => tick + 1);
+        }
+        nativeSeekRef.current ??= new NativePlaybackSeek(video, (timedOut) => {
+          setNativeSeeking(false);
+          if (timedOut) message.warning("录像定位超时，可以再次拖动重试");
+          if (!video.seeking && video.readyState >= 2) {
+            setCurrent(video.currentTime);
+            void reload(video.currentTime * 1000);
+          }
+        });
+        setNativeSeeking(true);
+        nativeSeekRef.current.request(target);
+        return;
+      }
       if (compatiblePlayback) {
         setPlaybackStart(target);
         setPlaybackGeneration(fileClockRef.current.begin(target));
         setPlaybackReady(false);
         autoplayAttemptedRef.current = !(play ?? !video.paused);
       } else video.currentTime = target;
-      setCurrent(target);
       setMessages([]);
       setGaps([]);
       setSeekTick((tick) => tick + 1);
       void reload(target * 1000);
     },
-    [duration, failed, reload, compatiblePlayback],
+    [duration, failed, reload, compatiblePlayback, isNative, message],
   );
 
   const [selectingRange, setSelectingRange] = useState(false);
@@ -368,7 +404,7 @@ export function DanmakuPlayerModal({
     if (second == null || failed) throw new Error("画面尚未就绪");
     return second;
   }, [failed, readPosition]);
-  const positionUnavailable = compatiblePlayback && !playbackReady;
+  const positionUnavailable = nativeSeeking || (compatiblePlayback && !playbackReady);
   const screenshot = useVideoScreenshot(
     videoElement,
     !failed && !positionUnavailable,
@@ -446,27 +482,18 @@ export function DanmakuPlayerModal({
       .then((second) => addLabel(`标记 ${index}`, second))
       .catch(() => undefined);
   }, [markers, addLabel, getPosition, failed, message]);
+  const markSegment = marking.mark;
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (
-        failed ||
-        duration <= 0 ||
-        e.repeat ||
-        !e.altKey ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.code !== "KeyM" ||
-        (e.target as HTMLElement | null)?.closest(
-          "input,textarea,select,[contenteditable=true]",
-        )
-      )
-        return;
-      e.preventDefault();
-      quickAddLabel();
+    const keydown = (event: KeyboardEvent) => {
+      const action = event.code === "KeyP" ? markSegment :
+        event.code === "KeyM" && !failed && duration > 0 ? quickAddLabel : undefined;
+      if (!action || !isReplayAltShortcut(event) || !replayKeyboardActive()) return;
+      event.preventDefault();
+      void action();
     };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [quickAddLabel, failed, duration]);
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [quickAddLabel, markSegment, failed, duration]);
   useEffect(() => {
     setEditingRange(null);
     previewEnd.current = null;

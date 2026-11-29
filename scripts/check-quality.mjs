@@ -11,7 +11,8 @@ const run = (command, args) => {
 try {
   // 先检查版本一致性；发布说明仅在目标为 release 的 PR 中预检。
   run(process.execPath, ['scripts/check-release-version.mjs']);
-  // 签名测试需要先安装前端依赖中的 Tauri CLI。
+  // 发布流程测试使用根目录的七牛 SDK，签名测试使用前端的 Tauri CLI。
+  run(npm, ['ci', '--include=dev']);
   for (const project of ['backend', 'frontend']) run(npm, ['--prefix', project, 'ci', '--include=dev']);
   // 显式列出测试文件，避免不同系统的通配符行为不一致。
   run(process.execPath, ['--test', ...readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.test.mjs')).sort().map((name) => `scripts/${name}`)]);
