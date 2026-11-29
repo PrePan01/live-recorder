@@ -271,17 +271,27 @@ describe.skipIf(!hasMedia)('live wall recordings', () => {
       '-af', 'asetpts=PTS+1.5/TB', '-c:v', 'libx264', '-preset', 'ultrafast',
       '-threads:v', '1', '-g', '15', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1',
     ]);
+    const waitForSource = (connected: boolean) => vi.waitFor(async () => {
+      const response = await app.inject({ url: `${url}/current`, headers });
+      expect(response.json<{ task: WallTask }>().task.connectedRoomIds.includes(room.id)).toBe(connected);
+    }, { timeout: 4000 });
+    const captureSource = async (chunk: Buffer) => {
+      preview.broadcastFrame(room.id, chunk);
+      await waitForSource(true);
+      // The source's 1.5 s delay is relative to its first picture, not to
+      // delivery of the compressed burst or the start of FFmpeg probing.
+      await delay(2100);
+    };
     try {
       const red = source('red');
       const blue = source('blue');
       const { task } = (await app.inject({ method: 'POST', url, headers,
         payload: { grid: '2x2', slots: [room.id], revision: 0 } })).json<{ task: WallTask }>();
-      preview.broadcastFrame(room.id, red);
-      await delay(2800);
+      await captureSource(red);
       preview.closeRoom(room.id, 4004, 'stream_lost');
+      await waitForSource(false);
       await delay(650);
-      preview.broadcastFrame(room.id, blue);
-      await delay(2800);
+      await captureSource(blue);
       const { task: saved } = (await app.inject({ method: 'POST', url: `${url}/${task.id}/stop`, headers })).json<{ task: WallTask }>();
       expect(saved.state).toBe('completed');
       const frames = media(ffmpeg, [
@@ -291,17 +301,23 @@ describe.skipIf(!hasMedia)('live wall recordings', () => {
       const pcm = media(ffmpeg, [
         '-v', 'error', '-i', saved.filePath!, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1',
       ]);
-      const firstColor = (channel: number) => frames.findIndex((value, i) => i % 3 === channel && value > 150) / 90;
-      const firstAudioAfter = (time: number) => {
-        for (let i = Math.floor(time * 8000) * 2; i < pcm.length; i += 2) {
+      const firstColor = (channel: number) => Math.floor(frames.findIndex((value, i) => i % 3 === channel && value > 150) / 3) / 30;
+      const firstAudioBetween = (start: number, end: number) => {
+        const endByte = Math.min(pcm.length, Math.floor(end * 8000) * 2);
+        for (let i = Math.floor(start * 8000) * 2; i < endByte; i += 2) {
           if (Math.abs(pcm.readInt16LE(i)) > 500) return i / 16_000;
         }
-        return Infinity;
       };
-      for (const channel of [0, 2]) {
-        const video = firstColor(channel);
-        expect(video).toBeGreaterThan(0);
-        const lag = firstAudioAfter(video) - video;
+      const initialVideo = firstColor(0);
+      const reconnectedVideo = firstColor(2);
+      expect(initialVideo, 'initial red picture').toBeGreaterThanOrEqual(0);
+      expect(reconnectedVideo, 'reconnected blue picture').toBeGreaterThan(initialVideo);
+      for (const [phase, video, end] of [
+        ['start', initialVideo, reconnectedVideo], ['reconnect', reconnectedVideo, pcm.length / 16_000],
+      ] as const) {
+        const audio = firstAudioBetween(video, end);
+        expect(audio, `missing tone after ${phase}`).toBeDefined();
+        const lag = audio! - video;
         expect(lag).toBeGreaterThan(1.3);
         expect(lag).toBeLessThan(1.7);
       }
