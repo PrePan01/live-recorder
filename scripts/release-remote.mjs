@@ -149,6 +149,8 @@ export class ReleaseRemote {
     const manifest = JSON.parse(bytes);
     const names = ["macos-aarch64", "windows-x86_64"].map(key => manifest.platforms?.[key]?.filename);
     if (`v${manifest.version}` !== this.tag || names.some(name => !name)) throw new Error("Published manifest identity mismatch");
+    const feed = `Live.Recorder_${manifest.version}_appcast.xml`;
+    if (release.assets.some(asset => asset.name === feed)) names.push(feed);
     const files = {};
     for (const name of [...names, "latest.json", "releases.json"]) {
       const asset = release.assets.find(item => item.name === name);
@@ -226,7 +228,7 @@ export class ReleaseRemote {
       const needed = Object.keys(saved.files).filter(name => !existsSync(join(this.directory, name)));
       const regenerate = !["latest.json", "releases.json"].every(name => existsSync(join(this.directory, name)));
       for (const [platform, suffix] of [["macos", ".dmg"], ["windows", ".exe"]]) {
-        if (!regenerate && !needed.some(name => name.endsWith(suffix) || name.endsWith(`${suffix}.sig`))) continue;
+        if (!regenerate && !needed.some(name => name.endsWith(suffix) || name.endsWith(`${suffix}.sig`) || (platform === "macos" && name.endsWith("_appcast.xml")))) continue;
         const extracted = join(this.scratch, `build-${platform}`);
         mkdirSync(extracted, { recursive: true });
         await this.runAsync("gh", ["run", "download", String(saved.runId), "--repo", this.repo,

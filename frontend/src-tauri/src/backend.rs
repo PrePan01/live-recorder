@@ -316,6 +316,33 @@ impl BackendManager {
         self.stop_inner()
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn stop_for_update(&self) -> Result<Option<bool>, String> {
+        let _guard = self.lifecycle.lock().map_err(|_| "服务管理锁不可用")?;
+        let instance = self.instance.lock().map_err(|_| "实例锁不可用")?.clone();
+        if let Some(instance) = instance {
+            if fetch_health(instance.port).is_some_and(|h| health_matches(&instance, &h)) {
+                let response = reqwest::blocking::Client::builder()
+                    .no_proxy().redirect(reqwest::redirect::Policy::none())
+                    .timeout(Duration::from_secs(3)).build().map_err(|e| e.to_string())?
+                    .post(format!("{}/api/v1/service/prepare-update", instance.base_url))
+                    .send().and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+                #[derive(Deserialize)]
+                struct Reply { ready: bool }
+                if !response.json::<Reply>().map_err(|e| e.to_string())?.ready {
+                    return Ok(None);
+                }
+            } else if self.is_running() || pid_alive(instance.pid) {
+                return Err("无法确认录制状态".into());
+            }
+        } else if self.is_running() {
+            return Err("本地服务尚未就绪".into());
+        }
+        let was_running = self.desired_running.swap(false, Ordering::SeqCst);
+        self.stop_inner()?;
+        Ok(Some(was_running))
+    }
+
     fn stop_inner(&self) -> Result<(), String> {
         let instance = self.instance.lock().map_err(|_| "实例锁不可用")?.clone();
         if let Some(child) = self.child.lock().map_err(|_| "进程管理锁不可用")?.take() {

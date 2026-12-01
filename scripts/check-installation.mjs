@@ -13,6 +13,7 @@ import { repositoryRoot as root, readProjectJson } from './project-utils.mjs';
 import { createHash } from 'node:crypto';
 import { YTDLP_ASSETS, YTDLP_VERSION } from '../frontend/scripts/bundle-youtube.mjs';
 import { verifyOptimizedYoutubeRuntime } from '../frontend/scripts/optimize-youtube-runtime.mjs';
+import { signingPublicKey } from '../frontend/scripts/sparkle.mjs';
 import { detachDmg } from './dmg-cleanup.mjs';
 const release = path.join(root, 'release');
 const expected = readProjectJson('package.json').version;
@@ -66,6 +67,14 @@ try {
     mounted = true;
     const app = path.join(temporary, 'Live Recorder.app');
     run('codesign', ['--verify', '--deep', '--strict', app]);
+    if (process.env.SPARKLE_PRIVATE_KEY || process.env.SPARKLE_PUBLIC_KEY) {
+      const frameworks = path.join(app, 'Contents/Frameworks');
+      const bridge = path.join(frameworks, 'libLiveRecorderUpdater.dylib');
+      if (!existsSync(bridge) || !existsSync(path.join(frameworks, 'Sparkle.framework/Sparkle')))
+        throw new Error('Installed Sparkle framework or bridge missing');
+      const key = spawnSync('/usr/bin/plutil', ['-extract', 'SUPublicEDKey', 'raw', path.join(app, 'Contents/Info.plist')], { encoding: 'utf8' });
+      if (key.status !== 0 || key.stdout.trim() !== signingPublicKey()) throw new Error('Installed Sparkle key mismatch');
+    }
     resources = path.join(app, 'Contents', 'Resources');
   } else {
     throw new Error('installation validation supports macOS and Windows');

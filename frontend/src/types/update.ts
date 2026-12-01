@@ -1,4 +1,5 @@
 export interface UpdateState {
+  nativeMacUpdate?: boolean;
   revision: number;
   currentVersion: string;
   phase: 'idle' | 'available' | 'downloading' | 'ready';

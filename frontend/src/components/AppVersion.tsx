@@ -68,9 +68,19 @@ export default function AppVersion() {
     },
     [modal, message, recordingNames],
   );
+  useEffect(() => {
+    if (!state?.nativeMacUpdate) return;
+    let disposed = false;
+    const listener = import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<string>("update:waiting", ({ payload }) => {
+        if (!disposed) void message.info({ key: "update-waiting", content: payload, duration: 4 });
+      }),
+    );
+    return () => { disposed = true; void listener.then((off) => off()); };
+  }, [state?.nativeMacUpdate, message]);
   const previous = useRef(state?.phase);
   useEffect(() => {
-    if (previous.current === "downloading" && state?.phase === "ready")
+    if (!state?.nativeMacUpdate && previous.current === "downloading" && state?.phase === "ready")
       showInstall(state);
     previous.current = state?.phase;
   }, [state, showInstall]);
@@ -120,6 +130,10 @@ export default function AppVersion() {
     if (checking || dialogOpen.current) return;
     try {
       const latest = useUpdateStore.getState().state;
+      if (latest?.nativeMacUpdate && latest.update) {
+        await useUpdateStore.getState().install();
+        return;
+      }
       if (latest?.phase === "downloading") {
         void message.info(`正在下载安装包：${percent}%`);
         return;
@@ -133,7 +147,8 @@ export default function AppVersion() {
         return;
       }
       const result = await useUpdateStore.getState().check();
-      if (result?.update) showDownload(result);
+      if (result?.nativeMacUpdate && result.update) await useUpdateStore.getState().install();
+      else if (result?.update) showDownload(result);
       else void message.success("当前已是最新版本");
     } catch (error) {
       void message.error(String(error));
@@ -141,6 +156,8 @@ export default function AppVersion() {
   };
   const title = checking
     ? "正在检查更新…"
+    : state?.nativeMacUpdate && state.update
+      ? `发现新版本 ${state.update.version}，点击更新`
     : state?.phase === "downloading"
       ? `正在下载 ${percent}%`
       : state?.phase === "ready"
