@@ -55,6 +55,12 @@ describe('YouTube error buckets', () => {
     }
   });
 
+  it.each(["KeyError('INNERTUBE_CONTEXT')", "The page needs to be reloaded.", "invalid json"])(
+    "reports player extraction failures separately from network failures: %s", stderr => {
+      expect(youtubeError(stderr)).toMatchObject({ code: "PLATFORM_CHANGED", retryable: true });
+    },
+  );
+
   it('keeps network failures retryable and content verdicts non-retryable', () => {
     const network = youtubeError('ERROR: unable to download: Connection reset by peer');
     expect(network.code).toBe('NETWORK_UNAVAILABLE');

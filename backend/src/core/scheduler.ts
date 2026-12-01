@@ -650,6 +650,9 @@ export class Scheduler {
         this.services.rooms.setAvailableQualities(room.id, status.availableQualities ?? []);
       }
     }
+    if (room.platform === "youtube" && room.lastLiveStatus === "restricted" && status.status === "error") {
+      this.services.rooms.setLiveStatus(room.id, "unknown");
+    }
     if (status.status === "live" || status.status === "offline") {
       // 恢复清理：成功检测=该房计数清零，告警列表该条由 resolveRoomAlerts 隐藏留档。
       // 检测成功：计数清零、告警收声、平台退避解除（自愈回常频）。
@@ -677,7 +680,7 @@ export class Scheduler {
           source: "initial_live",
           lowerBoundAt: room.lastCheckedAt ?? room.createdAt,
         });
-      } else if (room.lastLiveStatus === "restricted" && !room.liveStartedAt) {
+      } else if ((room.lastLiveStatus === "restricted" || room.lastLiveStatus === "unknown") && !room.liveStartedAt) {
         // Authorization recovery confirms live, not the actual opening time.
         // Keep the observation unbounded and do not duplicate a known live cycle.
         this.services.liveEvents.record(room.id, checkedAt, {

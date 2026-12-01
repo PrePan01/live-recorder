@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildApp } from "../../src/api/server.js";
 import { buildServices } from "../../src/core/services.js";
+import { AppError } from "../../src/types/error.js";
 import { YOUTUBE_COOKIE_KEY } from "../../src/security/keys.js";
 
 describe("YouTube application integration", () => {
@@ -37,6 +38,22 @@ describe("YouTube application integration", () => {
       expect(retry).toHaveBeenCalledTimes(2);
     } finally { await app.close(); await rm(directory, { recursive: true, force: true }); }
   });
+  it("rechecks a previously restricted room and preserves the current player error", async () => {
+    const room = services.rooms.create({ platform: "youtube", url: "https://www.youtube.com/watch?v=abcdefghijk", displayName: "Creator" });
+    services.rooms.setLiveStatus(room.id, "restricted");
+    const adapter = services.adapterFor("youtube");
+    const error = new AppError("PLATFORM_CHANGED", "播放器信息解析失败", { retryable: true }).toObject();
+    vi.spyOn(adapter, "checkLiveStatus").mockResolvedValue({ status: "error", error });
+    await services.scheduler.triggerImmediateCheck(room.id);
+    expect(services.rooms.get(room.id)?.lastLiveStatus).toBe("unknown");
+    const { app } = buildApp(services);
+    try {
+      const result = await app.inject({ method: "POST", url: `/api/v1/rooms/${room.id}/start-recording`,
+        headers: { host: "127.0.0.1:43120" } });
+      expect(result.json().error).toMatchObject({ code: error.code, roomId: room.id });
+    } finally { await app.close(); }
+  });
+
   it("adds a canonical broadcast through the same room endpoint", async () => {
     const { app } = buildApp(services);
     const response = await app.inject({
