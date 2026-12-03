@@ -38,6 +38,7 @@ export type ErrorCode =
   | 'CONFIG_INVALID'
   | 'CONFIG_EXPORT_FAILED'
   | 'RECORDING_EMPTY'
+  | 'DANMAKU_EXPORT_FILE_EXISTS'
   | 'RECORDING_REMUX_FAILED';
 
 export interface ErrorObject {
@@ -143,6 +144,7 @@ export function httpStatusFor(code: ErrorCode): number {
     case 'CONCURRENT_LIMIT_REACHED':
     case 'RECORDING_NOT_AVAILABLE':
     case 'DIAGNOSTIC_CONFLICT':
+    case 'DANMAKU_EXPORT_FILE_EXISTS':
       return 409;
     case 'DIRECTORY_NOT_WRITABLE':
     case 'RECORDING_DIRECTORY_INVALID':

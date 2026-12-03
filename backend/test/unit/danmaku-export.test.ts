@@ -68,6 +68,30 @@ it('exports both UTF-8 files and uses a common numbered name without overwriting
   expect(await readdir(directory)).not.toContain('录像.ass');
 });
 
+it.each([
+  ['ass', '\\move('],
+  ['srt', '00:00:01,234'],
+  ['xml', '<d p="1.234000,1,25,16777215,0,0,0,2">首条 &amp; &lt;tag&gt; 😀</d>'],
+] as const)('exports only the selected %s to the requested filename', async (format, expected) => {
+  const { rec, directory } = await fixture(), store = await DanmakuStore.open(rec);
+  store.append(msg('late', 4000, '后续弹幕'));
+  store.append(msg('first', 1234, '首条 & <tag> 😀\u0000'));
+  store.append(msg('same', 1234, '同一时间'));
+  store.append(msg('end', 12000, '超出录像'));
+  store.append(msg('unmapped', null, '无时间'));
+  await store.close();
+  const fileName = '自定义.第2段';
+  const result = await exportDanmakuFiles(rec, { ...options, directory, fileName, format, overwrite: false });
+  expect(await readdir(directory)).toEqual([`${fileName}.${format}`]);
+  expect(result).toEqual({ path: path.join(directory, `${fileName}.${format}`), count: 3 });
+  const contents = await readFile(result.path, 'utf8');
+  expect(contents).toContain(expected);
+  expect(contents).not.toMatch(/超出录像|无时间/);
+  if (format === 'xml') {
+    expect(contents).toMatch(/^<\?xml[\s\S]*<i>\n[\s\S]*同一时间[\s\S]*后续弹幕[\s\S]*<\/i>\n$/);
+  }
+});
+
 it('rejects invalid directories and recordings without timed text without creating files', async () => {
   const { rec, directory } = await fixture();
   await expect(exportDanmakuFiles(rec, { ...options, directory: 'relative' })).rejects.toMatchObject({ code: 'RECORDING_DIRECTORY_INVALID' });

@@ -40,12 +40,28 @@ export async function fetchDanmaku(
   return data;
 }
 
-/** 导出整段录像的 ASS 滚动弹幕和 SRT 文字字幕。 */
+export const DANMAKU_EXPORT_FORMATS = ["ass", "srt", "xml"] as const;
+export type DanmakuExportFormat = (typeof DANMAKU_EXPORT_FORMATS)[number];
+
+export interface DanmakuExportOptions {
+  directory: string;
+  /** 文件名主体，扩展名由 format 决定。 */
+  fileName: string;
+  format: DanmakuExportFormat;
+  overwrite?: boolean;
+  durationMs: number;
+  width: number;
+  height: number;
+  opacity: number;
+  density: number;
+}
+
+/** 导出整段录像的弹幕。 */
 export async function exportDanmaku(
   recordingId: string,
-  options: { directory: string; durationMs: number; width: number; height: number; opacity: number; density: number },
-): Promise<{ assPath: string; srtPath: string; count: number; assCount: number }> {
-  const { data } = await http.post(`/recordings/${recordingId}/danmaku-export`, options, { timeout: 0 });
+  options: DanmakuExportOptions,
+): Promise<{ path: string; count: number }> {
+  const { data } = await http.post<{ path: string; count: number }>(`/recordings/${recordingId}/danmaku-export`, options, { timeout: 0 });
   return data;
 }
 

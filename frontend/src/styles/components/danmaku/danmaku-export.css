@@ -1,0 +1,16 @@
+.lr-danmaku-export__trigger.ant-btn,
+.lr-danmaku-export__trigger.ant-btn .anticon {
+  font-size: 12px;
+}
+
+.lr-danmaku-export__trigger.ant-btn {
+  padding: 0 6px;
+  gap: 4px;
+}
+
+.lr-danmaku-export__format.ant-btn {
+  height: 22px;
+  min-height: 22px;
+  padding-inline: 6px;
+  font-size: 12px;
+}

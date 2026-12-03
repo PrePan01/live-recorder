@@ -12,6 +12,14 @@ export interface DanmakuExportOptions {
   opacity: number;
   density: number;
 }
+
+export type DanmakuExportFormat = 'ass' | 'srt' | 'xml';
+export interface SingleDanmakuExportOptions extends DanmakuExportOptions {
+  format: DanmakuExportFormat;
+  fileName: string;
+  overwrite: boolean;
+}
+export interface SingleDanmakuExportResult { path: string; count: number }
 /** Compatibility helper for small callers; file export uses the streaming worker. */
 export function renderDanmakuSubtitles(messages: DanmakuMessage[], gaps: DanmakuGap[], options: Omit<DanmakuExportOptions, 'directory'>) {
   const timed = messages.filter(m => validSubtitleMessage(m, gaps, options)).sort((a, b) => a.tMs! - b.tMs!);
@@ -38,15 +46,17 @@ export interface DanmakuExportResult { assPath: string; srtPath: string; count: 
 // A single worker plus two waiting requests bounds CPU, memory and disk pressure.
 let pending = 0;
 let tail: Promise<unknown> = Promise.resolve();
-export function exportDanmakuFiles(recordingFilePath: string, options: DanmakuExportOptions): Promise<DanmakuExportResult> {
+export function exportDanmakuFiles(recordingFilePath: string, options: SingleDanmakuExportOptions): Promise<SingleDanmakuExportResult>;
+export function exportDanmakuFiles(recordingFilePath: string, options: DanmakuExportOptions): Promise<DanmakuExportResult>;
+export function exportDanmakuFiles(recordingFilePath: string, options: DanmakuExportOptions | SingleDanmakuExportOptions): Promise<DanmakuExportResult | SingleDanmakuExportResult> {
   if (pending >= 3) return Promise.reject(new AppError('SERVICE_UNAVAILABLE', '弹幕导出任务较多，请稍后重试'));
   pending++;
-  const task = tail.then(() => new Promise<DanmakuExportResult>((resolve, reject) => {
+  const task = tail.then(() => new Promise<DanmakuExportResult | SingleDanmakuExportResult>((resolve, reject) => {
     const source = import.meta.url.endsWith('.ts');
     const url = new URL(source ? './export-worker.ts' : './export-worker.js', import.meta.url);
     if (!existsSync(url)) { reject(new Error('Danmaku export worker is missing')); return; }
     const worker = new Worker(url, { workerData: { recordingFilePath, options }, execArgv: source ? ['--import', 'tsx'] : [] });
-    worker.once('message', (message: { result?: DanmakuExportResult; error?: { code: ErrorCode; message: string } }) => {
+    worker.once('message', (message: { result?: DanmakuExportResult | SingleDanmakuExportResult; error?: { code: ErrorCode; message: string } }) => {
       if (message.error) reject(new AppError(message.error.code, message.error.message));
       else if (message.result) resolve(message.result);
       else reject(new Error('Invalid danmaku export response'));

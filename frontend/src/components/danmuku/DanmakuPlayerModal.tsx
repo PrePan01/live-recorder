@@ -5,7 +5,6 @@ import {
   PauseOutlined,
   CaretRightOutlined,
   CloseOutlined,
-  ExportOutlined,
   SoundOutlined,
   MutedOutlined,
 } from "@ant-design/icons";
@@ -26,12 +25,14 @@ import { SegmentExportActions } from "../SegmentExportActions";
 import { SegmentMarkActions } from "../SegmentMarkActions";
 import { VideoScreenshotButton } from "../VideoScreenshotButton";
 import { fetchDanmakuWindow } from "../../api/danmakuWindow";
-import { exportDanmaku } from "../../api/danmaku";
-import { pickDirectory } from "../../api/config";
 import { ApiError } from "../../types/error";
 import { describeError } from "../../utils/error/errorMap";
+import { DanmakuExportButton } from "./DanmakuExportButton";
 import { DanmakuLayer } from "./DanmakuLayer";
-import { useDanmakuListModal, useDanmakuListVisibility } from "./DanmakuListModalLayout";
+import {
+  useDanmakuListModal,
+  useDanmakuListVisibility,
+} from "./DanmakuListModalLayout";
 import { topModalDialog } from "../../utils/foregroundDialog";
 import { isReplayAltShortcut } from "../../utils/keyboardShortcuts";
 import RecordingTrack from "../RecordingTrack";
@@ -46,7 +47,8 @@ import type { RecordingGap, RecordingMarker } from "../../types/recording";
 import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
 
-const replayKeyboardActive = () => topModalDialog()?.classList.contains("lr-danmaku-player-modal") ?? false;
+const replayKeyboardActive = () =>
+  topModalDialog()?.classList.contains("lr-danmaku-player-modal") ?? false;
 
 const PLAYBACK_RATES = Array.from({ length: 11 }, (_, index) => {
   const value = 0.5 + index * 0.25;
@@ -59,9 +61,7 @@ interface DanmakuPlayerModalProps {
   durationSeconds?: number;
   roomId?: string;
   title: string;
-  /** 完成态文件路径：决定原生 mp4 播放还是 FLV 流式播放。 */
   filePath?: string;
-  /** 整条录像的弹幕状态，不受当前播放时段是否有弹幕影响。 */
   hasDanmaku?: boolean;
   savesDanmaku?: boolean;
   /** 定位起播秒（缺口定位用）；就绪后跳到该点。 */
@@ -69,11 +69,6 @@ interface DanmakuPlayerModalProps {
   onClose: () => void;
 }
 
-/**
- * 弹幕回看宿主：完成态文件播放 + 弹幕飘屏。
- * mp4 走原生 video、FLV 走 mpegts（同一文件路由）；媒体时间=文件时间轴 0 基，
- * 弹幕按媒体时间加载，跳播换表清屏，暂停/倍速由媒体时间驱动天然同步。
- */
 export function DanmakuPlayerModal({
   recordingId,
   platform,
@@ -87,8 +82,6 @@ export function DanmakuPlayerModal({
   onClose,
 }: DanmakuPlayerModalProps) {
   const { message } = App.useApp();
-  const [exporting, setExporting] = useState(false);
-  const exportBusyRef = useRef(false);
   const previewEnd = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const nativeSeekRef = useRef<NativePlaybackSeek | null>(null);
@@ -152,7 +145,6 @@ export function DanmakuPlayerModal({
     setPlaybackError((error) => error ?? "checking");
     setPlaying(false);
   }, []);
-  // 文件回看展示读取结果；采集器在录制结束后 unavailable 不代表文件不可用。
   const [danmakuStatusText, setDanmakuStatusText] = useState("弹幕加载中");
   const compatiblePlayback =
     platform === "youtube" && !filePath?.toLowerCase().endsWith(".flv");
@@ -170,23 +162,28 @@ export function DanmakuPlayerModal({
     recordingFileUrl(recordingId) +
     (compatiblePlayback
       ? `?second=${playbackStart}&generation=${playbackGeneration}`
-      : isNative ? "?playback=mp4" : "");
+      : isNative
+        ? "?playback=mp4"
+        : "");
 
   useEffect(() => {
     if (playbackError !== "checking") return;
     const controller = new AbortController();
     const finish = (error: "missing" | "generic") => {
       if (!controller.signal.aborted) {
-        setPlaybackError((current) => current === "checking" ? error : current);
+        setPlaybackError((current) =>
+          current === "checking" ? error : current,
+        );
       }
     };
-    // 原生 video 的错误事件没有 HTTP 状态码。用 HEAD 检查文件是否仍在。
     void fetch(fileUrl, {
       method: "HEAD",
       cache: "no-store",
       signal: controller.signal,
     })
-      .then((response) => finish(response.status === 404 ? "missing" : "generic"))
+      .then((response) =>
+        finish(response.status === 404 ? "missing" : "generic"),
+      )
       .catch(() => finish("generic"));
     return () => controller.abort();
   }, [fileUrl, playbackError]);
@@ -215,8 +212,6 @@ export function DanmakuPlayerModal({
   useEffect(() => {
     if (!compatiblePlayback) return;
     const controller = new AbortController();
-    // Session elapsed time and the shortened compatibility stream's duration
-    // cannot describe the complete file. Ask the backend for its media range.
     void fetchRecordingPosition(recordingId, 0, controller.signal)
       .then((data) => {
         if (
@@ -404,7 +399,8 @@ export function DanmakuPlayerModal({
     if (second == null || failed) throw new Error("画面尚未就绪");
     return second;
   }, [failed, readPosition]);
-  const positionUnavailable = nativeSeeking || (compatiblePlayback && !playbackReady);
+  const positionUnavailable =
+    nativeSeeking || (compatiblePlayback && !playbackReady);
   const screenshot = useVideoScreenshot(
     videoElement,
     !failed && !positionUnavailable,
@@ -485,9 +481,14 @@ export function DanmakuPlayerModal({
   const markSegment = marking.mark;
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      const action = event.code === "KeyP" ? markSegment :
-        event.code === "KeyM" && !failed && duration > 0 ? quickAddLabel : undefined;
-      if (!action || !isReplayAltShortcut(event) || !replayKeyboardActive()) return;
+      const action =
+        event.code === "KeyP"
+          ? markSegment
+          : event.code === "KeyM" && !failed && duration > 0
+            ? quickAddLabel
+            : undefined;
+      if (!action || !isReplayAltShortcut(event) || !replayKeyboardActive())
+        return;
       event.preventDefault();
       void action();
     };
@@ -530,7 +531,9 @@ export function DanmakuPlayerModal({
     } else video.pause();
   };
   const seekDisabled = failed || duration <= 0;
-  const danmakuListVisibility = useDanmakuListVisibility(hasDanmaku || savesDanmaku ? recordingId : undefined);
+  const danmakuListVisibility = useDanmakuListVisibility(
+    hasDanmaku || savesDanmaku ? recordingId : undefined,
+  );
   const danmakuList = useDanmakuListModal({
     visibility: danmakuListVisibility,
     playerWidth: 960,
@@ -538,37 +541,6 @@ export function DanmakuPlayerModal({
     onSeek: seekManually,
     seekDisabled,
   });
-  const handleExportDanmaku = async () => {
-    const video = videoRef.current;
-    if (exportBusyRef.current || !video || duration <= 0) return;
-    exportBusyRef.current = true;
-    setExporting(true);
-    try {
-      const directory = await pickDirectory();
-      if (!directory) return;
-      const result = await exportDanmaku(recordingId, {
-        directory,
-        durationMs: Math.floor(duration * 1000),
-        width: video.videoWidth || 1920,
-        height: video.videoHeight || 1080,
-        opacity,
-        density,
-      });
-      message.success(
-        `已导出至 ${directory}（ASS ${result.assCount} 条，SRT ${result.count} 条）`,
-      );
-    } catch (error) {
-      message.error(
-        error instanceof ApiError
-          ? describeError(error.code, error.message)
-          : "弹幕导出失败，请重试",
-      );
-    } finally {
-      exportBusyRef.current = false;
-      setExporting(false);
-    }
-  };
-
   return (
     <Modal
       open
@@ -935,19 +907,23 @@ export function DanmakuPlayerModal({
           onSpeedMultiplierChange={setSpeedMultiplier}
           actions={
             hasDanmaku ? (
-              <Button
-                size="small"
-                className="lr-danmaku-player__export"
-                icon={<ExportOutlined />}
-                loading={exporting}
+              <DanmakuExportButton
+                recordingId={recordingId}
+                filePath={filePath}
+                fallbackName={title}
                 disabled={seekDisabled}
-                title="导出整段录像的 ASS 滚动弹幕和 SRT 字幕"
-                onClick={() => {
-                  void handleExportDanmaku();
+                getExportSettings={() => {
+                  const video = videoRef.current;
+                  if (!video || duration <= 0) return;
+                  return {
+                    durationMs: Math.floor(duration * 1000),
+                    width: video.videoWidth || 1920,
+                    height: video.videoHeight || 1080,
+                    opacity,
+                    density,
+                  };
                 }}
-              >
-                导出弹幕
-              </Button>
+              />
             ) : undefined
           }
         />

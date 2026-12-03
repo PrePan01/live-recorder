@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0, effects: [] as Array<() => void>,
   players: [] as Array<{ destroy: ReturnType<typeof vi.fn>; error?: () => void }>,
   message: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
+  confirm: vi.fn(),
   markSegment: vi.fn(),
 }));
 vi.mock('react', async original => ({
@@ -29,7 +30,7 @@ vi.mock('react', async original => ({
     });
   },
 }));
-vi.mock('antd', () => ({ App: { useApp: () => ({ message: h.message }) }, Button: 'button', Modal: 'modal', Select: 'select', Typography: { Text: 'text' } }));
+vi.mock('antd', () => ({ App: { useApp: () => ({ message: h.message, modal: { confirm: h.confirm } }) }, Button: 'button', Modal: 'modal', Popover: 'popover', Select: 'select', Space: 'space', Typography: { Text: 'text' } }));
 vi.mock('@ant-design/icons', () => ({ PauseOutlined: 'pause', CaretRightOutlined: 'play', CloseOutlined: 'close', ExportOutlined: 'export', SoundOutlined: 'sound', MutedOutlined: 'mute' }));
 vi.mock('mpegts.js', () => ({ default: {
   Events: { ERROR: 'error' },
@@ -45,13 +46,16 @@ vi.mock('../../api/recordings', () => ({
   createRecordingMarker: vi.fn(), deleteRecordingMarker: vi.fn(), updateRecordingMarker: vi.fn(),
 }));
 vi.mock('../../api/danmakuWindow', () => ({ fetchDanmakuWindow: vi.fn(async () => ({ messages: [], gaps: [] })) }));
-vi.mock('../../api/danmaku', () => ({ exportDanmaku: vi.fn() }));
+vi.mock('../../api/danmaku', async original => ({
+  ...await original<typeof import('../../api/danmaku')>(),
+  exportDanmaku: vi.fn(),
+}));
 vi.mock('../../api/screenshots', () => ({ saveRecordingScreenshot: vi.fn() }));
 vi.mock('../../utils/player/captureVideoFrame', async original => ({
   ...await original<typeof import('../../utils/player/captureVideoFrame')>(),
   captureVideoFrame: vi.fn(),
 }));
-vi.mock('../../api/config', () => ({ pickDirectory: vi.fn() }));
+vi.mock('../DirectoryPicker', () => ({ default: 'directory-picker' }));
 vi.mock('../../utils/timeline/promptRangeExport', () => ({ promptRangeExport: vi.fn() }));
 vi.mock('../../hooks/useSegmentMarking', () => ({ useSegmentMarking: () => ({ start: null, mark: h.markSegment }) }));
 vi.mock('../../hooks/useSegmentExport', () => ({ useSegmentExport: () => ({}) }));
@@ -68,20 +72,28 @@ vi.mock('../MarkerNavPanel', () => ({ MarkerNavPanel: 'markers' }));
 vi.mock('./DanmakuSettings', () => ({ default: 'settings' }));
 vi.mock('../VideoScreenshotButton', () => ({ VideoScreenshotButton: 'screenshot' }));
 import { DanmakuPlayerModal } from './DanmakuPlayerModal';
+import { DanmakuExportButton } from './DanmakuExportButton';
 import { createRecordingMarker, fetchRecordingPosition } from '../../api/recordings';
 import { saveRecordingScreenshot } from '../../api/screenshots';
 import { captureVideoFrame } from '../../utils/player/captureVideoFrame';
 import { fetchDanmakuWindow } from '../../api/danmakuWindow';
+import { exportDanmaku } from '../../api/danmaku';
+import { ApiError } from '../../types/error';
 
 function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return Children.toArray(node).flatMap(child => isValidElement<Record<string, unknown>>(child)
     ? [child, ...elements(child.props.children as ReactNode)] : []);
 }
 const props = { recordingId: 'rec', platform: 'youtube', filePath: 'original.mkv', title: 'Live', durationSeconds: 999, onClose: vi.fn() };
-function render(overrides: Partial<typeof props> = {}) {
+function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {}) {
   h.cursor = 0; h.effects = [];
   const tree = elements(DanmakuPlayerModal({ ...props, ...overrides }));
   const header = elements(tree[0].props.title as ReactNode);
+  const exportButton = tree.find(el => el.type === 'settings')?.props.actions;
+  const exportControls = isValidElement<Parameters<typeof DanmakuExportButton>[0]>(exportButton)
+    && exportButton.type === DanmakuExportButton
+    ? elements(DanmakuExportButton(exportButton.props))
+    : [];
   h.effects.splice(0).forEach(effect => effect());
   return {
     video: tree.find(el => el.type === 'video')!,
@@ -96,6 +108,8 @@ function render(overrides: Partial<typeof props> = {}) {
     markers: tree.find(el => el.type === 'markers')!.props as unknown as { onPreview: (marker: { positionSeconds: number; endPositionSeconds: number }) => void },
     failed: tree.some(el => el.props.role === 'alert'),
     errorText: tree.find(el => el.props.role === 'alert')?.props.children,
+    formatMenu: exportControls.find(el => el.type === 'popover'),
+    picker: exportControls.find(el => el.type === 'directory-picker'),
   };
 }
 const video = () => Object.assign(new EventTarget(), {
@@ -156,6 +170,39 @@ it('dispatches both fixed replay shortcuts with Shift through one listener', asy
   await Promise.resolve();
   expect(h.markSegment).toHaveBeenCalledOnce();
   expect(createRecordingMarker).toHaveBeenCalledExactlyOnceWith('rec', '标记 1', 1);
+});
+
+it.each([true, false])('preselects the recording folder and filename and handles replacement choice %s', async (replace) => {
+  const overrides = { platform: 'bilibili', filePath: 'D:\\录像\\直播.第1段.mp4', hasDanmaku: true };
+  const element = video();
+  const initial = render(overrides);
+  (initial.video.props.ref as (element: HTMLVideoElement) => void)(element);
+  const attached = render(overrides);
+  event(attached, 'onTimeUpdate', element);
+  const menu = render(overrides).formatMenu!;
+  const choices = elements(menu.props.content as ReactNode).filter(el => el.type === 'button');
+  expect(choices.map(choice => choice.props.children)).toEqual(['ASS', 'SRT', 'XML']);
+  (choices[2].props.onClick as () => void)();
+  const picker = render(overrides).picker!;
+  expect(picker.props.initialPath).toBe('D:\\录像\\');
+  expect(picker.props.saveFile).toEqual({ defaultName: '直播.第1段', extension: 'xml' });
+  expect(exportDanmaku).not.toHaveBeenCalled();
+
+  vi.mocked(exportDanmaku).mockRejectedValueOnce(new ApiError({
+    code: 'DANMAKU_EXPORT_FILE_EXISTS', message: '文件已存在', occurredAt: '', retryable: false,
+  }));
+  vi.mocked(exportDanmaku).mockResolvedValue({ path: 'D:\\共享\\弹幕.xml', count: 1 });
+  h.confirm.mockResolvedValueOnce(replace);
+  const onPick = picker.props.onPick as (directory: string, fileName: string) => void;
+  onPick('D:\\共享', '弹幕');
+  await vi.advanceTimersByTimeAsync(0);
+  const expected = { directory: 'D:\\共享', fileName: '弹幕', format: 'xml' };
+  expect(exportDanmaku).toHaveBeenNthCalledWith(1, 'rec', expect.objectContaining(expected));
+  expect(h.confirm).toHaveBeenCalledOnce();
+  expect(exportDanmaku).toHaveBeenCalledTimes(replace ? 2 : 1);
+  if (replace) {
+    expect(exportDanmaku).toHaveBeenNthCalledWith(2, 'rec', expect.objectContaining({ ...expected, overwrite: true }));
+  }
 });
 
 describe('history playback errors', () => {

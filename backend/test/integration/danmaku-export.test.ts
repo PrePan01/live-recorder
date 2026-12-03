@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
@@ -13,7 +13,7 @@ it('exports both formats from completed history and rejects invalid export reque
   try {
     const room = services.rooms.create({ platform: 'bilibili', url: 'https://live.bilibili.com/1', displayName: 'room' });
     const rec = services.recordings.create({ roomId: room.id, roomName: 'room', platform: 'bilibili', streamSessionId: null, streamTitle: 'recording' });
-    const file = path.join(dir, 'recording.mp4'), directory = path.join(dir, 'export');
+    const file = path.join(dir, '录播.第1段.mp4'), directory = path.join(dir, 'export');
     await mkdir(directory);
     services.recordings.update(rec.id, { state: 'completed', filePath: file });
     const store = await DanmakuStore.open(file);
@@ -27,16 +27,30 @@ it('exports both formats from completed history and rejects invalid export reque
     expect(result).toMatchObject({ count: 1, assCount: 1 });
     expect(await readFile(result.assPath, 'utf8')).toContain('\\move(');
     expect(await readFile(result.srtPath, 'utf8')).toContain('00:00:01,000');
-    for (const invalid of [{ durationMs: 0 }, { width: -1 }, { opacity: 2 }, { density: 100 }, { directory: '' }]) {
+    for (const invalid of [{ durationMs: 0 }, { width: -1 }, { opacity: 2 }, { density: 100 }, { directory: '' },
+      { format: 'txt', fileName: 'test' }, { format: 'xml', fileName: '../test' },
+      { format: 'xml', fileName: '..\\test' }, { format: 'xml', fileName: 'test', overwrite: 'true' }]) {
       const bad = await app.inject({ method: 'POST', url, headers, payload: { ...payload, ...invalid } });
       expect(bad.statusCode).toBe(422);
       expect(bad.json().error.code).toBe('CONFIG_INVALID');
     }
+    const xmlPath = path.join(dir, '录播.第1段.xml');
+    const xml = { ...payload, directory: dir, format: 'xml', fileName: '录播.第1段' };
+    await writeFile(xmlPath, 'existing');
+    const collision = await app.inject({ method: 'POST', url, headers, payload: xml });
+    expect(collision.statusCode).toBe(409);
+    expect(collision.json().error.code).toBe('DANMAKU_EXPORT_FILE_EXISTS');
+    expect(await readFile(xmlPath, 'utf8')).toBe('existing');
+    const replaced = await app.inject({ method: 'POST', url, headers, payload: { ...xml, overwrite: true } });
+    expect(replaced.statusCode).toBe(200);
+    expect(replaced.json()).toEqual({ path: xmlPath, count: 1 });
+    expect(await readFile(xmlPath, 'utf8')).toContain('<d p="1.000000,1,25,16777215,0,0,0,1">导出测试</d>');
+    expect((await readdir(dir)).sort()).toEqual(['.danmaku', 'export', '录播.第1段.xml']);
     services.recordings.update(rec.id, { state: 'recording' });
     const active = await app.inject({ method: 'POST', url, headers, payload });
     expect(active.statusCode).not.toBe(200);
     expect(active.json().error.code).toBe('RECORDING_NOT_AVAILABLE');
-    expect((await readdir(directory)).sort()).toEqual(['recording.ass', 'recording.srt']);
+    expect((await readdir(directory)).sort()).toEqual(['录播.第1段.ass', '录播.第1段.srt']);
   } finally {
     await app.close();
     await rm(dir, { recursive: true, force: true });

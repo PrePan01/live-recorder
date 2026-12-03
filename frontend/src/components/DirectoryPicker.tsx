@@ -11,7 +11,8 @@ interface DirectoryPickerProps {
   open: boolean;
   initialPath?: string;
   onClose: () => void;
-  onPick: (path: string) => void;
+  onPick: (path: string, fileName: string) => void;
+  saveFile?: { defaultName: string; extension: string };
 }
 
 function buildTree(children: { name: string; path: string }[]): TreeDataNode[] {
@@ -29,6 +30,7 @@ export default function DirectoryPicker({
   initialPath,
   onClose,
   onPick,
+  saveFile,
 }: DirectoryPickerProps) {
   const { message } = App.useApp();
   const [currentPath, setCurrentPath] = useState<string>("");
@@ -38,6 +40,8 @@ export default function DirectoryPicker({
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [validating, setValidating] = useState(false);
+  const [fileName, setFileName] = useState(saveFile?.defaultName ?? "");
+  const chosenPath = selected || (saveFile ? currentPath : "");
 
   const load = useCallback(
     async (path?: string) => {
@@ -88,11 +92,11 @@ export default function DirectoryPicker({
   };
 
   const pick = async () => {
-    if (!selected) return;
+    if (!chosenPath || loading || validating || (saveFile && !fileName.trim())) return;
     setValidating(true);
     try {
-      await validateDirectory(selected);
-      onPick(selected);
+      await validateDirectory(chosenPath);
+      onPick(chosenPath, fileName);
       onClose();
     } catch (e) {
       message.error(
@@ -107,9 +111,13 @@ export default function DirectoryPicker({
     try {
       const dir = await pickDirectory();
       if (dir) {
+        if (saveFile) {
+          await load(dir);
+          return;
+        }
         setValidating(true);
         await validateDirectory(dir);
-        onPick(dir);
+        onPick(dir, "");
         onClose();
       }
     } catch (e) {
@@ -123,31 +131,31 @@ export default function DirectoryPicker({
 
   return (
     <Modal
-      title="选择录像保存目录"
+      title={saveFile ? `导出 ${saveFile.extension.toUpperCase()} 弹幕` : "选择录像保存目录"}
       open={open}
-      onCancel={onClose}
+      onCancel={validating ? undefined : onClose}
       width={520}
       footer={[
         <Button
           key="native"
           icon={<FolderOpenOutlined />}
           loading={validating}
-          disabled={validating}
+          disabled={validating || loading}
           onClick={() => void pickNative()}
         >
           系统选择器
         </Button>,
-        <Button key="cancel" onClick={onClose}>
+        <Button key="cancel" onClick={onClose} disabled={validating}>
           取消
         </Button>,
         <Button
           key="ok"
           type="primary"
           loading={validating}
-          disabled={!selected}
+          disabled={!chosenPath || loading || Boolean(saveFile && !fileName.trim())}
           onClick={() => void pick()}
         >
-          使用此目录
+          {saveFile ? "导出" : "使用此目录"}
         </Button>,
       ]}
     >
@@ -181,6 +189,18 @@ export default function DirectoryPicker({
             setSelected(keys.length > 0 ? String(keys[0]) : "")
           }
         />
+      )}
+      {saveFile && (
+        <Space direction="vertical" style={{ width: "100%", marginTop: 12 }}>
+          <label htmlFor="directory-picker-filename">文件名</label>
+          <Input
+            id="directory-picker-filename"
+            value={fileName}
+            suffix={`.${saveFile.extension}`}
+            onChange={(event) => setFileName(event.target.value)}
+            onPressEnter={() => void pick()}
+          />
+        </Space>
       )}
     </Modal>
   );

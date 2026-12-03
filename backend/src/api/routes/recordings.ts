@@ -327,7 +327,7 @@ export function registerRecordingRoutes(
       throw new AppError("RECORDING_NOT_AVAILABLE", "请选择已完成的录像");
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const { directory, durationMs, width, height, opacity, density } = body;
+    const { directory, durationMs, width, height, opacity, density, format, fileName, overwrite } = body;
     if (typeof directory !== "string" || !directory.trim() ||
       typeof durationMs !== "number" || !Number.isSafeInteger(durationMs) || durationMs <= 0 ||
       typeof width !== "number" || !Number.isInteger(width) || width < 1 || width > 16384 ||
@@ -336,8 +336,21 @@ export function registerRecordingRoutes(
       typeof density !== "number" || ![20, 40, 80].includes(density)) {
       throw new AppError("CONFIG_INVALID", "弹幕导出参数无效");
     }
+    if (format !== undefined && (
+      (format !== "ass" && format !== "srt" && format !== "xml") ||
+      typeof fileName !== "string" || !fileName.trim() || /[\/\\\u0000-\u001f]/.test(fileName) ||
+      (process.platform === "win32" && (/[<>:"|?*]/.test(fileName) ||
+        /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(fileName))) ||
+      (overwrite !== undefined && typeof overwrite !== "boolean")
+    )) {
+      throw new AppError("CONFIG_INVALID", "弹幕导出格式或文件名无效");
+    }
     try {
-      const result = await exportDanmakuFiles(rec.filePath, { directory, durationMs, width, height, opacity, density });
+      const options = { directory, durationMs, width, height, opacity, density };
+      if ((format === "ass" || format === "srt" || format === "xml") && typeof fileName === "string") {
+        return reply.send(await exportDanmakuFiles(rec.filePath, { ...options, format, fileName, overwrite: overwrite === true }));
+      }
+      const result = await exportDanmakuFiles(rec.filePath, options);
       return reply.send(result);
     } catch (error) {
       if (error instanceof AppError) throw error;
