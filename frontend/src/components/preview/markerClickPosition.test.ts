@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecordingTrackProps } from "../recording-track/types";
+import type { RecordingMarker } from "../../types/recording";
 import type { Room } from "../../types/room";
 import { useRecordingTrack } from "../recording-track/useRecordingTrack";
 import { usePreviewMarkers } from "./usePreviewMarkers";
@@ -40,8 +41,9 @@ vi.mock("antd", () => ({
 vi.mock("../../api/recordings", () => ({
   createRecordingMarker: vi.fn().mockResolvedValue({ id: "marker-1" }),
   fetchRecordingMarkers: vi.fn().mockResolvedValue([]),
+  updateRecordingMarker: vi.fn(),
 }));
-import { createRecordingMarker } from "../../api/recordings";
+import { createRecordingMarker, fetchRecordingMarkers, updateRecordingMarker } from "../../api/recordings";
 
 function RecordingTrackHarness(props: Partial<RecordingTrackProps> = {}) {
   hooks.cursor = 0;
@@ -267,6 +269,44 @@ describe("marker click position", () => {
     second = 20;
     await Promise.resolve();
     expect(createRecordingMarker).toHaveBeenCalledWith("recording-1", "标记 1", 10.125);
+  });
+
+  it("reloads after editing without losing a quick marker saved during the reload", async () => {
+    const recordingId = "recording-1";
+    const activeRecordingRef = { current: recordingId };
+    const room = { id: "room-1" } as Room;
+    const marker: RecordingMarker = {
+      id: "marker-1", recordingId, text: "精彩时刻", positionSeconds: 5,
+      createdAt: "", updatedAt: "",
+    };
+    const renamed = { ...marker, text: "已改名" };
+    const quickMarker = { ...marker, id: "marker-2", text: "标记 2", positionSeconds: 93 };
+    let finishReload!: (items: RecordingMarker[]) => void;
+    vi.mocked(fetchRecordingMarkers)
+      .mockResolvedValueOnce([marker])
+      .mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }))
+      .mockResolvedValueOnce([renamed, quickMarker]);
+    vi.mocked(updateRecordingMarker).mockResolvedValueOnce(renamed);
+    vi.mocked(createRecordingMarker).mockResolvedValueOnce(quickMarker);
+
+    const render = () => {
+      hooks.cursor = 0;
+      hooks.effects = [];
+      return usePreviewMarkers(room, room, recordingId, activeRecordingRef, { mode: "live" }, false, 93);
+    };
+    render();
+    hooks.effects.forEach(effect => effect());
+    await Promise.resolve();
+    const pending = render().markerActions.renameMarker(marker.id, renamed.text);
+    await Promise.resolve();
+    render().quickAddMarker();
+    await vi.waitFor(() => expect(render().markers).toEqual([marker, quickMarker]));
+    expect(createRecordingMarker).toHaveBeenCalledWith(recordingId, "标记 2", 93);
+
+    finishReload([renamed]);
+    await pending;
+    expect(updateRecordingMarker).toHaveBeenCalledWith(recordingId, marker.id, { text: renamed.text });
+    expect(render().markers).toEqual([renamed, quickMarker]);
   });
 
   it.each([

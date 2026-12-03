@@ -8,25 +8,20 @@ import {
   SoundOutlined,
   MutedOutlined,
 } from "@ant-design/icons";
-import mpegts from "mpegts.js";
-import { recordingFileUrl } from "../../api/recordings";
-import { fetchRecordingPosition } from "../../api/recordings";
-import { FilePlaybackClock } from "../../utils/player/filePlaybackClock";
-import { NativePlaybackSeek } from "../../utils/player/nativePlaybackSeek";
-import {
-  createRecordingMarker,
-  deleteRecordingMarker,
-} from "../../api/recordings";
+import { useRecordingPlayback } from "../../hooks/useRecordingPlayback";
 import { saveRecordingScreenshot } from "../../api/screenshots";
 import { useSegmentMarking } from "../../hooks/useSegmentMarking";
+import { useMarkerRangeEditor } from "../../hooks/useMarkerRangeEditor";
+import {
+  nextRecordingMarkerLabel,
+  useRecordingMarkers,
+} from "../../hooks/useRecordingMarkers";
 import { useSegmentExport } from "../../hooks/useSegmentExport";
 import { useVideoScreenshot } from "../../hooks/useVideoScreenshot";
 import { SegmentExportActions } from "../SegmentExportActions";
 import { SegmentMarkActions } from "../SegmentMarkActions";
 import { VideoScreenshotButton } from "../VideoScreenshotButton";
 import { fetchDanmakuWindow } from "../../api/danmakuWindow";
-import { ApiError } from "../../types/error";
-import { describeError } from "../../utils/error/errorMap";
 import { DanmakuExportButton } from "./DanmakuExportButton";
 import { DanmakuLayer } from "./DanmakuLayer";
 import {
@@ -38,11 +33,7 @@ import { isReplayAltShortcut } from "../../utils/keyboardShortcuts";
 import RecordingTrack from "../RecordingTrack";
 import { MarkerNavPanel } from "../MarkerNavPanel";
 import DanmakuSettings from "./DanmakuSettings";
-import {
-  fetchRecordingGaps,
-  fetchRecordingMarkers,
-  updateRecordingMarker,
-} from "../../api/recordings";
+import { fetchRecordingGaps } from "../../api/recordings";
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
 import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
@@ -82,29 +73,6 @@ export function DanmakuPlayerModal({
   onClose,
 }: DanmakuPlayerModalProps) {
   const { message } = App.useApp();
-  const previewEnd = useRef<number | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const nativeSeekRef = useRef<NativePlaybackSeek | null>(null);
-  const [nativeSeeking, setNativeSeeking] = useState(false);
-  const playbackPrefsRef = useRef({ volume: 1, muted: false, rate: 1 });
-  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(
-    null,
-  );
-  const attachVideo = useCallback((element: HTMLVideoElement | null) => {
-    nativeSeekRef.current?.dispose();
-    nativeSeekRef.current = null;
-    setNativeSeeking(false);
-    if (element) {
-      element.volume = playbackPrefsRef.current.volume;
-      element.muted = playbackPrefsRef.current.muted;
-      element.playbackRate = playbackPrefsRef.current.rate;
-    }
-    videoRef.current = element;
-    setVideoElement(element);
-  }, []);
-  const playerRef = useRef<mpegts.Player | null>(null);
-  const initialSeekAppliedRef = useRef(false);
-  const autoplayAttemptedRef = useRef(false);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadedWindowRef = useRef({ from: -1, to: -1 });
@@ -123,110 +91,14 @@ export function DanmakuPlayerModal({
     setOpacity,
     setDensity,
   } = useDanmakuPrefsStore();
-  const [playing, setPlaying] = useState(false);
-  const [current, setCurrent] = useState(initialSecond);
-  const [duration, setDuration] = useState(durationSeconds);
-  const [rate, setRate] = useState(1);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
-  useEffect(() => {
-    playbackPrefsRef.current = { volume, muted, rate };
-  }, [volume, muted, rate]);
   const [seekTick, setSeekTick] = useState(0);
-  const [markers, setMarkers] = useState<RecordingMarker[]>([]);
+  const { markers, markerActions } = useRecordingMarkers(recordingId, {
+    mode: "playback",
+  });
+  const { addMarker, renameMarker, moveMarker, deleteMarker, onMarkerSaved } =
+    markerActions;
   const [videoGaps, setVideoGaps] = useState<RecordingGap[]>([]);
-  const [playbackError, setPlaybackError] = useState<
-    "checking" | "missing" | "generic" | null
-  >(null);
-  const failed = playbackError !== null;
-  const reportPlaybackError = useCallback(() => {
-    nativeSeekRef.current?.dispose();
-    setNativeSeeking(false);
-    setPlaybackError((error) => error ?? "checking");
-    setPlaying(false);
-  }, []);
   const [danmakuStatusText, setDanmakuStatusText] = useState("弹幕加载中");
-  const compatiblePlayback =
-    platform === "youtube" && !filePath?.toLowerCase().endsWith(".flv");
-  const [playbackGeneration, setPlaybackGeneration] = useState(0);
-  const [playbackStart, setPlaybackStart] = useState(
-    compatiblePlayback ? initialSecond : 0,
-  );
-  const fileClockRef = useRef(
-    new FilePlaybackClock(compatiblePlayback ? initialSecond : 0),
-  );
-  const [playbackReady, setPlaybackReady] = useState(!compatiblePlayback);
-  const isNative =
-    !compatiblePlayback && (filePath ?? "").toLowerCase().endsWith(".mp4");
-  const fileUrl =
-    recordingFileUrl(recordingId) +
-    (compatiblePlayback
-      ? `?second=${playbackStart}&generation=${playbackGeneration}`
-      : isNative
-        ? "?playback=mp4"
-        : "");
-
-  useEffect(() => {
-    if (playbackError !== "checking") return;
-    const controller = new AbortController();
-    const finish = (error: "missing" | "generic") => {
-      if (!controller.signal.aborted) {
-        setPlaybackError((current) =>
-          current === "checking" ? error : current,
-        );
-      }
-    };
-    void fetch(fileUrl, {
-      method: "HEAD",
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then((response) =>
-        finish(response.status === 404 ? "missing" : "generic"),
-      )
-      .catch(() => finish("generic"));
-    return () => controller.abort();
-  }, [fileUrl, playbackError]);
-
-  const readPosition = useCallback(() => {
-    const video = videoRef.current;
-    if (compatiblePlayback) return fileClockRef.current.read(video);
-    return video &&
-      video.readyState >= 2 &&
-      !nativeSeekRef.current?.busy &&
-      !video.seeking &&
-      Number.isFinite(video.currentTime)
-      ? video.currentTime
-      : undefined;
-  }, [compatiblePlayback]);
-  const acceptsMediaEvent = (video: HTMLVideoElement) =>
-    video === videoRef.current &&
-    (!compatiblePlayback ||
-      fileClockRef.current.isCurrent(video, playbackGeneration));
-  const getTimeMs = useCallback(() => {
-    const second = readPosition();
-    return second == null ? NaN : second * 1000;
-  }, [readPosition]);
-  const getDanmakuVideo = useCallback(() => videoRef.current, []);
-
-  useEffect(() => {
-    if (!compatiblePlayback) return;
-    const controller = new AbortController();
-    void fetchRecordingPosition(recordingId, 0, controller.signal)
-      .then((data) => {
-        if (
-          !controller.signal.aborted &&
-          Number.isFinite(data.durationSeconds) &&
-          data.durationSeconds > 0
-        )
-          setDuration(data.durationSeconds);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          message.error("录像时长读取失败，请重新打开回放重试");
-      });
-    return () => controller.abort();
-  }, [compatiblePlayback, recordingId, message]);
 
   const reload = useCallback(
     async (atMs: number) => {
@@ -262,145 +134,86 @@ export function DanmakuPlayerModal({
     [recordingId],
   );
 
+  const cancelDanmakuLoad = useCallback(() => {
+    ++loadSeqRef.current;
+    loadAbortRef.current?.abort();
+    loadingRef.current = false;
+  }, []);
+  const resetDanmaku = useCallback(() => {
+    cancelDanmakuLoad();
+    setMessages([]);
+    setGaps([]);
+    setSeekTick((tick) => tick + 1);
+  }, [cancelDanmakuLoad]);
+  const loadDanmakuAt = useCallback(
+    (second: number) => { void reload(second * 1000); },
+    [reload],
+  );
+  const {
+    videoKey,
+    videoProps,
+    videoElement,
+    getVideo,
+    hasInitialPosition,
+    readPosition,
+    seek,
+    playRange,
+    togglePlay,
+    toggleMute,
+    changeVolume,
+    changeRate,
+    current,
+    duration,
+    failed,
+    playbackError,
+    positionUnavailable,
+    playing,
+    muted,
+    volume,
+    rate,
+  } = useRecordingPlayback({
+    recordingId,
+    platform,
+    filePath,
+    durationSeconds,
+    initialSecond,
+    onSeekStart: resetDanmaku,
+    onSeekPosition: loadDanmakuAt,
+  });
+  const getTimeMs = useCallback(() => {
+    const second = readPosition();
+    return second == null ? NaN : second * 1000;
+  }, [readPosition]);
+
   useEffect(() => {
-    initialSeekAppliedRef.current = false;
-    autoplayAttemptedRef.current = false;
-    void fetchRecordingMarkers(recordingId)
-      .then(setMarkers)
-      .catch(() => undefined);
+    let cancelled = false;
     void fetchRecordingGaps(recordingId)
-      .then(setVideoGaps)
+      .then((items) => { if (!cancelled) setVideoGaps(items); })
       .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [recordingId]);
+  useEffect(() => {
     const timer = window.setInterval(() => {
       const at = getTimeMs();
       if (!Number.isFinite(at)) return;
-      const window = loadedWindowRef.current;
-      if (
-        initialSeekAppliedRef.current &&
-        !loadingRef.current &&
-        (at < window.from || at > window.to - 10_000)
-      )
+      const { from, to } = loadedWindowRef.current;
+      if (hasInitialPosition() && !loadingRef.current && (at < from || at > to - 10_000))
         void reload(at);
     }, 500);
     return () => {
       window.clearInterval(timer);
-      ++loadSeqRef.current;
-      loadAbortRef.current?.abort();
+      cancelDanmakuLoad();
     };
-  }, [reload, recordingId, initialSecond, getTimeMs]);
-
-  // FLV 走 mpegts 绑源；mp4 由 JSX src 直绑（原生）。
-  useEffect(() => {
-    if (isNative) return undefined;
-    const video = videoElement;
-    if (!video || video !== videoRef.current) return undefined;
-    if (
-      compatiblePlayback &&
-      !fileClockRef.current.attach(video, playbackGeneration)
-    )
-      return;
-    let disposed = false;
-    const player = mpegts.createPlayer(
-      {
-        type: filePath?.toLowerCase().endsWith(".ts") ? "mpegts" : "flv",
-        url: fileUrl,
-        isLive: false,
-      },
-      { enableStashBuffer: false, accurateSeek: true },
-    );
-    player.attachMediaElement(video);
-    player.on(mpegts.Events.ERROR, () => {
-      if (disposed || video !== videoRef.current) return;
-      reportPlaybackError();
-    });
-    player.load();
-    playerRef.current = player;
-    return () => {
-      disposed = true;
-      player.destroy();
-      playerRef.current = null;
-    };
-  }, [
-    isNative,
-    fileUrl,
-    filePath,
-    videoElement,
-    compatiblePlayback,
-    playbackGeneration,
-    reportPlaybackError,
-  ]);
-
-  const seek = useCallback(
-    (second: number, mediaDuration = duration, play?: boolean) => {
-      const video = videoRef.current;
-      if (
-        !video ||
-        failed ||
-        !Number.isFinite(second) ||
-        !Number.isFinite(mediaDuration) ||
-        mediaDuration <= 0
-      )
-        return;
-      const target = Math.max(0, Math.min(mediaDuration, second));
-      setCurrent(target);
-      if (isNative) {
-        if (!nativeSeekRef.current?.busy) {
-          // Retire the old danmaku window once per burst; fetch only the
-          // position actually reached by the final seek.
-          ++loadSeqRef.current;
-          loadAbortRef.current?.abort();
-          loadingRef.current = false;
-          setMessages([]);
-          setGaps([]);
-          setSeekTick((tick) => tick + 1);
-        }
-        nativeSeekRef.current ??= new NativePlaybackSeek(video, (timedOut) => {
-          setNativeSeeking(false);
-          if (timedOut) message.warning("录像定位超时，可以再次拖动重试");
-          if (!video.seeking && video.readyState >= 2) {
-            setCurrent(video.currentTime);
-            void reload(video.currentTime * 1000);
-          }
-        });
-        setNativeSeeking(true);
-        nativeSeekRef.current.request(target);
-        return;
-      }
-      if (compatiblePlayback) {
-        setPlaybackStart(target);
-        setPlaybackGeneration(fileClockRef.current.begin(target));
-        setPlaybackReady(false);
-        autoplayAttemptedRef.current = !(play ?? !video.paused);
-      } else video.currentTime = target;
-      setMessages([]);
-      setGaps([]);
-      setSeekTick((tick) => tick + 1);
-      void reload(target * 1000);
-    },
-    [duration, failed, reload, compatiblePlayback, isNative, message],
-  );
+  }, [reload, initialSecond, getTimeMs, hasInitialPosition, cancelDanmakuLoad]);
 
   const [selectingRange, setSelectingRange] = useState(false);
-  const [editingRange, setEditingRange] = useState<{
-    marker: RecordingMarker;
-    range: [number, number];
-  } | null>(null);
-  const [rangeSaving, setRangeSaving] = useState(false);
-  const savedMarker = useCallback(
-    (marker: RecordingMarker) =>
-      setMarkers((items) => [
-        ...items.filter((m) => m.id !== marker.id),
-        marker,
-      ]),
-    [],
-  );
+  const rangeEditor = useMarkerRangeEditor(recordingId, changeRange);
+  const editingRange = rangeEditor.range != null;
   const getPosition = useCallback(async () => {
     const second = readPosition();
     if (second == null || failed) throw new Error("画面尚未就绪");
     return second;
   }, [failed, readPosition]);
-  const positionUnavailable =
-    nativeSeeking || (compatiblePlayback && !playbackReady);
   const screenshot = useVideoScreenshot(
     videoElement,
     !failed && !positionUnavailable,
@@ -410,74 +223,32 @@ export function DanmakuPlayerModal({
     recordingId,
     markers,
     getPosition,
-    savedMarker,
+    onMarkerSaved,
     failed ||
       positionUnavailable ||
       duration <= 0 ||
-      editingRange != null ||
+      editingRange ||
       selectingRange,
   );
   const exports = useSegmentExport(recordingId, markers);
-  const updateMarker = async (
-    marker: RecordingMarker,
-    patch: {
-      text?: string;
-      positionSeconds?: number;
-      endPositionSeconds?: number;
-    },
-  ) => {
-    try {
-      savedMarker(await updateRecordingMarker(recordingId, marker.id, patch));
-    } catch (error) {
-      message.error(
-        error instanceof ApiError
-          ? describeError(error.code, error.message)
-          : "标记保存失败",
-      );
-      throw error;
-    }
-  };
+  function changeRange(marker: RecordingMarker, start: number, end: number) {
+    return moveMarker(marker.id, start, end);
+  }
   const removeMarker = async (marker: RecordingMarker) => {
-    try {
-      await deleteRecordingMarker(recordingId, marker.id);
-      setMarkers((items) => items.filter((m) => m.id !== marker.id));
-      if (editingRange?.marker.id === marker.id) setEditingRange(null);
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : "删除失败");
-      throw error;
-    }
+    await deleteMarker(marker.id);
+    rangeEditor.discardDeleted(marker);
   };
-  const addLabel = useCallback(
-    async (text: string, second: number) => {
-      try {
-        savedMarker(await createRecordingMarker(recordingId, text, second));
-      } catch (error) {
-        message.error(error instanceof Error ? error.message : "标记保存失败");
-        throw error;
-      }
-    },
-    [recordingId, savedMarker, message],
-  );
   const quickAddLabel = useCallback(() => {
-    const index =
-      markers.reduce(
-        (max, m) =>
-          Math.max(max, Number(/^标记 (\d+)$/.exec(m.text)?.[1] ?? 0)),
-        0,
-      ) + 1;
-    if (
-      !videoRef.current ||
-      videoRef.current.readyState < 2 ||
-      videoRef.current.seeking ||
-      failed
-    ) {
+    const video = getVideo();
+    if (!video || video.readyState < 2 || video.seeking || failed) {
       message.error("播放位置尚未就绪，请稍后重试");
       return;
     }
+    const label = nextRecordingMarkerLabel(markers);
     void getPosition()
-      .then((second) => addLabel(`标记 ${index}`, second))
+      .then((second) => addMarker(label, second))
       .catch(() => undefined);
-  }, [markers, addLabel, getPosition, failed, message]);
+  }, [markers, addMarker, getPosition, getVideo, failed, message]);
   const markSegment = marking.mark;
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -495,41 +266,6 @@ export function DanmakuPlayerModal({
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [quickAddLabel, markSegment, failed, duration]);
-  useEffect(() => {
-    setEditingRange(null);
-    previewEnd.current = null;
-  }, [recordingId]);
-  const seekManually = (second: number) => {
-    previewEnd.current = null;
-    seek(second);
-  };
-
-  const updateDuration = () => {
-    if (compatiblePlayback) {
-      initialSeekAppliedRef.current = true;
-      return;
-    }
-    const video = videoRef.current;
-    if (!video || !Number.isFinite(video.duration) || video.duration <= 0)
-      return;
-    setDuration(video.duration);
-    if (!initialSeekAppliedRef.current) {
-      initialSeekAppliedRef.current = true;
-      seek(initialSecond, video.duration);
-    }
-  };
-
-  const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video || failed) return;
-    if (video.paused) {
-      if (video.ended || (duration > 0 && (readPosition() ?? 0) >= duration)) {
-        seek(0, duration, true);
-        if (compatiblePlayback) return;
-      }
-      void video.play().catch(() => undefined);
-    } else video.pause();
-  };
   const seekDisabled = failed || duration <= 0;
   const danmakuListVisibility = useDanmakuListVisibility(
     hasDanmaku || savesDanmaku ? recordingId : undefined,
@@ -538,7 +274,7 @@ export function DanmakuPlayerModal({
     visibility: danmakuListVisibility,
     playerWidth: 960,
     live: false,
-    onSeek: seekManually,
+    onSeek: seek,
     seekDisabled,
   });
   return (
@@ -582,94 +318,15 @@ export function DanmakuPlayerModal({
           </div>
         ) : null}
         <video
-          key={compatiblePlayback ? fileUrl : recordingId}
-          ref={attachVideo}
-          playsInline
-          crossOrigin={isNative ? "anonymous" : undefined}
-          src={isNative ? fileUrl : undefined}
+          key={videoKey}
+          {...videoProps}
           style={{ width: "100%", height: "100%", display: "block" }}
-          onPlay={(event) => {
-            if (!acceptsMediaEvent(event.currentTarget)) return;
-            setPlaying(true);
-            setPlaybackError(null);
-          }}
-          onPause={(event) => {
-            if (acceptsMediaEvent(event.currentTarget)) setPlaying(false);
-          }}
-          onTimeUpdate={(event) => {
-            if (!acceptsMediaEvent(event.currentTarget)) return;
-            const v = videoRef.current;
-            const second = readPosition();
-            if (v && second != null) {
-              if (previewEnd.current != null && second >= previewEnd.current) {
-                v.pause();
-                v.currentTime = Math.max(
-                  0,
-                  v.currentTime - (second - previewEnd.current),
-                );
-                setCurrent(previewEnd.current);
-                previewEnd.current = null;
-              } else {
-                setCurrent(second);
-              }
-            }
-          }}
-          onLoadedData={(event) => {
-            if (
-              compatiblePlayback &&
-              fileClockRef.current.present(
-                event.currentTarget,
-                playbackGeneration,
-              )
-            )
-              setPlaybackReady(true);
-          }}
-          onCanPlay={(event) => {
-            if (compatiblePlayback) {
-              if (
-                !fileClockRef.current.present(
-                  event.currentTarget,
-                  playbackGeneration,
-                )
-              )
-                return;
-              setPlaybackReady(true);
-            }
-            updateDuration();
-            const video = videoRef.current;
-            if (!video || autoplayAttemptedRef.current || failed) return;
-            autoplayAttemptedRef.current = true;
-            void video.play().catch(() => undefined);
-          }}
-          onLoadedMetadata={(event) => {
-            if (acceptsMediaEvent(event.currentTarget)) updateDuration();
-          }}
-          onDurationChange={(event) => {
-            if (acceptsMediaEvent(event.currentTarget)) updateDuration();
-          }}
-          onEnded={(event) => {
-            if (acceptsMediaEvent(event.currentTarget)) setPlaying(false);
-          }}
-          onRateChange={(event) => {
-            if (acceptsMediaEvent(event.currentTarget))
-              setRate(event.currentTarget.playbackRate);
-          }}
-          onVolumeChange={(event) => {
-            if (!acceptsMediaEvent(event.currentTarget)) return;
-            setVolume(event.currentTarget.volume);
-            setMuted(event.currentTarget.muted);
-          }}
-          onError={(event) => {
-            if (!acceptsMediaEvent(event.currentTarget)) return;
-            reportPlaybackError();
-          }}
-          onClick={togglePlay}
         />
         <DanmakuLayer
           messages={messages}
           gaps={gaps}
           getTimeMs={getTimeMs}
-          getVideo={getDanmakuVideo}
+          getVideo={getVideo}
           maxBullets={density}
           opacity={opacity}
           fontScale={fontScale}
@@ -698,14 +355,7 @@ export function DanmakuPlayerModal({
             title={muted || volume === 0 ? "取消静音" : "静音"}
             icon={muted || volume === 0 ? <MutedOutlined /> : <SoundOutlined />}
             disabled={failed}
-            onClick={() => {
-              const video = videoRef.current;
-              if (!video) return;
-              if (video.volume === 0) {
-                video.volume = 1;
-                video.muted = false;
-              } else video.muted = !video.muted;
-            }}
+            onClick={toggleMute}
           />
           <input
             type="range"
@@ -716,13 +366,7 @@ export function DanmakuPlayerModal({
             aria-valuetext={`${muted ? 0 : Math.round(volume * 100)}%`}
             value={muted ? 0 : Math.round(volume * 100)}
             disabled={failed}
-            onChange={(event) => {
-              const video = videoRef.current;
-              if (!video) return;
-              const nextVolume = Number(event.currentTarget.value) / 100;
-              video.volume = nextVolume;
-              video.muted = nextVolume === 0;
-            }}
+            onChange={(event) => changeVolume(Number(event.currentTarget.value) / 100)}
           />
           <output>{muted ? 0 : Math.round(volume * 100)}%</output>
         </div>
@@ -749,13 +393,13 @@ export function DanmakuPlayerModal({
                 failed ||
                 positionUnavailable ||
                 duration <= 0 ||
-                editingRange != null ||
+                editingRange ||
                 selectingRange
               }
             >
               <SegmentExportActions
                 exports={exports}
-                disabled={failed || duration <= 0 || editingRange != null}
+                disabled={failed || duration <= 0 || editingRange}
               />
             </SegmentMarkActions>
           }
@@ -764,39 +408,19 @@ export function DanmakuPlayerModal({
               ? [marking.start, marking.end ?? current]
               : null
           }
-          rangeSelection={editingRange?.range ?? null}
-          busy={rangeSaving}
-          onSaveRange={async (start, end) => {
-            if (!editingRange || rangeSaving) return;
-            setRangeSaving(true);
-            try {
-              await updateMarker(editingRange.marker, {
-                positionSeconds: start,
-                endPositionSeconds: end,
-              });
-              setEditingRange(null);
-            } catch {
-              /* preserve adjustment for retry */
-            } finally {
-              setRangeSaving(false);
-            }
-          }}
-          onCancelRange={() => setEditingRange(null)}
-          onAdd={addLabel}
+          rangeSelection={rangeEditor.range}
+          busy={rangeEditor.saving}
+          onSaveRange={rangeEditor.save}
+          onCancelRange={rangeEditor.cancel}
+          onAdd={addMarker}
           onQuickAdd={quickAddLabel}
           onEdit={async (id, text) => {
-            const marker = markers.find((m) => m.id === id);
-            if (marker) await updateMarker(marker, { text });
+            if (markers.some((marker) => marker.id === id))
+              await renameMarker(id, text);
           }}
           onMove={async (id, positionSeconds, endPositionSeconds) => {
-            const marker = markers.find((m) => m.id === id);
-            if (marker)
-              await updateMarker(marker, {
-                positionSeconds,
-                ...(endPositionSeconds !== undefined
-                  ? { endPositionSeconds }
-                  : {}),
-              });
+            if (markers.some((marker) => marker.id === id))
+              await moveMarker(id, positionSeconds, endPositionSeconds);
           }}
           onDelete={async (id) => {
             const marker = markers.find((m) => m.id === id);
@@ -823,16 +447,13 @@ export function DanmakuPlayerModal({
                   aria-label="播放倍速"
                   value={rate}
                   options={PLAYBACK_RATES}
-                  onChange={(value) => {
-                    setRate(value);
-                    if (videoRef.current) videoRef.current.playbackRate = value;
-                  }}
+                  onChange={changeRate}
                 />
               </div>
             </>
           }
           onSeekCommit={(target) => {
-            if (typeof target === "number") seekManually(target);
+            if (typeof target === "number") seek(target);
           }}
         >
           <MarkerNavPanel
@@ -860,33 +481,16 @@ export function DanmakuPlayerModal({
                   ? "录像加载中"
                   : undefined
             }
-            onSeek={seekManually}
-            onEdit={(marker, text) => updateMarker(marker, { text })}
-            onRangeEdit={(marker, start, end) =>
-              updateMarker(marker, {
-                positionSeconds: start,
-                endPositionSeconds: end,
-              })
-            }
+            onSeek={seek}
+            onEdit={(marker, text) => renameMarker(marker.id, text)}
+            onRangeEdit={changeRange}
             onAdjustRange={
               marking.start != null || marking.saving
                 ? undefined
-                : (marker) =>
-                    setEditingRange({
-                      marker,
-                      range: [
-                        marker.positionSeconds,
-                        marker.endPositionSeconds!,
-                      ],
-                    })
+                : rangeEditor.begin
             }
             onDelete={removeMarker}
-            onPreview={(marker) => {
-              seek(marker.positionSeconds, duration, true);
-              previewEnd.current = marker.endPositionSeconds ?? null;
-              if (!compatiblePlayback)
-                void videoRef.current?.play().catch(() => undefined);
-            }}
+            onPreview={(marker) => playRange(marker.positionSeconds, marker.endPositionSeconds)}
             selectingSegments={exports.selecting}
             selectedSegmentIds={exports.selectedSet}
             onSelectSegment={exports.select}
@@ -913,7 +517,7 @@ export function DanmakuPlayerModal({
                 fallbackName={title}
                 disabled={seekDisabled}
                 getExportSettings={() => {
-                  const video = videoRef.current;
+                  const video = getVideo();
                   if (!video || duration <= 0) return;
                   return {
                     durationMs: Math.floor(duration * 1000),

@@ -42,7 +42,7 @@ vi.mock('mpegts.js', () => ({ default: {
 } }));
 vi.mock('../../api/recordings', () => ({
   recordingFileUrl: () => '/file', fetchRecordingPosition: vi.fn(),
-  fetchRecordingMarkers: async () => [], fetchRecordingGaps: async () => [],
+  fetchRecordingMarkers: vi.fn(async () => []), fetchRecordingGaps: async () => [],
   createRecordingMarker: vi.fn(), deleteRecordingMarker: vi.fn(), updateRecordingMarker: vi.fn(),
 }));
 vi.mock('../../api/danmakuWindow', () => ({ fetchDanmakuWindow: vi.fn(async () => ({ messages: [], gaps: [] })) }));
@@ -73,12 +73,13 @@ vi.mock('./DanmakuSettings', () => ({ default: 'settings' }));
 vi.mock('../VideoScreenshotButton', () => ({ VideoScreenshotButton: 'screenshot' }));
 import { DanmakuPlayerModal } from './DanmakuPlayerModal';
 import { DanmakuExportButton } from './DanmakuExportButton';
-import { createRecordingMarker, fetchRecordingPosition } from '../../api/recordings';
+import { createRecordingMarker, fetchRecordingMarkers, fetchRecordingPosition, updateRecordingMarker } from '../../api/recordings';
 import { saveRecordingScreenshot } from '../../api/screenshots';
 import { captureVideoFrame } from '../../utils/player/captureVideoFrame';
 import { fetchDanmakuWindow } from '../../api/danmakuWindow';
 import { exportDanmaku } from '../../api/danmaku';
 import { ApiError } from '../../types/error';
+import type { RecordingMarker } from '../../types/recording';
 
 function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return Children.toArray(node).flatMap(child => isValidElement<Record<string, unknown>>(child)
@@ -103,9 +104,16 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
     track: tree.find(el => el.type === 'track')!.props as unknown as {
       elapsedSeconds: number; previewSecond: number; previewLoading: boolean; quickAddDisabled: boolean;
       onSeekCommit: (second: number) => void; getMarkerPosition: () => Promise<number>;
+      rangeSelection: [number, number] | null; busy: boolean;
+      onSaveRange: (start: number, end: number) => Promise<void>;
+      markers: RecordingMarker[];
+      onAdd: (text: string, second: number) => Promise<void>;
     },
     danmaku: tree.find(el => el.type === 'danmaku')!.props as unknown as { getTimeMs: () => number },
-    markers: tree.find(el => el.type === 'markers')!.props as unknown as { onPreview: (marker: { positionSeconds: number; endPositionSeconds: number }) => void },
+    markers: tree.find(el => el.type === 'markers')!.props as unknown as {
+      onPreview: (marker: { positionSeconds: number; endPositionSeconds: number }) => void;
+      onAdjustRange: (marker: RecordingMarker) => void;
+    },
     failed: tree.some(el => el.props.role === 'alert'),
     errorText: tree.find(el => el.props.role === 'alert')?.props.children,
     formatMenu: exportControls.find(el => el.type === 'popover'),
@@ -133,6 +141,57 @@ beforeEach(() => {
 afterEach(() => {
   for (const slot of h.slots) (slot as { cleanup?: () => void } | undefined)?.cleanup?.();
   vi.useRealTimers(); vi.unstubAllGlobals();
+});
+
+it('keeps the range open after a failed save and closes it after a successful retry', async () => {
+  const marker: RecordingMarker = {
+    id: 'segment', recordingId: props.recordingId, text: '片段 1',
+    positionSeconds: 10, endPositionSeconds: 20, createdAt: '', updatedAt: '',
+  };
+  const patch = { positionSeconds: 12, endPositionSeconds: 18 };
+  vi.mocked(updateRecordingMarker)
+    .mockRejectedValueOnce(new Error('save failed'))
+    .mockResolvedValueOnce({ ...marker, ...patch });
+
+  render().markers.onAdjustRange(marker);
+  const { track } = render();
+  const firstSave = track.onSaveRange(12, 18);
+  expect(render().track.busy).toBe(true);
+  await track.onSaveRange(12, 18);
+  expect(updateRecordingMarker).toHaveBeenCalledTimes(1);
+  await firstSave;
+
+  const retry = render().track;
+  expect(retry.busy).toBe(false);
+  expect(retry.rangeSelection).toEqual([10, 20]);
+  expect(h.message.error).toHaveBeenCalledWith('标记保存失败');
+  await retry.onSaveRange(12, 18);
+  expect(updateRecordingMarker).toHaveBeenLastCalledWith(props.recordingId, marker.id, patch);
+  expect(render().track.rangeSelection).toBeNull();
+});
+
+it('keeps marker loads and saves scoped to the recording that started them', async () => {
+  const oldMarker: RecordingMarker = {
+    id: 'old', recordingId: props.recordingId, text: '旧录像', positionSeconds: 5,
+    createdAt: '', updatedAt: '',
+  };
+  const currentMarker = { ...oldMarker, id: 'new', recordingId: 'other' };
+  let finishOldLoad!: (items: RecordingMarker[]) => void;
+  let finishOldSave!: (marker: RecordingMarker) => void;
+  vi.mocked(fetchRecordingMarkers)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishOldLoad = resolve; }))
+    .mockResolvedValueOnce([currentMarker]);
+  vi.mocked(createRecordingMarker)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishOldSave = resolve; }));
+  const oldSave = render().track.onAdd(oldMarker.text, oldMarker.positionSeconds);
+  render({ recordingId: currentMarker.recordingId });
+  finishOldLoad([oldMarker]);
+  finishOldSave(oldMarker);
+  await oldSave;
+
+  expect(createRecordingMarker).toHaveBeenCalledWith(props.recordingId, oldMarker.text, 5);
+  expect(render({ recordingId: currentMarker.recordingId }).track.markers).toEqual([currentMarker]);
+  expect(fetchRecordingMarkers).toHaveBeenCalledTimes(2);
 });
 
 it('dispatches both fixed replay shortcuts with Shift through one listener', async () => {
@@ -330,6 +389,7 @@ describe('YouTube history playback source transitions', () => {
     const oldTree = tree;
     tree.track.onSeekCommit(120);
     await expect(oldTree.track.getMarkerPosition()).rejects.toThrow('画面尚未就绪');
+    oldPlayer.error?.(); // The old element is still mounted while React switches sources.
     event(oldTree, 'onError', oldVideo);
     tree = render();
     expect(tree.track.quickAddDisabled).toBe(true);
