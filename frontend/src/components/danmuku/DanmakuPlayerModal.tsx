@@ -55,7 +55,6 @@ interface DanmakuPlayerModalProps {
   filePath?: string;
   hasDanmaku?: boolean;
   savesDanmaku?: boolean;
-  /** 定位起播秒（缺口定位用）；就绪后跳到该点。 */
   initialSecond?: number;
   onClose: () => void;
 }
@@ -146,7 +145,9 @@ export function DanmakuPlayerModal({
     setSeekTick((tick) => tick + 1);
   }, [cancelDanmakuLoad]);
   const loadDanmakuAt = useCallback(
-    (second: number) => { void reload(second * 1000); },
+    (second: number) => {
+      void reload(second * 1000);
+    },
     [reload],
   );
   const {
@@ -188,16 +189,24 @@ export function DanmakuPlayerModal({
   useEffect(() => {
     let cancelled = false;
     void fetchRecordingGaps(recordingId)
-      .then((items) => { if (!cancelled) setVideoGaps(items); })
+      .then((items) => {
+        if (!cancelled) setVideoGaps(items);
+      })
       .catch(() => undefined);
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [recordingId]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       const at = getTimeMs();
       if (!Number.isFinite(at)) return;
       const { from, to } = loadedWindowRef.current;
-      if (hasInitialPosition() && !loadingRef.current && (at < from || at > to - 10_000))
+      if (
+        hasInitialPosition() &&
+        !loadingRef.current &&
+        (at < from || at > to - 10_000)
+      )
         void reload(at);
     }, 500);
     return () => {
@@ -302,11 +311,7 @@ export function DanmakuPlayerModal({
           </div>
         </div>
       }
-      footer={
-        <Button size="small" onClick={onClose}>
-          关闭
-        </Button>
-      }
+      footer={false}
       onCancel={onClose}
     >
       <div className="lr-danmaku-player__video">
@@ -366,7 +371,9 @@ export function DanmakuPlayerModal({
             aria-valuetext={`${muted ? 0 : Math.round(volume * 100)}%`}
             value={muted ? 0 : Math.round(volume * 100)}
             disabled={failed}
-            onChange={(event) => changeVolume(Number(event.currentTarget.value) / 100)}
+            onChange={(event) =>
+              changeVolume(Number(event.currentTarget.value) / 100)
+            }
           />
           <output>{muted ? 0 : Math.round(volume * 100)}%</output>
         </div>
@@ -490,7 +497,9 @@ export function DanmakuPlayerModal({
                 : rangeEditor.begin
             }
             onDelete={removeMarker}
-            onPreview={(marker) => playRange(marker.positionSeconds, marker.endPositionSeconds)}
+            onPreview={(marker) =>
+              playRange(marker.positionSeconds, marker.endPositionSeconds)
+            }
             selectingSegments={exports.selecting}
             selectedSegmentIds={exports.selectedSet}
             onSelectSegment={exports.select}

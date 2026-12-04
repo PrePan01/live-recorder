@@ -11,6 +11,25 @@ import {
 import { fetchRecordingPosition, recordingFileUrl } from "../api/recordings";
 import { FilePlaybackClock } from "../utils/player/filePlaybackClock";
 import { NativePlaybackSeek } from "../utils/player/nativePlaybackSeek";
+import { readPref, writePref } from "../utils/prefStorage";
+
+const RECORDING_AUDIO_KEY = "live-recorder.recording-audio";
+const LEGACY_VOLUME_KEY = "live-recorder.recording-volume";
+
+function isVolume(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1;
+}
+
+function readRecordingAudio(): { volume: number; muted: boolean } {
+  const saved = readPref<unknown>(RECORDING_AUDIO_KEY, null);
+  if (saved && typeof saved === "object" && "volume" in saved && "muted" in saved &&
+      isVolume(saved.volume) && typeof saved.muted === "boolean") {
+    return { volume: saved.volume, muted: saved.muted };
+  }
+  const legacyVolume = readPref<unknown>(LEGACY_VOLUME_KEY, 1);
+  const volume = isVolume(legacyVolume) ? legacyVolume : 1;
+  return { volume, muted: volume === 0 };
+}
 
 interface RecordingPlaybackOptions {
   recordingId: string;
@@ -38,15 +57,14 @@ export function useRecordingPlayback({
   const initialSeekApplied = useRef(false);
   const autoplayAttempted = useRef(false);
   const previewEnd = useRef<number | null>(null);
-  const playbackPrefs = useRef({ volume: 1, muted: false, rate: 1 });
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const [nativeSeeking, setNativeSeeking] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(initialSecond);
   const [duration, setDuration] = useState(durationSeconds);
   const [rate, setRate] = useState(1);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
+  const [{ volume, muted }, setAudio] = useState(readRecordingAudio);
+  const playbackPrefs = useRef({ volume, muted, rate });
   const [playbackError, setPlaybackError] = useState<
     "checking" | "missing" | "generic" | null
   >(null);
@@ -90,8 +108,8 @@ export function useRecordingPlayback({
   const hasInitialPosition = useCallback(() => initialSeekApplied.current, []);
 
   useEffect(() => {
-    playbackPrefs.current = { volume, muted, rate };
-  }, [volume, muted, rate]);
+    playbackPrefs.current.rate = rate;
+  }, [rate]);
   useEffect(() => {
     initialSeekApplied.current = false;
     autoplayAttempted.current = false;
@@ -267,6 +285,15 @@ export function useRecordingPlayback({
     setPlaybackReady(true);
     return true;
   };
+  const syncAudio = (video: HTMLVideoElement) => {
+    const { volume, muted } = video;
+    const previous = playbackPrefs.current;
+    if (volume === previous.volume && muted === previous.muted) return;
+    const audio = { volume, muted };
+    playbackPrefs.current = { ...previous, ...audio };
+    writePref(RECORDING_AUDIO_KEY, audio);
+    setAudio(audio);
+  };
   const videoProps: ComponentPropsWithRef<"video"> = {
     ref: attachVideo,
     playsInline: true,
@@ -313,9 +340,7 @@ export function useRecordingPlayback({
       if (acceptsMediaEvent(currentTarget)) setRate(currentTarget.playbackRate);
     },
     onVolumeChange: ({ currentTarget }) => {
-      if (!acceptsMediaEvent(currentTarget)) return;
-      setVolume(currentTarget.volume);
-      setMuted(currentTarget.muted);
+      if (acceptsMediaEvent(currentTarget)) syncAudio(currentTarget);
     },
     onError: ({ currentTarget }) => {
       if (acceptsMediaEvent(currentTarget)) reportPlaybackError();
@@ -331,12 +356,14 @@ export function useRecordingPlayback({
     } else {
       video.muted = !video.muted;
     }
+    syncAudio(video);
   };
   const changeVolume = (value: number) => {
     const video = videoRef.current;
     if (!video) return;
     video.volume = value;
     video.muted = value === 0;
+    syncAudio(video);
   };
   const changeRate = (value: number) => {
     setRate(value);

@@ -100,6 +100,27 @@ export function useVideoPlayback({
   const [reloadToken, setReloadToken] = useState(0);
   const [loadProgress, setLoadProgress] = useState(initialPreviewLoadProgress);
 
+  const syncAudioPreference = useCallback((video: HTMLVideoElement) => {
+    if (thumbnail) return;
+    const previous = audioPreferenceRef.current;
+    // Native controls can change the volume or unmute while autoplay is pending.
+    if (!video.muted) temporarilyMutedRef.current = false;
+    const muted = temporarilyMutedRef.current ? previous.muted : video.muted;
+    const volume = video.volume;
+    if (muted === previous.muted && volume === previous.volume) return;
+    const preference = { muted, volume };
+    audioPreferenceRef.current = preference;
+    if (rememberAudio) writePref(AUDIO_PREF_KEY, preference);
+    audioSettingsChangeRef.current?.(preference);
+  }, [rememberAudio, thumbnail]);
+
+  const restoreAudioPreference = useCallback((video: HTMLVideoElement) => {
+    if (!temporarilyMutedRef.current) return;
+    syncAudioPreference(video);
+    temporarilyMutedRef.current = false;
+    video.muted = audioPreferenceRef.current.muted;
+  }, [syncAudioPreference]);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !audioSettings || thumbnail) return;
@@ -118,21 +139,14 @@ export function useVideoPlayback({
       video.volume = audioPreferenceRef.current.volume;
       video.muted = audioPreferenceRef.current.muted;
     }
-    const rememberAudioPreference = () => {
-      if (!temporarilyMutedRef.current) {
-        audioPreferenceRef.current = {
-          muted: video.muted,
-          volume: video.volume,
-        };
-        if (rememberAudio && !thumbnail)
-          writePref(AUDIO_PREF_KEY, audioPreferenceRef.current);
-        if (!thumbnail) audioSettingsChangeRef.current?.(audioPreferenceRef.current);
-      }
-    };
+    const rememberAudioPreference = () => syncAudioPreference(video);
     video.addEventListener("volumechange", rememberAudioPreference);
-    return () =>
+    return () => {
       video.removeEventListener("volumechange", rememberAudioPreference);
-  }, [rememberAudio, thumbnail]);
+      // The media element queues volumechange and the dialog may close first.
+      if (rememberAudio) syncAudioPreference(video);
+    };
+  }, [rememberAudio, thumbnail, syncAudioPreference]);
 
   // 真实宽高比
   useEffect(() => {
@@ -190,21 +204,9 @@ export function useVideoPlayback({
     const video = videoRef.current;
     const startMutedForAutoplay = () => {
       if (!video) return;
-      if (!temporarilyMutedRef.current) {
-        audioPreferenceRef.current = {
-          muted: video.muted,
-          volume: video.volume,
-        };
-      }
+      syncAudioPreference(video);
       temporarilyMutedRef.current = true;
       video.muted = true;
-    };
-    const restoreAudioPreference = () => {
-      if (!video || !temporarilyMutedRef.current) return;
-      const { muted: preferredMuted, volume } = audioPreferenceRef.current;
-      temporarilyMutedRef.current = false;
-      video.volume = volume;
-      video.muted = preferredMuted;
     };
     const destroyPlayer = (deferred = false) => {
       frameReadyRef.current?.(false);
@@ -353,7 +355,7 @@ export function useVideoPlayback({
       };
       playingListener = () => {
         hasPlayed = true;
-        restoreAudioPreference();
+        if (video) restoreAudioPreference(video);
         lastProgressAt = Date.now();
         frameReadyListener?.();
       };
@@ -436,6 +438,8 @@ export function useVideoPlayback({
     thumbnail,
     holdFrame,
     releaseFrame,
+    restoreAudioPreference,
+    syncAudioPreference,
   ]);
 
   const seekGenRef = useRef(0);
@@ -494,11 +498,7 @@ export function useVideoPlayback({
     const health = watchSeekPlayback(video, fail, () => !stale());
     const onPlaying = () => {
       if (stale() || !positioned) return;
-      if (temporarilyMutedRef.current) {
-        temporarilyMutedRef.current = false;
-        video.volume = audioPreferenceRef.current.volume;
-        video.muted = audioPreferenceRef.current.muted;
-      }
+      restoreAudioPreference(video);
       hasEverPlayedRef.current = true;
       if (!stopWaitingForFrame) {
         stopWaitingForFrame = waitForVideoFrame(
@@ -546,6 +546,7 @@ export function useVideoPlayback({
         // 定位完成后才播放；自动播放被拦时保留原有静音重试。
         void Promise.resolve(instance.play()).catch(() => {
           if (stale()) return;
+          syncAudioPreference(video);
           temporarilyMutedRef.current = true;
           video.muted = true;
           void Promise.resolve(instance.play()).catch(() =>
@@ -593,6 +594,8 @@ export function useVideoPlayback({
     holdFrame,
     releaseFrame,
     reloadToken,
+    restoreAudioPreference,
+    syncAudioPreference,
   ]);
 
   return {

@@ -12,7 +12,7 @@ vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
   useState: (value: unknown) => {
     const i = h.cursor++;
-    if (!(i in h.slots)) h.slots[i] = value;
+    if (!(i in h.slots)) h.slots[i] = typeof value === 'function' ? value() : value;
     return [h.slots[i], (next: unknown) => { h.slots[i] = typeof next === 'function' ? next(h.slots[i]) : next; }];
   },
   useRef: (value: unknown) => h.slots[h.cursor++] ??= { current: value },
@@ -98,6 +98,15 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
   h.effects.splice(0).forEach(effect => effect());
   return {
     video: tree.find(el => el.type === 'video')!,
+    mute: tree.find(el => el.type === 'button' && typeof el.props['aria-pressed'] === 'boolean' &&
+      (el.props['aria-label'] === '静音' || el.props['aria-label'] === '取消静音'))!.props as unknown as {
+      'aria-pressed': boolean;
+      onClick: () => void;
+    },
+    volume: tree.find(el => el.props['aria-label'] === '视频音量')!.props as unknown as {
+      value: number;
+      onChange: (event: { currentTarget: { value: string } }) => void;
+    },
     screenshot: header.find(el => el.type === 'screenshot')!.props as unknown as {
       enabled: boolean; takeScreenshot: () => Promise<void>;
     },
@@ -139,8 +148,53 @@ beforeEach(() => {
   vi.mocked(fetchRecordingPosition).mockResolvedValue({ durationSeconds: 300, positionSeconds: 300, previewOffsetSeconds: null });
 });
 afterEach(() => {
-  for (const slot of h.slots) (slot as { cleanup?: () => void } | undefined)?.cleanup?.();
+  unmount();
   vi.useRealTimers(); vi.unstubAllGlobals();
+});
+
+function unmount() {
+  for (const slot of h.slots) (slot as { cleanup?: () => void } | undefined)?.cleanup?.();
+  h.slots = [];
+}
+
+it('persists mute button clicks across reopen and keeps the previous volume', () => {
+  const storage = new Map([['live-recorder.recording-volume', '0.35']]);
+  Object.assign(window, { localStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } });
+  for (const muted of [false, true, false]) {
+    const player = render();
+    const element = video();
+    (player.video.props.ref as (element: HTMLVideoElement) => void)(element);
+    expect(player.mute['aria-pressed']).toBe(muted);
+    expect(player.volume.value).toBe(muted ? 0 : 35);
+    expect(element.muted).toBe(muted);
+    expect(element.volume).toBe(0.35);
+    player.mute.onClick();
+    expect(element.muted).toBe(!muted);
+    unmount();
+  }
+});
+
+it.each([35, 0])('restores %i%% volume when opening another recording', (percent) => {
+  const storage = new Map<string, string>();
+  Object.assign(window, { localStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } });
+  const firstVideo = video();
+  const player = mount(render(), firstVideo);
+  expect(player.volume.value).toBe(100);
+  player.volume.onChange({ currentTarget: { value: String(percent) } });
+  expect(firstVideo.volume).toBe(percent / 100);
+
+  unmount();
+  const nextPlayer = render({ recordingId: 'other', platform: 'bilibili', filePath: 'next.mp4' });
+  const nextVideo = video();
+  (nextPlayer.video.props.ref as (element: HTMLVideoElement) => void)(nextVideo);
+  expect(nextPlayer.volume.value).toBe(percent);
+  expect(nextVideo.volume).toBe(percent / 100);
 });
 
 it('keeps the range open after a failed save and closes it after a successful retry', async () => {

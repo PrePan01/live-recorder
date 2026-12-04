@@ -10,7 +10,6 @@ import {
 } from "antd";
 import {
   fetchUploads,
-  retryUpload,
   cancelUpload,
   uploadRecording,
 } from "../../../api/openlist";
@@ -19,7 +18,7 @@ import { describeError } from "../../../utils/error/errorMap";
 import { ApiError } from "../../../types/error";
 import { formatRelative } from "../../../utils/format";
 import { useShallow } from "zustand/react/shallow";
-import { useUploadStore } from "../../../stores/uploadStore";
+import { retryUploadAndSync, useUploadStore } from "../../../stores/uploadStore";
 import {
   describeUploadError,
   classifyUploadError,
@@ -52,10 +51,6 @@ export default function UploadStatus({ recordingId }: { recordingId: string }) {
   const [loading, setLoading] = useState(false);
   const liveJobs = useUploadStore(
     useShallow((s) => s.jobs.filter((j) => j.recordingId === recordingId)),
-  );
-  const upsertUpload = useUploadStore((s) => s.upsert);
-  const requestTwoFactorPrompt = useUploadStore(
-    (s) => s.requestTwoFactorPrompt,
   );
 
   const load = async () => {
@@ -183,17 +178,8 @@ export default function UploadStatus({ recordingId }: { recordingId: string }) {
                 <Button
                   size="small"
                   onClick={() =>
-                    void retryUpload(j.id)
-                      .then((updated) => {
-                        upsertUpload(updated);
-                        if (
-                          (updated.error ?? "").includes(
-                            "OpenList 需要 2FA 验证",
-                          )
-                        )
-                          requestTwoFactorPrompt();
-                        return load();
-                      })
+                    void retryUploadAndSync(j.id)
+                      .then(() => load())
                       .catch((e) =>
                         message.error(describeError(e.code, e.message)),
                       )
