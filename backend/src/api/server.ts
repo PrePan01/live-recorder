@@ -10,6 +10,7 @@ import { registerWallRecordingRoutes } from './routes/wall-recordings.js';
 import { WallRecorder } from '../recorder/wall-recording.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerClipQueueRoutes } from './routes/clip-queue.js';
+import { registerRecordingCacheRoutes } from './routes/recording-cache.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerServiceRoutes } from './routes/service.js';
@@ -49,11 +50,18 @@ export interface BuiltApp {
 export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltApp {
   const app = Fastify({ logger: false, forceCloseConnections: true });
   const writes = new Set<string>();
+  const recordingWrites = new Set<string>();
   app.addHook('preHandler', async (req) => {
     if (services.resetting) throw new AppError('DIAGNOSTIC_CONFLICT', '正在重置，请稍后重试');
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) writes.add(req.id);
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      writes.add(req.id);
+      if (req.routeOptions.url?.startsWith('/api/v1/recordings/')) recordingWrites.add(req.id);
+    }
   });
-  app.addHook('onResponse', async (req) => { writes.delete(req.id); });
+  app.addHook('onResponse', async (req) => {
+    writes.delete(req.id);
+    recordingWrites.delete(req.id);
+  });
   const sse = new SSEBroadcaster();
   const preview = new PreviewManager(services);
   services.manager.preview = preview;
@@ -168,6 +176,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   registerClipQueueRoutes(app, services);
   registerTaskRoutes(app, services);
   registerSettingsRoutes(app, services);
+  registerRecordingCacheRoutes(app, services, () => recordingWrites.size > 0);
   registerAlertRoutes(app, services);
   registerServiceRoutes(app, services);
   registerConfigRoutes(app, services);

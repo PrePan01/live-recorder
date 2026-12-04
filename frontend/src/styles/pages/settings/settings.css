@@ -97,6 +97,7 @@
 .lr-settings-content {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
 }
 .lr-settings-page .lr-settings-section {
@@ -112,6 +113,7 @@
   --section-color: var(--lr-yellow);
 }
 .lr-settings-page #files,
+.lr-settings-page #cache-management,
 .lr-settings-page #notifications {
   --section-color: var(--lr-teal);
 }
@@ -802,4 +804,97 @@
   .lr-settings-page #maintenance .lr-settings-runtime .ant-card-extra {
     margin-left: auto;
   }
+}
+
+.lr-settings-cache {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+.lr-settings-cache-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lr-settings-page .lr-settings-cache-filter {
+  width: min(100%, 160px);
+}
+.lr-settings-cache-paths {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lr-settings-cache-overview {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+}
+.lr-settings-cache-chart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 18rem;
+  min-width: 0;
+  max-width: 32rem;
+}
+.lr-settings-cache-chart [data-chart="recording-cache-usage"] {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.lr-settings-cache-chart .ant-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  align-items: center;
+  padding: 2px 8px !important;
+}
+.lr-settings-cache-chart .lr-chart {
+  min-height: 0;
+  overflow: hidden;
+}
+.lr-settings-cache-tooltip-row {
+  display: flex;
+  align-items: center;
+  line-height: 16px;
+}
+.lr-settings-cache-tooltip-row > strong {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lr-settings-cache-stats {
+  display: grid;
+  flex: 1 1 max-content;
+  grid-template-columns: repeat(3, minmax(max-content, 1fr));
+  gap: clamp(4px, 1vw, 8px);
+  max-width: 100%;
+  overflow-x: auto;
+}
+.lr-settings-cache-stats > div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: clamp(5rem, 10vw, 5.5rem);
+  padding: 10px clamp(6px, 1vw, 12px);
+  white-space: nowrap;
+  border: 2px solid var(--lr-ink);
+  border-top: 4px solid var(--lr-teal);
+  background: var(--lr-surface);
+}
+.lr-settings-cache-stats > div:nth-child(2) {
+  border-top-color: var(--lr-yellow);
+}
+.lr-settings-cache-stats > div:nth-child(3) {
+  border-top-color: var(--lr-pink);
+}
+.lr-settings-cache-stats strong {
+  font-family: var(--lr-display);
+  font-size: 1.2rem;
+}
+.lr-settings-cache-stats small {
+  color: var(--lr-muted);
 }

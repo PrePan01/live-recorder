@@ -313,7 +313,7 @@ export default function PipelineFlow({
             id="pipeline-danmaku"
             num="5"
             label="导出弹幕文件"
-            tip="录制完成后自动导出弹幕文件"
+            tip="录制完成后自动导出弹幕文件到录像目录下"
             desc=""
             on={danmakuOn}
             switchNode={<SettingControl id="pipeline-danmaku" />}

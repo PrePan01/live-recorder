@@ -21,6 +21,7 @@ export const SECTIONS = [
   ["authorization", "平台授权", "平台登录与凭据管理"],
   ["notifications", "消息通知", "桌面、邮件与 QQ 消息提醒"],
   ["upload", "自动上传", "OpenList 连接与上传行为"],
+  ["cache-management", "缓存管理", "查看和清理录像数据文件"],
   ["maintenance", "运行信息", "诊断、备份与危险操作"],
 ] as const;
 export interface SettingDefinition {
