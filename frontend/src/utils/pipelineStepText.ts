@@ -7,6 +7,7 @@ export const STEP_LABEL: Record<string, string> = {
   cover: "封面",
   segment: "切片",
   audio: "导出音频",
+  danmaku: "导出弹幕文件",
   convert: "格式转换",
   compress: "压缩",
   archive: "归档",

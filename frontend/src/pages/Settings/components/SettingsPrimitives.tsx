@@ -227,6 +227,7 @@ export function SettingControl({
       "pipeline-verify",
       "pipeline-cover",
       "pipeline-audio",
+      "pipeline-danmaku",
     ].includes(id) ||
     id.startsWith("notify-") ||
     [

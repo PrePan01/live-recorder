@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { InputNumber, Select, Switch, Tooltip } from "antd";
+import { Checkbox, InputNumber, Select, Switch, Tooltip } from "antd";
+import type { DanmakuExportFormat } from "../../../api/danmaku";
 import {
   FIRST_ENABLE_CRF,
   FIRST_ENABLE_SEGMENT_SECONDS,
@@ -11,6 +12,13 @@ import {
   SettingControl,
   SettingsRow,
 } from "./SettingsPrimitives";
+
+const DANMAKU_FORMAT_OPTIONS: { label: string; value: DanmakuExportFormat }[] =
+  [
+    { label: "XML", value: "xml" },
+    { label: "ASS", value: "ass" },
+    { label: "SRT", value: "srt" },
+  ];
 
 function StepFeedback({ id }: { id: string }) {
   return (
@@ -133,6 +141,9 @@ export default function PipelineFlow({
   const verifyOn = model.value("pipeline-verify") === true;
   const coverOn = model.value("pipeline-cover") === true;
   const audioOn = model.value("pipeline-audio") === true;
+  const danmakuOn = model.value("pipeline-danmaku") === true;
+  const danmakuFormats = model.value("pipeline-danmaku-formats") as
+    DanmakuExportFormat[] | undefined;
   const segRaw = model.value("pipeline-segment");
   const segVal = Number(segRaw ?? 0);
   const segOn = segRaw !== undefined && segRaw !== 0;
@@ -199,6 +210,7 @@ export default function PipelineFlow({
     coverOn,
     segOn,
     audioOn,
+    danmakuOn,
     outputFormat,
     crfOn,
     archiveOn,
@@ -298,8 +310,37 @@ export default function PipelineFlow({
             switchNode={<SettingControl id="pipeline-audio" />}
           />
           <StepCard
-            id="pipeline-format"
+            id="pipeline-danmaku"
             num="5"
+            label="导出弹幕文件"
+            tip="录制完成后自动导出弹幕文件"
+            desc=""
+            on={danmakuOn}
+            switchNode={<SettingControl id="pipeline-danmaku" />}
+          >
+            {danmakuOn && (
+              <SettingsRow id="pipeline-danmaku-formats">
+                <div
+                  id="pipeline-danmaku-formats-control"
+                  role="group"
+                  aria-labelledby="pipeline-danmaku-formats-label"
+                >
+                  <Checkbox.Group
+                    className="lr-pipeline-danmaku-formats"
+                    disabled={disabled}
+                    options={DANMAKU_FORMAT_OPTIONS}
+                    value={danmakuFormats ?? []}
+                    onChange={(formats) =>
+                      model.change("pipeline-danmaku-formats", formats)
+                    }
+                  />
+                </div>
+              </SettingsRow>
+            )}
+          </StepCard>
+          <StepCard
+            id="pipeline-format"
+            num="6"
             label="格式转换"
             tip="录制完成后可无损转为 MP4；可选择删除源文件"
             desc={
@@ -317,17 +358,14 @@ export default function PipelineFlow({
             }
           >
             {outputFormat === "mp4" && (
-              <SettingsRow
-                id="pipeline-delete"
-                help="MP4 转换成功后删除录制源文件"
-              >
+              <SettingsRow id="pipeline-delete">
                 <SettingControl id="pipeline-delete" />
               </SettingsRow>
             )}
           </StepCard>
           <StepCard
             id="pipeline-crf"
-            num="6"
+            num="7"
             label="压缩"
             tip="视频文件压缩；压缩档位越低质量越高"
             desc={
@@ -358,11 +396,19 @@ export default function PipelineFlow({
                   min={0}
                   max={51}
                   disabled={disabled}
-                  value={crfInput && model.states["pipeline-crf"]?.phase === "invalid" ? crfInput.value : crfVal}
+                  value={
+                    crfInput &&
+                    model.states["pipeline-crf"]?.phase === "invalid"
+                      ? crfInput.value
+                      : crfVal
+                  }
                   onChange={(v) => {
                     if (v === null) {
                       setCrfInput({ value: null });
-                      model.queue.stage("pipeline-crf", "请输入 0–51 范围内的整数");
+                      model.queue.stage(
+                        "pipeline-crf",
+                        "请输入 0–51 范围内的整数",
+                      );
                     } else {
                       setCrfInput(undefined);
                       model.change("pipeline-crf", v, 500);
@@ -374,7 +420,7 @@ export default function PipelineFlow({
           </StepCard>
           <StepCard
             id="pipeline-archive"
-            num="7"
+            num="8"
             label="归档"
             tip="复制视频到归档目录；未填路径时运行中跳过该步"
             desc="复制视频至归档目录，保留原文件；未填目录时跳过"
@@ -387,9 +433,7 @@ export default function PipelineFlow({
                 onChange={(on) => {
                   setArchiveEditing(on);
                   if (!on) {
-                    model.discard("archive-directory", [
-                      "archive-directory",
-                    ]);
+                    model.discard("archive-directory", ["archive-directory"]);
                     model.change("archive-directory", "");
                   }
                 }}

@@ -630,10 +630,12 @@ export function registerRecordingRoutes(
         id: string;
         artifactId: string;
       };
-      const { target } = (req.body ?? {}) as { target?: "file" | "directory" };
+      const { target, outputIndex } = (req.body ?? {}) as { target?: "file" | "directory"; outputIndex?: number };
       const run = services.pipeline.repo.runForRecording(id);
       const artifact = run?.artifacts.find((item) => item.id === artifactId);
-      if (!artifact?.path) {
+      const outputPath = outputIndex === undefined ? artifact?.path
+        : Number.isInteger(outputIndex) && outputIndex >= 0 ? artifact?.outputFiles?.paths[outputIndex] : null;
+      if (!outputPath) {
         throw new AppError(
           "RESOURCE_NOT_FOUND",
           "管线产物不存在或文件路径不可用",
@@ -648,7 +650,7 @@ export function registerRecordingRoutes(
         });
       }
       const targetPath =
-        target === "directory" ? dirname(artifact.path) : artifact.path;
+        target === "directory" ? dirname(outputPath) : outputPath;
       await stat(targetPath).catch(() => {
         throw new AppError("RESOURCE_NOT_FOUND", "目标文件或目录不存在", {
           recordingId: id,

@@ -38,6 +38,9 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
           SELECT file_path AS path FROM recordings WHERE file_path IS NOT NULL
           UNION SELECT cover_path AS path FROM recordings WHERE cover_path IS NOT NULL
           UNION SELECT path FROM pipeline_artifacts WHERE path IS NOT NULL
+          UNION SELECT files.value AS path FROM pipeline_artifacts, json_each(
+            CASE WHEN json_valid(output_files) THEN output_files ELSE NULL END, '$.paths'
+          ) AS files WHERE files.type = 'text'
           UNION SELECT filePath AS path FROM wall_recordings
           UNION SELECT filePath || '.partial' AS path FROM wall_recordings
         `).all() as { path: string }[];

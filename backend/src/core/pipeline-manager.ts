@@ -7,7 +7,11 @@ import path from 'node:path';
 import type { Services } from './services.js';
 import type { PipelineConfig } from '../types/index.js';
 import { PipelineRepository } from '../db/repositories/pipeline.repo.js';
-import { resolveBin } from '../utils/ffmpeg.js';
+import { probeMediaFile } from '../recorder/integrity.js';
+import { DEFAULT_PIPELINE_CONFIG } from '../types/settings.js';
+import { AppError } from '../types/error.js';
+import { DANMAKU_EXPORT_FORMATS, exportDanmakuFiles, type DanmakuExportFormat } from '../danmaku/export.js';
+import { publishDanmakuFiles } from '../danmaku/export-files.js';
 import { moveMarkerSidecar } from '../storage/recording-markers.js';
 import { removeSeekIndexSidecar } from '../storage/seek-index.js';
 import { extractCoverFrame, segmentFile, exportAudioToMp3, convertToMp4, compressOrRemux, archiveTo, cleanupDir } from '../recorder/pipeline-ffmpeg.js';
@@ -21,7 +25,7 @@ interface QueueEntry {
 }
 /**
  * 后处理管线：并发 N=2 FIFO、录制主链路优先（不占录制线程）。
- * 步骤：verify(ffprobe) → sidecar(元数据) → cover(封面帧) → segment(切片) → compress(压缩/remux) → archive(归档)。
+ * 步骤：校验 → 元数据 → 封面 → 切片 → 音频 → 弹幕 → 格式转换 → 压缩 → 归档。
  * 单步失败 → partial（保成功产物）；致命校验失败（源文件损坏）→ failed 但保留源文件。
  * 配置快照随 run 存储，改配置不追溯历史 run。
  */
@@ -56,7 +60,7 @@ export class PipelineManager {
   pipelineConfig(): PipelineConfig {
     const settings = this.services.settings.load();
     const stored = settings?.pipeline;
-    return { enabled: false, verify: true, segmentSeconds: 0, crf: null, archiveDirectory: '', maxConcurrency: 2, exportAudio: false, exportCover: true, outputFormat: 'source', deleteSourceAfterConvert: false, ...(stored ?? {}) };
+    return { ...structuredClone(DEFAULT_PIPELINE_CONFIG), ...stored };
   }
 
   /** 录制完成时入队（录制优先：仅当运行中 < N 立即执行，否则 FIFO 排队）。 */
@@ -201,8 +205,6 @@ export class PipelineManager {
     }
   }
 
-  private static readonly STEPS = ['verify', 'sidecar', 'cover', 'segment', 'audio', 'convert', 'compress', 'archive'] as const;
-
   /** 复用既有步骤产物（续跑）或新建；顺带推进进度（步骤名/百分比/心跳/ETA）并推送事件。 */
   private stepStart(run: PipelineRun, step: PipelineStep, signal?: AbortSignal): PipelineArtifact {
     // 步界取消检查：删除联动/看门狗收割后不再开新步。
@@ -245,30 +247,91 @@ export class PipelineManager {
   /** 跳步判定=状态 ok 且产物有效（存在且非空）；无产物步骤只看状态。 */
   private stepDone(art: PipelineArtifact): boolean {
     if (art.status !== 'ok') return false;
-    if (!art.path) return true;
-    try {
-      return statSync(art.path).size > 0;
-    } catch {
-      return false;
-    }
+    const paths = art.outputFiles?.paths ?? (art.path ? [art.path] : []);
+    return paths.every(file => {
+      try {
+        return statSync(file).size > 0;
+      } catch {
+        return false;
+      }
+    });
   }
 
   private configForRun(run: PipelineRun): PipelineConfig {
     // Every queued run already has a complete snapshot.  Keep explicit defaults
     // for pre-snapshot rows created by older versions.
     return {
-      enabled: false,
-      verify: true,
-      segmentSeconds: 0,
-      crf: null,
-      archiveDirectory: '',
-      maxConcurrency: 2,
-      exportAudio: false,
-      exportCover: true,
-      outputFormat: 'source',
-      deleteSourceAfterConvert: false,
+      ...structuredClone(DEFAULT_PIPELINE_CONFIG),
       ...(run.configSnapshot as Partial<PipelineConfig>),
     };
+  }
+
+  private async exportDanmaku(run: PipelineRun, filePath: string, formats: DanmakuExportFormat[], media: PipelineMedia, signal?: AbortSignal): Promise<PipelineArtifact> {
+    const artifact = this.stepStart(run, 'danmaku', signal);
+    if (artifact.outputFiles?.paths.length === formats.length && this.stepDone(artifact)) return artifact;
+    if (!formats.length) {
+      this.pipelineRepo.setArtifact(artifact.id, { status: 'skipped', error: '未选择弹幕导出格式', endedAt: this.services.clock.iso() });
+      return this.pipelineRepo.artifact(artifact.id)!;
+    }
+    this.pipelineRepo.setArtifact(artifact.id, { status: 'running', error: null, startedAt: this.services.clock.iso() });
+    try {
+      const onProgress = this.stepProgressReporter(run, 'danmaku', signal);
+      const { paths } = await exportDanmakuFiles(filePath, {
+        directory: path.dirname(filePath), formats,
+        durationMs: media.durationMs ?? Infinity,
+        width: media.width ?? 1920, height: media.height ?? 1080,
+        opacity: 0.9, density: 40,
+      }, { signal, onProgress: () => onProgress(0, 0) });
+      try {
+        const stats = await Promise.all(paths.map(file => stat(file)));
+        signal?.throwIfAborted();
+        this.pipelineRepo.setArtifact(artifact.id, {
+          status: 'ok', path: paths[0]!, outputFiles: { videoPath: filePath, paths },
+          sizeBytes: stats.reduce((total, info) => total + info.size, 0), endedAt: this.services.clock.iso(),
+        });
+      } catch (error) {
+        await Promise.allSettled(paths.map(file => unlink(file)));
+        throw error;
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      this.pipelineRepo.setArtifact(artifact.id, {
+        status: error instanceof AppError && error.code === 'RECORDING_EMPTY' ? 'skipped' : 'failed',
+        error: error instanceof Error ? error.message : '弹幕导出失败', endedAt: this.services.clock.iso(),
+      });
+    }
+    return this.pipelineRepo.artifact(artifact.id)!;
+  }
+
+  private async alignDanmakuOutput(artifact: PipelineArtifact, filePath: string, signal?: AbortSignal): Promise<boolean> {
+    const output = artifact.outputFiles;
+    if (!output || output.videoPath === filePath) return true;
+    signal?.throwIfAborted();
+    const previous = path.parse(output.videoPath);
+    const current = path.parse(filePath);
+    if (previous.dir === current.dir && previous.name === current.name) {
+      // A container-only change leaves the subtitle names valid.
+      this.pipelineRepo.setArtifact(artifact.id, { outputFiles: { ...output, videoPath: filePath } });
+      return true;
+    }
+    let paths: string[] = [];
+    try {
+      paths = await publishDanmakuFiles(output.paths, filePath);
+      signal?.throwIfAborted();
+      this.pipelineRepo.setArtifact(artifact.id, {
+        path: paths[0]!, outputFiles: { paths, videoPath: filePath },
+      });
+    } catch (error) {
+      await Promise.allSettled(paths.map(file => unlink(file)));
+      signal?.throwIfAborted();
+      this.pipelineRepo.setArtifact(artifact.id, {
+        status: 'failed', error: `更新弹幕文件名失败：${error instanceof Error ? error.message : String(error)}`,
+        endedAt: this.services.clock.iso(),
+      });
+      return false;
+    }
+    await Promise.allSettled(output.paths.map(file => unlink(file)));
+    return true;
   }
 
   private async runInner(entry: QueueEntry, resumeRunId?: string, signal?: AbortSignal): Promise<void> {
@@ -319,10 +382,13 @@ export class PipelineManager {
     const sidecar = this.stepStart(run, 'sidecar', signal);
       this.pipelineRepo.setArtifact(sidecar.id, { status: 'running', startedAt: this.services.clock.iso() });
       const st = await stat(recording.filePath);
+      const formats = config.exportDanmaku === true && Array.isArray(config.danmakuFormats)
+        ? DANMAKU_EXPORT_FORMATS.filter(format => config.danmakuFormats?.includes(format)) : [];
+      const media = await probePipelineMedia(recording.filePath, formats.includes('ass'));
       // 元数据整替=先并后写：保留其他写点已落的键（如导出编码面 actualEncoder/fallbackReason）。
       const metadata = {
         ...(this.services.recordings.get(recording.id)?.metadata ?? {}),
-        durationMs: await probeDurationMs(recording.filePath),
+        durationMs: media.durationMs,
         segmentCount: recording.platform === "youtube" ? (recording.metadata?.segmentCount ?? 1) : 1,
         quality: recording.quality ?? null,
         size: st.size,
@@ -384,6 +450,10 @@ export class PipelineManager {
           });
         }
       }
+
+      const danmaku = config.exportDanmaku === true
+        ? await this.exportDanmaku(run, recording.filePath, formats, media, signal) : null;
+      if (danmaku?.status === 'failed') finalStatus = 'partial';
 
       // ⑤ convert：格式转换独立于压缩；产物校验完成前不触碰源文件。
       {
@@ -483,6 +553,10 @@ export class PipelineManager {
             });
           }
         }
+      }
+
+      if (danmaku?.status === 'ok' && !(await this.alignDanmakuOutput(danmaku, recording.filePath, signal))) {
+        finalStatus = 'partial';
       }
 
       // ⑥ archive：归档（copy 到归档目录，保留源文件）。
@@ -586,27 +660,22 @@ export class PipelineManager {
   }
 }
 
-async function probeDurationMs(filePath: string): Promise<number | null> {
-  try {
-    const { spawn } = await import('node:child_process');
-    return await new Promise<number | null>((resolve) => {
-      const child = spawn(resolveBin('ffprobe'), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', filePath], { windowsHide: true });
-      let out = '';
-      const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 15_000);
-      child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
-      child.on('error', () => { clearTimeout(timer); resolve(null); });
-      child.on('close', () => {
-        clearTimeout(timer);
-        try {
-          resolve(Math.round(Number((JSON.parse(out) as { format?: { duration?: string } }).format?.duration ?? 0) * 1000));
-        } catch {
-          resolve(null);
-        }
-      });
-    });
-  } catch {
-    return null;
-  }
+interface PipelineMedia { durationMs: number | null; width?: number; height?: number }
+
+async function probePipelineMedia(filePath: string, dimensions: boolean): Promise<PipelineMedia> {
+  const result = await probeMediaFile<{
+    format?: { duration?: string };
+    streams?: Array<{ width?: number; height?: number }>;
+  }>(filePath, dimensions
+    ? ['-select_streams', 'v:0', '-show_entries', 'format=duration:stream=width,height']
+    : ['-show_entries', 'format=duration']);
+  if (result.outcome !== 'ok') return { durationMs: null };
+  const durationMs = Math.round(Number(result.data.format?.duration) * 1000);
+  const { width, height } = result.data.streams?.[0] ?? {};
+  return {
+    durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : null,
+    ...(width && width > 0 && height && height > 0 ? { width, height } : {}),
+  };
 }
 
 export type { Recording };

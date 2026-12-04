@@ -59,10 +59,11 @@ export async function openPipelineArtifact(
   recordingId: string,
   artifactId: string,
   target: "file" | "directory",
+  outputIndex?: number,
 ): Promise<void> {
   await http.post(
     `/recordings/${recordingId}/pipeline/artifacts/${artifactId}/open`,
-    { target },
+    { target, outputIndex },
   );
 }
 
