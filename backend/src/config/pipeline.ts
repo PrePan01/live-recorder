@@ -1,5 +1,6 @@
 import { AppError } from '../types/error.js';
 import { DEFAULT_PIPELINE_CONFIG, type PipelineConfig } from '../types/settings.js';
+import { DANMAKU_EXPORT_FORMATS } from '../danmaku/export.js';
 
 /** V5 管线配置校验：返回 AppError 或 null。 */
 export function validatePipelineConfig(input: unknown): AppError | null {
@@ -19,6 +20,14 @@ export function validatePipelineConfig(input: unknown): AppError | null {
   }
   if (config.exportAudio !== undefined && typeof config.exportAudio !== 'boolean') {
     return new AppError('PIPELINE_CONFIG_INVALID', 'exportAudio 必须为布尔值');
+  }
+  if (config.exportDanmaku !== undefined && typeof config.exportDanmaku !== 'boolean') {
+    return new AppError('PIPELINE_CONFIG_INVALID', 'exportDanmaku 必须为布尔值');
+  }
+  if (config.danmakuFormats !== undefined && (!Array.isArray(config.danmakuFormats) ||
+    config.danmakuFormats.some(format => !DANMAKU_EXPORT_FORMATS.includes(format)) ||
+    new Set(config.danmakuFormats).size !== config.danmakuFormats.length)) {
+    return new AppError('PIPELINE_CONFIG_INVALID', '弹幕导出格式必须为 XML、ASS、SRT 中不重复的选项');
   }
   if (config.exportCover !== undefined && typeof config.exportCover !== 'boolean') {
     return new AppError('PIPELINE_CONFIG_INVALID', 'exportCover 必须为布尔值');

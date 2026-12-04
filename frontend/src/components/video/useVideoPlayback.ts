@@ -1,4 +1,9 @@
-import { resetPreviewMediaClock, setLiveMediaOrigin, readPreviewElapsed } from "../../utils/player/previewMediaClock";
+import { LOCAL_STORAGE_KEYS } from "../../constant/storageKeys";
+import {
+  resetPreviewMediaClock,
+  setLiveMediaOrigin,
+  readPreviewElapsed,
+} from "../../utils/player/previewMediaClock";
 import mpegts from "mpegts.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { previewWsUrl } from "../../api/client";
@@ -17,18 +22,24 @@ import {
 } from "../../utils/player/videoFrameTransition";
 
 import type { VideoPlayerProps } from "./types";
-import { advancePreviewLoadProgress, initialPreviewLoadProgress } from "../../utils/player/previewLoadProgress";
+import {
+  advancePreviewLoadProgress,
+  initialPreviewLoadProgress,
+} from "../../utils/player/previewLoadProgress";
 import { readPref, writePref } from "../../utils/prefStorage";
-const AUDIO_PREF_KEY = "live-recorder.preview-audio";
 type AudioPreference = { muted: boolean; volume: number };
 
 function readAudioPreference(fallback: AudioPreference): AudioPreference {
-  const saved = readPref<unknown>(AUDIO_PREF_KEY, null);
+  const saved = readPref<unknown>(LOCAL_STORAGE_KEYS.previewAudio, null);
   if (typeof saved !== "object" || saved === null) return fallback;
   const { muted, volume } = saved as Partial<AudioPreference>;
-  return typeof muted === "boolean" && typeof volume === "number" &&
-    Number.isFinite(volume) && volume >= 0 && volume <= 1
-    ? { muted, volume } : fallback;
+  return typeof muted === "boolean" &&
+    typeof volume === "number" &&
+    Number.isFinite(volume) &&
+    volume >= 0 &&
+    volume <= 1
+    ? { muted, volume }
+    : fallback;
 }
 const RETRY_DELAYS_MS = [1_000, 3_000, 5_000];
 const STALL_TIMEOUT_MS = 12_000;
@@ -65,7 +76,11 @@ export function useVideoPlayback({
   const liveFirstFrameRef = useRef(onLiveFirstFrame);
   liveFirstFrameRef.current = onLiveFirstFrame;
   // 回调随父组件刷新而变化，不代表回看源变化，不能触发销毁/重新加载。
-  const seekCallbacksRef = useRef({ onSeekTail, onSeekFirstFrame, onSeekError });
+  const seekCallbacksRef = useRef({
+    onSeekTail,
+    onSeekFirstFrame,
+    onSeekError,
+  });
   seekCallbacksRef.current = { onSeekTail, onSeekFirstFrame, onSeekError };
   const isSeeking = Boolean(seek);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -100,41 +115,62 @@ export function useVideoPlayback({
   const [reloadToken, setReloadToken] = useState(0);
   const [loadProgress, setLoadProgress] = useState(initialPreviewLoadProgress);
 
+  const syncAudioPreference = useCallback(
+    (video: HTMLVideoElement) => {
+      if (thumbnail) return;
+      const previous = audioPreferenceRef.current;
+      // Native controls can change the volume or unmute while autoplay is pending.
+      if (!video.muted) temporarilyMutedRef.current = false;
+      const muted = temporarilyMutedRef.current ? previous.muted : video.muted;
+      const volume = video.volume;
+      if (muted === previous.muted && volume === previous.volume) return;
+      const preference = { muted, volume };
+      audioPreferenceRef.current = preference;
+      if (rememberAudio) writePref(LOCAL_STORAGE_KEYS.previewAudio, preference);
+      audioSettingsChangeRef.current?.(preference);
+    },
+    [rememberAudio, thumbnail],
+  );
+
+  const restoreAudioPreference = useCallback(
+    (video: HTMLVideoElement) => {
+      if (!temporarilyMutedRef.current) return;
+      syncAudioPreference(video);
+      temporarilyMutedRef.current = false;
+      video.muted = audioPreferenceRef.current.muted;
+    },
+    [syncAudioPreference],
+  );
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !audioSettings || thumbnail) return;
     audioPreferenceRef.current = audioSettings;
-    if (video.volume !== audioSettings.volume) video.volume = audioSettings.volume;
+    if (video.volume !== audioSettings.volume)
+      video.volume = audioSettings.volume;
     if (!temporarilyMutedRef.current && video.muted !== audioSettings.muted)
       video.muted = audioSettings.muted;
   }, [audioSettings, thumbnail]);
 
-  // 仅观看弹窗持久化；封面和直播墙的静音状态不覆盖观看偏好。
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     if (rememberAudio && !thumbnail) {
-      audioPreferenceRef.current = readAudioPreference(audioPreferenceRef.current);
+      audioPreferenceRef.current = readAudioPreference(
+        audioPreferenceRef.current,
+      );
       video.volume = audioPreferenceRef.current.volume;
       video.muted = audioPreferenceRef.current.muted;
     }
-    const rememberAudioPreference = () => {
-      if (!temporarilyMutedRef.current) {
-        audioPreferenceRef.current = {
-          muted: video.muted,
-          volume: video.volume,
-        };
-        if (rememberAudio && !thumbnail)
-          writePref(AUDIO_PREF_KEY, audioPreferenceRef.current);
-        if (!thumbnail) audioSettingsChangeRef.current?.(audioPreferenceRef.current);
-      }
-    };
+    const rememberAudioPreference = () => syncAudioPreference(video);
     video.addEventListener("volumechange", rememberAudioPreference);
-    return () =>
+    return () => {
       video.removeEventListener("volumechange", rememberAudioPreference);
-  }, [rememberAudio, thumbnail]);
+      // The media element queues volumechange and the dialog may close first.
+      if (rememberAudio) syncAudioPreference(video);
+    };
+  }, [rememberAudio, thumbnail, syncAudioPreference]);
 
-  // 真实宽高比
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !onStreamAspectRatio) return;
@@ -190,21 +226,9 @@ export function useVideoPlayback({
     const video = videoRef.current;
     const startMutedForAutoplay = () => {
       if (!video) return;
-      if (!temporarilyMutedRef.current) {
-        audioPreferenceRef.current = {
-          muted: video.muted,
-          volume: video.volume,
-        };
-      }
+      syncAudioPreference(video);
       temporarilyMutedRef.current = true;
       video.muted = true;
-    };
-    const restoreAudioPreference = () => {
-      if (!video || !temporarilyMutedRef.current) return;
-      const { muted: preferredMuted, volume } = audioPreferenceRef.current;
-      temporarilyMutedRef.current = false;
-      video.volume = volume;
-      video.muted = preferredMuted;
     };
     const destroyPlayer = (deferred = false) => {
       frameReadyRef.current?.(false);
@@ -213,7 +237,8 @@ export function useVideoPlayback({
       if (playingListener && video)
         video.removeEventListener("playing", playingListener);
       playingListener = null;
-      if (frameReadyListener && video) video.removeEventListener('loadeddata', frameReadyListener);
+      if (frameReadyListener && video)
+        video.removeEventListener("loadeddata", frameReadyListener);
       frameReadyListener = null;
       const current = player;
       if (current) holdFrame();
@@ -250,7 +275,10 @@ export function useVideoPlayback({
         switchedBeforeFrame = true;
         setLoadProgress(initialPreviewLoadProgress);
       } else {
-        setLoadProgress({ percent: 5, label: `连接中断，准备重试（${retry}/${RETRY_DELAYS_MS.length}）…` });
+        setLoadProgress({
+          percent: 5,
+          label: `连接中断，准备重试（${retry}/${RETRY_DELAYS_MS.length}）…`,
+        });
       }
       timer = setTimeout(() => {
         timer = null;
@@ -276,11 +304,13 @@ export function useVideoPlayback({
         const check = new AbortController();
         checking = check;
         checkedSinceFrame = true;
-        void checkPreviewEnded(roomId, check.signal).catch(() => false).then(ended => {
-          if (disposed || checking !== check) return;
-          checking = null;
-          if (ended) endLivePlayback();
-        });
+        void checkPreviewEnded(roomId, check.signal)
+          .catch(() => false)
+          .then((ended) => {
+            if (disposed || checking !== check) return;
+            checking = null;
+            if (ended) endLivePlayback();
+          });
       }
       // The normal retry backoff runs while the room status is being checked.
       scheduleReconnect();
@@ -301,7 +331,9 @@ export function useVideoPlayback({
       setLoadProgress(initialPreviewLoadProgress);
       const reportProgress = (stage: string) => {
         if (disposed || player !== instance) return;
-        setLoadProgress(current => advancePreviewLoadProgress(current, stage));
+        setLoadProgress((current) =>
+          advancePreviewLoadProgress(current, stage),
+        );
       };
       const instance: mpegts.Player = mpegts.createPlayer(
         {
@@ -312,7 +344,9 @@ export function useVideoPlayback({
         },
         livePreviewConfig(
           thumbnail,
-          thumbnail ? undefined : (origin) => setLiveMediaOrigin(clockVideo, origin),
+          thumbnail
+            ? undefined
+            : (origin) => setLiveMediaOrigin(clockVideo, origin),
           platform,
           thumbnail ? undefined : reportProgress,
           () => {
@@ -327,7 +361,7 @@ export function useVideoPlayback({
       instance.attachMediaElement(videoRef.current);
       frameReadyListener = () => {
         if (disposed || player !== instance) return;
-        reportProgress('decoded');
+        reportProgress("decoded");
         if (!stopWaitingForFrame) {
           stopWaitingForFrame = waitForVideoFrame(
             videoRef.current!,
@@ -341,8 +375,8 @@ export function useVideoPlayback({
               checkedSinceFrame = false;
               switchedBeforeFrame = false;
               hasEverPlayedRef.current = true;
-              reportProgress('presented');
-              setState('playing');
+              reportProgress("presented");
+              setState("playing");
               releaseFrame();
               frameReadyRef.current?.(true);
               liveFirstFrameRef.current?.();
@@ -353,11 +387,11 @@ export function useVideoPlayback({
       };
       playingListener = () => {
         hasPlayed = true;
-        restoreAudioPreference();
+        if (video) restoreAudioPreference(video);
         lastProgressAt = Date.now();
         frameReadyListener?.();
       };
-      videoRef.current.addEventListener('loadeddata', frameReadyListener);
+      videoRef.current.addEventListener("loadeddata", frameReadyListener);
       videoRef.current.addEventListener("playing", playingListener);
       instance.on(EVENTS.ERROR, (_t, _detail) => {
         if (player !== instance || disposed) return;
@@ -386,13 +420,17 @@ export function useVideoPlayback({
           lastMediaTime = video.currentTime;
           lastProgressAt = Date.now();
           retry = 0;
-          if (gapRecoveryTarget !== null && video.currentTime > gapRecoveryTarget + 0.25) {
+          if (
+            gapRecoveryTarget !== null &&
+            video.currentTime > gapRecoveryTarget + 0.25
+          ) {
             gapRecoveries = 0;
             gapRecoveryTarget = null;
           }
           return;
         }
-        const waitingMs = Date.now() - (hasPresentedFrame ? lastProgressAt : startedAt);
+        const waitingMs =
+          Date.now() - (hasPresentedFrame ? lastProgressAt : startedAt);
         if (waitingMs >= 2_000 && gapRecoveries < 2) {
           const target = liveBufferGapTarget(video);
           if (target !== null) {
@@ -406,13 +444,16 @@ export function useVideoPlayback({
             }
           }
         }
-        const timeout = !hasPlayed && platform === "youtube"
-          ? YOUTUBE_STARTUP_TIMEOUT_MS
-          : STALL_TIMEOUT_MS;
+        const timeout =
+          !hasPlayed && platform === "youtube"
+            ? YOUTUBE_STARTUP_TIMEOUT_MS
+            : STALL_TIMEOUT_MS;
         if (waitingMs >= timeout) {
           reportError(
             "live-preview-stall",
-            new Error(`无帧超时 platform=${platform ?? "unknown"} played=${hasPlayed} presented=${hasPresentedFrame} readyState=${video.readyState} paused=${video.paused} currentTime=${video.currentTime} retry=${retry}`),
+            new Error(
+              `无帧超时 platform=${platform ?? "unknown"} played=${hasPlayed} presented=${hasPresentedFrame} readyState=${video.readyState} paused=${video.paused} currentTime=${video.currentTime} retry=${retry}`,
+            ),
           );
           handleLiveFailure();
         }
@@ -436,6 +477,8 @@ export function useVideoPlayback({
     thumbnail,
     holdFrame,
     releaseFrame,
+    restoreAudioPreference,
+    syncAudioPreference,
   ]);
 
   const seekGenRef = useRef(0);
@@ -494,11 +537,7 @@ export function useVideoPlayback({
     const health = watchSeekPlayback(video, fail, () => !stale());
     const onPlaying = () => {
       if (stale() || !positioned) return;
-      if (temporarilyMutedRef.current) {
-        temporarilyMutedRef.current = false;
-        video.volume = audioPreferenceRef.current.volume;
-        video.muted = audioPreferenceRef.current.muted;
-      }
+      restoreAudioPreference(video);
       hasEverPlayedRef.current = true;
       if (!stopWaitingForFrame) {
         stopWaitingForFrame = waitForVideoFrame(
@@ -524,7 +563,6 @@ export function useVideoPlayback({
     instance.on(EVENTS.ERROR, (_type, detail) =>
       fail(`player error: ${String(detail)}`),
     );
-    // 吸附偏移超 GOP 量级=索引错乱信号：不等永不可能的缓冲覆盖，按流起点放行并留诊断。
     const offsetPlausible = isPlausibleSeekOffset(
       seek.second,
       seek.startSecond,
@@ -546,6 +584,7 @@ export function useVideoPlayback({
         // 定位完成后才播放；自动播放被拦时保留原有静音重试。
         void Promise.resolve(instance.play()).catch(() => {
           if (stale()) return;
+          syncAudioPreference(video);
           temporarilyMutedRef.current = true;
           video.muted = true;
           void Promise.resolve(instance.play()).catch(() =>
@@ -555,14 +594,12 @@ export function useVideoPlayback({
       },
       () => !stale(),
       () => {
-        // 看狗放行：定位超时从缓冲起点起播（误差不超一个 GOP），留诊断痕。
         reportError(
           "jump-seek-watchdog",
           new Error(`seek fallback gen=${gen} second=${seek.second}`),
         );
       },
     );
-    // 载入延迟到下一帧：StrictMode 双跑 effect 时首帧载入被取消，同一目标只发一次起流。
     const loadFrame = requestAnimationFrame(() => {
       if (stale()) return;
       try {
@@ -593,6 +630,8 @@ export function useVideoPlayback({
     holdFrame,
     releaseFrame,
     reloadToken,
+    restoreAudioPreference,
+    syncAudioPreference,
   ]);
 
   return {

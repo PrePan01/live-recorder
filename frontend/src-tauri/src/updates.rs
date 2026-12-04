@@ -1,7 +1,7 @@
 //! GitHub-hosted installer downloads.
 //!
 //! Windows 的安装阶段以 NSIS 被动模式就地覆盖并自动重启（见 [`install`]），
-//! 其余平台仍交给系统安装流程处理。
+//! 支持 Sparkle 的 macOS 构建在用户点击时启动原生更新流程。
 use reqwest::blocking::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -22,10 +22,10 @@ use tauri_plugin_shell::ShellExt;
 
 const MANIFEST_URL: &str =
     "https://github.com/PrePan01/live-recorder/releases/latest/download/latest.json";
-const RELEASE_PREFIX: &str = "https://github.com/PrePan01/live-recorder/releases/download/";
+pub(super) const RELEASE_PREFIX: &str = "https://github.com/PrePan01/live-recorder/releases/download/";
 /// #28 大陆加速镜像（HTTPS，匿名可读）：优先用于检查清单与下载安装包，失败自动回退 GitHub。
 /// 清单由 CI 以 no-cache 上传（#43），SHA256 校验安装包完整性。
-const MIRROR_ORIGIN: &str = "https://cdn.live-rec.bspartner.top";
+pub(super) const MIRROR_ORIGIN: &str = "https://cdn.live-rec.bspartner.top";
 const MIRROR_MANIFEST_URL: &str = "https://cdn.live-rec.bspartner.top/latest.json";
 /// 弱网鲁棒性（#28）：清单检查与下载失败的网络类错误重试次数（指数退避）。
 /// 清单：CDN 优先（1 次、20s），GitHub 兜底探测（1 次、5s，仅当 CDN 判「无更新」时才探测；
@@ -67,6 +67,7 @@ pub struct Update {
 pub struct Snapshot {
     revision: u64,
     current_version: String,
+    native_mac_update: bool,
     phase: String,
     update: Option<Update>,
     downloaded: u64,
@@ -248,6 +249,8 @@ fn initialize(app: &AppHandle) -> Result<(), String> {
     let current = app.package_info().version.to_string();
     publish(app, |s| {
         s.current_version = current.clone();
+        #[cfg(target_os = "macos")]
+        { s.native_mac_update = crate::sparkle::available(); }
         s.phase = "idle".into();
     });
     let dir = cache(app)?;
@@ -801,12 +804,17 @@ fn verify_trusted(pubkey: Option<&str>, path: &Path, asset: &Asset) -> Result<()
 /// Windows：以 NSIS 被动模式就地更新——`/P` 只显示安装进度条（不静默、也不要用户点向导）、
 /// `/UPDATE` 覆盖安装而不走「先卸载」分支（避免整包重装、保留快捷方式与注册表）、
 /// `/R` 安装完成后自动重启应用。安装程序需要替换正在运行的 exe，因此本进程随后立即退出。
-/// 其余平台维持打开安装包（macOS DMG）由系统接手的既有流程。
+/// macOS 正式包由 Sparkle 负责下载、验签、替换与重启。
 fn install(app: AppHandle) -> Result<(), String> {
     initialize(&app)?;
     let manager = app.state::<UpdateManager>();
     let _guard = manager.operation.lock().unwrap();
     let snapshot = manager.state.lock().unwrap().clone();
+    #[cfg(target_os = "macos")]
+    if snapshot.native_mac_update {
+        let update = snapshot.update.ok_or("暂无可安装的更新")?;
+        return crate::sparkle::start(&app, &update.version);
+    }
     if snapshot.phase != "ready" {
         return Err("安装包尚未下载完成".into());
     }
@@ -848,7 +856,7 @@ fn install_platform(app: &AppHandle, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 其余平台维持打开安装包（macOS DMG）由系统安装流程接手的既有行为。
+/// 无原生更新器的构建仍可手动安装。
 #[cfg(not(windows))]
 fn install_platform(app: &AppHandle, path: &Path) -> Result<(), String> {
     #[allow(deprecated)]

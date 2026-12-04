@@ -5,7 +5,7 @@ import {
   fetchPerformanceDiagnostics,
   type PerformanceDiagnostic,
 } from "../../../api/diagnostics";
-import { PLATFORM_LABEL } from "../../../utils/room/roomPlatform";
+import { PLATFORM_LABEL } from "../../../constant/platformDisplayConstants";
 import { formatTime } from "../../../utils/format";
 import type { SelfCheckItem, SelfCheckStatus } from "../../../api/service";
 import type { Room } from "../../../types/room";

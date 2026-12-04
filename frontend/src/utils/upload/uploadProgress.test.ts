@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatUploadWait, cloudFinalizingText, uploadPhaseLabel, uploadPhaseText } from './uploadProgress';
+import { formatUploadWait, cloudFinalizingText, phaseOfUpload, uploadPhaseLabel, uploadPhaseText } from './uploadProgress';
 
 const NOW = new Date('2026-09-06T03:00:00.000Z').getTime();
 
@@ -51,6 +51,15 @@ describe('uploadPhaseLabel', () => {
     expect(uploadPhaseLabel(null, 100)).toBe('最终确认');
     expect(uploadPhaseLabel('resuming', 50)).toBe('恢复进度');
   });
+});
+
+it.each([
+  [49, 'sending'],
+  [50, 'cloud'],
+  [98, 'cloud'],
+  [99, 'verifying'],
+])('maps upload progress %i to %s at the stage boundary', (progress, phase) => {
+  expect(phaseOfUpload(progress)).toBe(phase);
 });
 
 describe('uploadPhaseText', () => {

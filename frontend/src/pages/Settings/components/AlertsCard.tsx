@@ -55,7 +55,12 @@ export default function AlertsCard() {
         </Space>
       }
     >
-      <div tabIndex={0} aria-label="告警列表">
+      <div
+        className="lr-alerts-card__list"
+        role="region"
+        aria-label="告警列表"
+        tabIndex={0}
+      >
         <List
           dataSource={alerts}
           locale={{ emptyText: "暂无告警" }}

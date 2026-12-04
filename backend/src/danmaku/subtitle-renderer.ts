@@ -13,7 +13,13 @@ function clean(text: string): string {
 }
 export type SubtitleOptions = Omit<DanmakuExportOptions, 'directory'>;
 export function validSubtitleMessage(m: DanmakuMessage, gaps: DanmakuGap[], options: SubtitleOptions): boolean {
-  return m.tMs !== null && Number.isFinite(m.tMs) && m.tMs >= 0 && m.tMs < options.durationMs && !m.unmappable && !!clean(m.text) && !gaps.some(g => m.tMs! >= g.fromMs && m.tMs! < g.toMs);
+  const time = m.tMs;
+  if (time === null || !Number.isFinite(time) || time < 0 || time >= options.durationMs || m.unmappable || !clean(m.text)) {
+    return false;
+  }
+  // Older collectors could open a stop gap at the last saved message's timestamp.
+  return !gaps.some(gap => time >= gap.fromMs && time < gap.toMs &&
+    (gap.reason !== 'collector_stopped' || time !== gap.fromMs));
 }
 export function srtHeader(index: number, start: number, next: number, duration: number): string {
   return `${index}\n${timestamp(start)} --> ${timestamp(Math.min(duration, start + 3000, next))}\n`;

@@ -1106,6 +1106,11 @@ ALTER TABLE rooms ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0;
     );
     CREATE INDEX idx_wall_recordings_started ON wall_recordings(startedAt DESC);
   ` },
+  { version: 61, up: db => {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipeline_artifacts'").get()) {
+      ensureColumn(db, 'pipeline_artifacts', 'output_files', 'output_files TEXT');
+    }
+  } },
 ];
 
 /** 条件补列：列在则跳过（幂等），ALTER 前唯一判据 pragma_table_info。 */

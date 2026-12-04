@@ -1,6 +1,7 @@
-// task #57/#58：新增 audio 步（管线自动导出音频，segment 后 compress 前，吃源文件）
+import type { DanmakuExportFormat } from '../api/danmaku';
+
 export type PipelineStep =
-  "verify" | "sidecar" | "cover" | "segment" | "audio" | "convert" | "compress" | "archive";
+  "verify" | "sidecar" | "cover" | "segment" | "audio" | "danmaku" | "convert" | "compress" | "archive";
 
 export type PipelineRunStatus =
   "queued" | "running" | "ok" | "partial" | "failed";
@@ -14,6 +15,7 @@ export interface PipelineArtifact {
   step: PipelineStep;
   status: PipelineArtifactStatus;
   path: string | null;
+  outputFiles?: { videoPath: string; paths: string[] };
   sizeBytes: number | null;
   error: string | null;
   startedAt: string | null;
@@ -52,6 +54,8 @@ export interface PipelineConfig {
   maxConcurrency: number;
   /** 导出音频文件开关（task #57/#58）：默认关，只影响之后触发的 run（启动时快照） */
   exportAudio: boolean;
+  exportDanmaku?: boolean;
+  danmakuFormats?: DanmakuExportFormat[];
   exportCover: boolean;
   outputFormat: "source" | "mp4";
   deleteSourceAfterConvert: boolean;

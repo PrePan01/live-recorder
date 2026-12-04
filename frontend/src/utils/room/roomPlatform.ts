@@ -20,19 +20,7 @@ function guessPlatform(url: string): Room["platform"] | null {
   return null;
 }
 
-const PLATFORM_LABEL: Record<Room["platform"], string> = {
-  bilibili: "B站",
-  douyin: "抖音",
-  xiaohongshu: "小红书",
-  youtube: "YouTube",
-  douyu: "斗鱼",
-  huya: "虎牙",
-};
-
-export const PLATFORM_OPTIONS = (Object.keys(PLATFORM_LABEL) as Room["platform"][])
-  .map(value => ({ value, label: PLATFORM_LABEL[value] }));
-
-export { guessPlatform, PLATFORM_LABEL };
+export { guessPlatform };
 
 /** Legacy profiles without a discovered broadcast must not masquerade as live-room links. */
 export function roomLivePageUrl(room: Pick<Room, "platform" | "url" | "liveRoomUrl">): string | undefined {

@@ -1,7 +1,7 @@
+import { SESSION_STORAGE_KEYS } from "../constant/storageKeys";
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 
 const CELEBRATION_EVENT = "lr:setup-celebration";
-const CELEBRATION_MARKER = "lr-setup-celebration";
 
 const COLORS = ["#ff4d6d", "#ffbe0b", "#06d6a0", "#3a86ff", "#8338ec", "#fb5607"];
 const PARTICLES = Array.from({ length: 220 }, (_, index) => {
@@ -23,7 +23,7 @@ const PARTICLES = Array.from({ length: 220 }, (_, index) => {
 /** Starts the one-time celebration after a successful first-time setup. */
 export function playSetupCelebration(): void {
   try {
-    sessionStorage.setItem(CELEBRATION_MARKER, "1");
+    sessionStorage.setItem(SESSION_STORAGE_KEYS.setupCelebration, "1");
   } catch {
     // The in-memory event still plays when storage is unavailable.
   }
@@ -41,8 +41,8 @@ export default function SetupCelebration() {
   useEffect(() => {
     const resume = () => {
       try {
-        if (sessionStorage.getItem(CELEBRATION_MARKER) !== "1") return;
-        sessionStorage.removeItem(CELEBRATION_MARKER);
+        if (sessionStorage.getItem(SESSION_STORAGE_KEYS.setupCelebration) !== "1") return;
+        sessionStorage.removeItem(SESSION_STORAGE_KEYS.setupCelebration);
       } catch {
         // The event remains sufficient when sessionStorage is unavailable.
       }

@@ -5,13 +5,14 @@ const h = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0, effects: [] as Array<() => void>,
   players: [] as Array<{ destroy: ReturnType<typeof vi.fn>; error?: () => void }>,
   message: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
+  confirm: vi.fn(),
   markSegment: vi.fn(),
 }));
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
   useState: (value: unknown) => {
     const i = h.cursor++;
-    if (!(i in h.slots)) h.slots[i] = value;
+    if (!(i in h.slots)) h.slots[i] = typeof value === 'function' ? value() : value;
     return [h.slots[i], (next: unknown) => { h.slots[i] = typeof next === 'function' ? next(h.slots[i]) : next; }];
   },
   useRef: (value: unknown) => h.slots[h.cursor++] ??= { current: value },
@@ -29,7 +30,7 @@ vi.mock('react', async original => ({
     });
   },
 }));
-vi.mock('antd', () => ({ App: { useApp: () => ({ message: h.message }) }, Button: 'button', Modal: 'modal', Select: 'select', Typography: { Text: 'text' } }));
+vi.mock('antd', () => ({ App: { useApp: () => ({ message: h.message, modal: { confirm: h.confirm } }) }, Button: 'button', Modal: 'modal', Popover: 'popover', Select: 'select', Space: 'space', Typography: { Text: 'text' } }));
 vi.mock('@ant-design/icons', () => ({ PauseOutlined: 'pause', CaretRightOutlined: 'play', CloseOutlined: 'close', ExportOutlined: 'export', SoundOutlined: 'sound', MutedOutlined: 'mute' }));
 vi.mock('mpegts.js', () => ({ default: {
   Events: { ERROR: 'error' },
@@ -41,17 +42,20 @@ vi.mock('mpegts.js', () => ({ default: {
 } }));
 vi.mock('../../api/recordings', () => ({
   recordingFileUrl: () => '/file', fetchRecordingPosition: vi.fn(),
-  fetchRecordingMarkers: async () => [], fetchRecordingGaps: async () => [],
+  fetchRecordingMarkers: vi.fn(async () => []), fetchRecordingGaps: async () => [],
   createRecordingMarker: vi.fn(), deleteRecordingMarker: vi.fn(), updateRecordingMarker: vi.fn(),
 }));
 vi.mock('../../api/danmakuWindow', () => ({ fetchDanmakuWindow: vi.fn(async () => ({ messages: [], gaps: [] })) }));
-vi.mock('../../api/danmaku', () => ({ exportDanmaku: vi.fn() }));
+vi.mock('../../api/danmaku', async original => ({
+  ...await original<typeof import('../../api/danmaku')>(),
+  exportDanmaku: vi.fn(),
+}));
 vi.mock('../../api/screenshots', () => ({ saveRecordingScreenshot: vi.fn() }));
 vi.mock('../../utils/player/captureVideoFrame', async original => ({
   ...await original<typeof import('../../utils/player/captureVideoFrame')>(),
   captureVideoFrame: vi.fn(),
 }));
-vi.mock('../../api/config', () => ({ pickDirectory: vi.fn() }));
+vi.mock('../DirectoryPicker', () => ({ default: 'directory-picker' }));
 vi.mock('../../utils/timeline/promptRangeExport', () => ({ promptRangeExport: vi.fn() }));
 vi.mock('../../hooks/useSegmentMarking', () => ({ useSegmentMarking: () => ({ start: null, mark: h.markSegment }) }));
 vi.mock('../../hooks/useSegmentExport', () => ({ useSegmentExport: () => ({}) }));
@@ -68,34 +72,61 @@ vi.mock('../MarkerNavPanel', () => ({ MarkerNavPanel: 'markers' }));
 vi.mock('./DanmakuSettings', () => ({ default: 'settings' }));
 vi.mock('../VideoScreenshotButton', () => ({ VideoScreenshotButton: 'screenshot' }));
 import { DanmakuPlayerModal } from './DanmakuPlayerModal';
-import { createRecordingMarker, fetchRecordingPosition } from '../../api/recordings';
+import { DanmakuExportButton } from './DanmakuExportButton';
+import { createRecordingMarker, fetchRecordingMarkers, fetchRecordingPosition, updateRecordingMarker } from '../../api/recordings';
 import { saveRecordingScreenshot } from '../../api/screenshots';
 import { captureVideoFrame } from '../../utils/player/captureVideoFrame';
 import { fetchDanmakuWindow } from '../../api/danmakuWindow';
+import { exportDanmaku } from '../../api/danmaku';
+import { ApiError } from '../../types/error';
+import type { RecordingMarker } from '../../types/recording';
 
 function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return Children.toArray(node).flatMap(child => isValidElement<Record<string, unknown>>(child)
     ? [child, ...elements(child.props.children as ReactNode)] : []);
 }
 const props = { recordingId: 'rec', platform: 'youtube', filePath: 'original.mkv', title: 'Live', durationSeconds: 999, onClose: vi.fn() };
-function render(overrides: Partial<typeof props> = {}) {
+function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {}) {
   h.cursor = 0; h.effects = [];
   const tree = elements(DanmakuPlayerModal({ ...props, ...overrides }));
   const header = elements(tree[0].props.title as ReactNode);
+  const exportButton = tree.find(el => el.type === 'settings')?.props.actions;
+  const exportControls = isValidElement<Parameters<typeof DanmakuExportButton>[0]>(exportButton)
+    && exportButton.type === DanmakuExportButton
+    ? elements(DanmakuExportButton(exportButton.props))
+    : [];
   h.effects.splice(0).forEach(effect => effect());
   return {
     video: tree.find(el => el.type === 'video')!,
+    mute: tree.find(el => el.type === 'button' && typeof el.props['aria-pressed'] === 'boolean' &&
+      (el.props['aria-label'] === '静音' || el.props['aria-label'] === '取消静音'))!.props as unknown as {
+      'aria-pressed': boolean;
+      onClick: () => void;
+    },
+    volume: tree.find(el => el.props['aria-label'] === '视频音量')!.props as unknown as {
+      value: number;
+      onChange: (event: { currentTarget: { value: string } }) => void;
+    },
     screenshot: header.find(el => el.type === 'screenshot')!.props as unknown as {
       enabled: boolean; takeScreenshot: () => Promise<void>;
     },
     track: tree.find(el => el.type === 'track')!.props as unknown as {
       elapsedSeconds: number; previewSecond: number; previewLoading: boolean; quickAddDisabled: boolean;
       onSeekCommit: (second: number) => void; getMarkerPosition: () => Promise<number>;
+      rangeSelection: [number, number] | null; busy: boolean;
+      onSaveRange: (start: number, end: number) => Promise<void>;
+      markers: RecordingMarker[];
+      onAdd: (text: string, second: number) => Promise<void>;
     },
     danmaku: tree.find(el => el.type === 'danmaku')!.props as unknown as { getTimeMs: () => number },
-    markers: tree.find(el => el.type === 'markers')!.props as unknown as { onPreview: (marker: { positionSeconds: number; endPositionSeconds: number }) => void },
+    markers: tree.find(el => el.type === 'markers')!.props as unknown as {
+      onPreview: (marker: { positionSeconds: number; endPositionSeconds: number }) => void;
+      onAdjustRange: (marker: RecordingMarker) => void;
+    },
     failed: tree.some(el => el.props.role === 'alert'),
     errorText: tree.find(el => el.props.role === 'alert')?.props.children,
+    formatMenu: exportControls.find(el => el.type === 'popover'),
+    picker: exportControls.find(el => el.type === 'directory-picker'),
   };
 }
 const video = () => Object.assign(new EventTarget(), {
@@ -117,8 +148,104 @@ beforeEach(() => {
   vi.mocked(fetchRecordingPosition).mockResolvedValue({ durationSeconds: 300, positionSeconds: 300, previewOffsetSeconds: null });
 });
 afterEach(() => {
-  for (const slot of h.slots) (slot as { cleanup?: () => void } | undefined)?.cleanup?.();
+  unmount();
   vi.useRealTimers(); vi.unstubAllGlobals();
+});
+
+function unmount() {
+  for (const slot of h.slots) (slot as { cleanup?: () => void } | undefined)?.cleanup?.();
+  h.slots = [];
+}
+
+it('persists mute button clicks across reopen and keeps the previous volume', () => {
+  const storage = new Map([['live-recorder.recording-volume', '0.35']]);
+  Object.assign(window, { localStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } });
+  for (const muted of [false, true, false]) {
+    const player = render();
+    const element = video();
+    (player.video.props.ref as (element: HTMLVideoElement) => void)(element);
+    expect(player.mute['aria-pressed']).toBe(muted);
+    expect(player.volume.value).toBe(muted ? 0 : 35);
+    expect(element.muted).toBe(muted);
+    expect(element.volume).toBe(0.35);
+    player.mute.onClick();
+    expect(element.muted).toBe(!muted);
+    unmount();
+  }
+});
+
+it.each([35, 0])('restores %i%% volume when opening another recording', (percent) => {
+  const storage = new Map<string, string>();
+  Object.assign(window, { localStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } });
+  const firstVideo = video();
+  const player = mount(render(), firstVideo);
+  expect(player.volume.value).toBe(100);
+  player.volume.onChange({ currentTarget: { value: String(percent) } });
+  expect(firstVideo.volume).toBe(percent / 100);
+
+  unmount();
+  const nextPlayer = render({ recordingId: 'other', platform: 'bilibili', filePath: 'next.mp4' });
+  const nextVideo = video();
+  (nextPlayer.video.props.ref as (element: HTMLVideoElement) => void)(nextVideo);
+  expect(nextPlayer.volume.value).toBe(percent);
+  expect(nextVideo.volume).toBe(percent / 100);
+});
+
+it('keeps the range open after a failed save and closes it after a successful retry', async () => {
+  const marker: RecordingMarker = {
+    id: 'segment', recordingId: props.recordingId, text: '片段 1',
+    positionSeconds: 10, endPositionSeconds: 20, createdAt: '', updatedAt: '',
+  };
+  const patch = { positionSeconds: 12, endPositionSeconds: 18 };
+  vi.mocked(updateRecordingMarker)
+    .mockRejectedValueOnce(new Error('save failed'))
+    .mockResolvedValueOnce({ ...marker, ...patch });
+
+  render().markers.onAdjustRange(marker);
+  const { track } = render();
+  const firstSave = track.onSaveRange(12, 18);
+  expect(render().track.busy).toBe(true);
+  await track.onSaveRange(12, 18);
+  expect(updateRecordingMarker).toHaveBeenCalledTimes(1);
+  await firstSave;
+
+  const retry = render().track;
+  expect(retry.busy).toBe(false);
+  expect(retry.rangeSelection).toEqual([10, 20]);
+  expect(h.message.error).toHaveBeenCalledWith('标记保存失败');
+  await retry.onSaveRange(12, 18);
+  expect(updateRecordingMarker).toHaveBeenLastCalledWith(props.recordingId, marker.id, patch);
+  expect(render().track.rangeSelection).toBeNull();
+});
+
+it('keeps marker loads and saves scoped to the recording that started them', async () => {
+  const oldMarker: RecordingMarker = {
+    id: 'old', recordingId: props.recordingId, text: '旧录像', positionSeconds: 5,
+    createdAt: '', updatedAt: '',
+  };
+  const currentMarker = { ...oldMarker, id: 'new', recordingId: 'other' };
+  let finishOldLoad!: (items: RecordingMarker[]) => void;
+  let finishOldSave!: (marker: RecordingMarker) => void;
+  vi.mocked(fetchRecordingMarkers)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishOldLoad = resolve; }))
+    .mockResolvedValueOnce([currentMarker]);
+  vi.mocked(createRecordingMarker)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishOldSave = resolve; }));
+  const oldSave = render().track.onAdd(oldMarker.text, oldMarker.positionSeconds);
+  render({ recordingId: currentMarker.recordingId });
+  finishOldLoad([oldMarker]);
+  finishOldSave(oldMarker);
+  await oldSave;
+
+  expect(createRecordingMarker).toHaveBeenCalledWith(props.recordingId, oldMarker.text, 5);
+  expect(render({ recordingId: currentMarker.recordingId }).track.markers).toEqual([currentMarker]);
+  expect(fetchRecordingMarkers).toHaveBeenCalledTimes(2);
 });
 
 it('dispatches both fixed replay shortcuts with Shift through one listener', async () => {
@@ -156,6 +283,39 @@ it('dispatches both fixed replay shortcuts with Shift through one listener', asy
   await Promise.resolve();
   expect(h.markSegment).toHaveBeenCalledOnce();
   expect(createRecordingMarker).toHaveBeenCalledExactlyOnceWith('rec', '标记 1', 1);
+});
+
+it.each([true, false])('preselects the recording folder and filename and handles replacement choice %s', async (replace) => {
+  const overrides = { platform: 'bilibili', filePath: 'D:\\录像\\直播.第1段.mp4', hasDanmaku: true };
+  const element = video();
+  const initial = render(overrides);
+  (initial.video.props.ref as (element: HTMLVideoElement) => void)(element);
+  const attached = render(overrides);
+  event(attached, 'onTimeUpdate', element);
+  const menu = render(overrides).formatMenu!;
+  const choices = elements(menu.props.content as ReactNode).filter(el => el.type === 'button');
+  expect(choices.map(choice => choice.props.children)).toEqual(['ASS', 'SRT', 'XML']);
+  (choices[2].props.onClick as () => void)();
+  const picker = render(overrides).picker!;
+  expect(picker.props.initialPath).toBe('D:\\录像\\');
+  expect(picker.props.saveFile).toEqual({ defaultName: '直播.第1段', extension: 'xml' });
+  expect(exportDanmaku).not.toHaveBeenCalled();
+
+  vi.mocked(exportDanmaku).mockRejectedValueOnce(new ApiError({
+    code: 'DANMAKU_EXPORT_FILE_EXISTS', message: '文件已存在', occurredAt: '', retryable: false,
+  }));
+  vi.mocked(exportDanmaku).mockResolvedValue({ path: 'D:\\共享\\弹幕.xml', count: 1 });
+  h.confirm.mockResolvedValueOnce(replace);
+  const onPick = picker.props.onPick as (directory: string, fileName: string) => void;
+  onPick('D:\\共享', '弹幕');
+  await vi.advanceTimersByTimeAsync(0);
+  const expected = { directory: 'D:\\共享', fileName: '弹幕', format: 'xml' };
+  expect(exportDanmaku).toHaveBeenNthCalledWith(1, 'rec', expect.objectContaining(expected));
+  expect(h.confirm).toHaveBeenCalledOnce();
+  expect(exportDanmaku).toHaveBeenCalledTimes(replace ? 2 : 1);
+  if (replace) {
+    expect(exportDanmaku).toHaveBeenNthCalledWith(2, 'rec', expect.objectContaining({ ...expected, overwrite: true }));
+  }
 });
 
 describe('history playback errors', () => {
@@ -283,6 +443,7 @@ describe('YouTube history playback source transitions', () => {
     const oldTree = tree;
     tree.track.onSeekCommit(120);
     await expect(oldTree.track.getMarkerPosition()).rejects.toThrow('画面尚未就绪');
+    oldPlayer.error?.(); // The old element is still mounted while React switches sources.
     event(oldTree, 'onError', oldVideo);
     tree = render();
     expect(tree.track.quickAddDisabled).toBe(true);

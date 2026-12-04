@@ -1,4 +1,4 @@
-import { PLATFORM_OPTIONS } from "../../utils/room/roomPlatform";
+import { PLATFORM_OPTIONS } from "../../constant/platformDisplayConstants";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   App,
@@ -24,15 +24,8 @@ import PlatformAuthorizationList, {
   type PlatformAuthorizationStatuses,
 } from "../../components/PlatformAuthorizationList";
 import { playSetupCelebration } from "../../components/SetupCelebration";
+import { QUALITY_OPTIONS } from "../../constant/recordingQualityConstants";
 import type { Quality } from "../../types/settings";
-
-const qualityOptions = [
-  { value: "original", label: "原画" },
-  { value: "1080p", label: "1080p" },
-  { value: "720p", label: "720p" },
-  { value: "540p", label: "540p" },
-  { value: "360p", label: "360p" },
-];
 
 interface DirState {
   checking: boolean;
@@ -200,7 +193,7 @@ export default function Setup() {
               aria-label="录制清晰度"
               value={quality}
               onChange={setQuality}
-              options={qualityOptions}
+              options={QUALITY_OPTIONS}
               style={{ width: "100%", maxWidth: 320 }}
             />
             <Typography.Text type="secondary">
@@ -241,7 +234,7 @@ export default function Setup() {
               并发数：{concurrency}
               <br />
               清晰度：
-              {qualityOptions.find((option) => option.value === quality)?.label}
+              {QUALITY_OPTIONS.find((option) => option.value === quality)?.label}
               <br />
               自动录制：{autoRecord ? "开启" : "关闭"}
               <br />

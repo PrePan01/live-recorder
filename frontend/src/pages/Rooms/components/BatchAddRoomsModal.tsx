@@ -1,4 +1,4 @@
-import { PLATFORM_OPTIONS } from "../../../utils/room/roomPlatform";
+import { PLATFORM_OPTIONS } from "../../../constant/platformDisplayConstants";
 import { useState } from "react";
 import { Alert, App, Input, List, Modal, Typography } from "antd";
 import { useRoomStore } from "../../../stores/roomStore";

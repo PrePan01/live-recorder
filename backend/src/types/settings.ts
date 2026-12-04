@@ -1,6 +1,7 @@
 import type { Platform } from "./room.js";
 import type { Quality } from './recording.js';
 import type { OpenListConfig } from './upload.js';
+import type { DanmakuExportFormat } from '../danmaku/export.js';
 
 export const WALL_RECORDING_RESOLUTIONS = {
   '720p': { width: 1280, height: 720 },
@@ -157,6 +158,8 @@ export interface PipelineConfig {
   maxConcurrency: number;
   /** 导出音频（mp3，CBR 192k）；默认关，只对之后触发的 run 生效（评估稿 c0e54a5f）。 */
   exportAudio: boolean;
+  exportDanmaku?: boolean;
+  danmakuFormats?: DanmakuExportFormat[];
   /** 封面导出。 */
   exportCover: boolean;
   /** 输出格式：source=保留录制源格式；mp4=在独立格式转换步骤无损转为 MP4。 */
@@ -173,6 +176,8 @@ export const DEFAULT_PIPELINE_CONFIG: PipelineConfig = {
   archiveDirectory: '',
   maxConcurrency: 2,
   exportAudio: false,
+  exportDanmaku: false,
+  danmakuFormats: [],
   exportCover: true,
   outputFormat: 'source',
   deleteSourceAfterConvert: false,

@@ -757,50 +757,28 @@ export function registerRoomRoutes(
     // platform poll, and its upstream stream can be handed straight to recording.
     const previewReady = services.manager.isPreviewReadyForRecording(id);
     const douyinAuthorizationRevision = services.douyinAuthorization.revision;
-    // 没有健康预览时，lastLiveStatus 为准（未检测过则触发一次实时检测）。
-    let live = previewReady || room.lastLiveStatus === "live";
-    let status:
-      | Awaited<
-          ReturnType<ReturnType<typeof services.adapterFor>["checkLiveStatus"]>
-        >
-      | undefined;
-    if (room.lastLiveStatus === null && !previewReady) {
-      const cookie = await services.platformCookie(room.platform);
-      const adapter = services.adapterFor(room.platform);
-      status = await (adapter.checkLiveStatusForStartup?.(room.url, cookie) ??
-        adapter.checkLiveStatus(room.url, cookie));
-      if (
-        status.status === "live" ||
-        status.status === "offline" ||
-        status.status === "restricted"
-      ) {
-        services.rooms.setLiveStatus(room.id, status.status);
-      }
-      live = status.status === "live";
-    }
-    if (!live) {
-      throw new AppError(
-        "RECORDING_NOT_AVAILABLE",
-        "直播间未开播，无法手动录制",
-        { roomId: id, retryable: false },
-      );
-    }
-    // 刚检测过（≤10s）的在播状态直接采信，跳过重复确认；其余情况（含状态过期）仍实探一次。
-    // 预览在播、从未检测两条路径不受影响（前者已有 previewReady 短路，后者在上方已实探）。
-    const checkedAtMs = room.lastCheckedAt
-      ? Date.parse(room.lastCheckedAt)
-      : NaN;
-    const liveFresh =
-      room.lastLiveStatus === "live" &&
-      Number.isFinite(checkedAtMs) &&
+    const checkedAtMs = room.lastCheckedAt ? Date.parse(room.lastCheckedAt) : NaN;
+    const liveFresh = room.lastLiveStatus === "live" && Number.isFinite(checkedAtMs) &&
       services.clock.now() - checkedAtMs <= MANUAL_LIVE_FRESH_MS;
-    if (!status && !previewReady && !liveFresh) {
+    const recheckAccess = room.platform === "youtube" &&
+      (room.lastLiveStatus === "unknown" || room.lastLiveStatus === "restricted");
+    const needsInitialCheck = room.lastLiveStatus === null || recheckAccess;
+    let status: Awaited<ReturnType<ReturnType<typeof services.adapterFor>["checkLiveStatus"]>> | undefined;
+    if (!previewReady && (needsInitialCheck || (room.lastLiveStatus === "live" && !liveFresh))) {
       const cookie = await services.platformCookie(room.platform);
       const adapter = services.adapterFor(room.platform);
       status = await (adapter.checkLiveStatusForStartup?.(room.url, cookie) ??
         adapter.checkLiveStatus(room.url, cookie));
+      if (needsInitialCheck && status.status !== "error") {
+        services.rooms.setLiveStatus(room.id, status.status);
+      } else if (recheckAccess && status.status === "error") {
+        services.rooms.setLiveStatus(room.id, "unknown");
+      }
+      if (room.platform === "youtube" && status.status !== "live" && status.error) {
+        throw AppError.fromObject({ ...status.error, roomId: id });
+      }
     }
-    if (status && status.status !== "live") {
+    if (!previewReady && (status?.status ?? room.lastLiveStatus) !== "live") {
       throw new AppError(
         "RECORDING_NOT_AVAILABLE",
         "直播间未开播，无法手动录制",

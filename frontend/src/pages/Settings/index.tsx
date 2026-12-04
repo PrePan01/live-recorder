@@ -63,8 +63,9 @@ import { ConnectionPanel } from "./components/ConnectionPanel";
 import ResetSettingsCard from "./components/ResetSettingsCard";
 import SelfDiagnosticsCard from "./components/SelfDiagnosticsCard";
 import AlertsCard from "./components/AlertsCard";
+import { RecordingCachePanel } from "./components/RecordingCachePanel";
 import { ShortcutsPanel } from "./components/ShortcutsPanel";
-import { previewShortcutDefinitions } from "../../utils/previewShortcuts";
+import { previewShortcutDefinitions } from "../../constant/previewShortcutConstants";
 
 function openExternalUrl(url: string) {
   if (bridge.isDesktop)
@@ -342,7 +343,10 @@ function SettingsContent() {
   const shortcutResults = shortcutQuery ? previewShortcutDefinitions
     .filter(({ label }) => `${label} 快捷键 直播预览`.includes(shortcutQuery))
     .map(({ id, label }) => ({ id: `shortcut-${id}`, label, section: "shortcuts" })) : [];
-  const results = [...searchSettings(query, false, () => false), ...shortcutResults];
+  const cacheResults = shortcutQuery && "缓存管理 录像数据文件 录制文件 清理 磁盘空间".includes(shortcutQuery)
+    ? [{ id: "cache-management", label: "缓存管理", section: "cache-management" }] : [];
+  const results = [...searchSettings(query, false, () => false), ...shortcutResults, ...cacheResults];
+  const cacheDirectory = String(model.models.settings?.recordingDirectory ?? "");
   const panels = {
     appearance: <AppearancePanel />,
     shortcuts: <ShortcutsPanel />,
@@ -354,6 +358,7 @@ function SettingsContent() {
         <NamingPanel />
       </>
     ),
+    "cache-management": <RecordingCachePanel directory={cacheDirectory} />,
     highlights: (
       <>
         <OrdinaryRow id="highlight-enabled" />

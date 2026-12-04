@@ -201,6 +201,32 @@ describe("YouTube URL and platform contract", () => {
       "PLATFORM_ACCESS_RESTRICTED",
     );
   });
+  it("keeps public playback and reconnect independent of saved credentials", async () => {
+    const url = `https://youtu.be/${video}`;
+    const extract = vi.fn(async (_url: string, cookie?: string) => {
+      if (cookie) throw new AppError("PLATFORM_CHANGED", "account player failed");
+      return live;
+    });
+    const adapter = new YoutubeAdapter(extract);
+    expect(await adapter.checkLiveStatus(url, "saved")).toMatchObject({ status: "live" });
+    expect((await adapter.getStreamUrl(url, "720p", "saved")).youtube).not.toHaveProperty("cookie");
+    const result = await adapter.resolveRecordingSource(url, "720p", "saved", { streamSessionId: video });
+    expect(result.status).toBe("live");
+    if (result.status === "live") expect(result.stream.youtube).not.toHaveProperty("cookie");
+    expect(extract.mock.calls.every(([, cookie]) => cookie === undefined)).toBe(true);
+  });
+
+  it("uses the authorized player for a members-only video and carries its session into recording", async () => {
+    const extract = vi.fn(async (_url: string, cookie?: string) => {
+      if (!cookie) throw new AppError("PLATFORM_ACCESS_RESTRICTED", "Members only");
+      return live;
+    });
+    const adapter = new YoutubeAdapter(extract);
+    const result = await adapter.getStreamUrl(`https://youtu.be/${video}`, "original", "saved");
+    expect(extract.mock.calls.map(([, identity]) => identity)).toEqual([undefined, "saved"]);
+    expect(result.youtube?.cookie).toBe("saved");
+  });
+
   it("reports actual fallback quality without restricting original codecs", () => {
     expect(youtubeQuality(live, "1080p")).toBe("720p");
     expect(youtubeQuality(live, "original")).toBe("original");

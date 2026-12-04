@@ -8,7 +8,7 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('live-recorder-theme');
+          var saved = localStorage.getItem("__THEME_STORAGE_KEY__");
           var pref = saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
           var dark = pref === 'dark' || (pref === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.dataset.theme = dark ? 'dark' : 'light';

@@ -43,6 +43,11 @@ export function youtubeFormat(quality: Quality): string {
   return cap ? `bv${cap}+ba/b${cap}/bv+ba/b` : "bv+ba/b";
 }
 
+interface YoutubeSession {
+  info: YoutubeInfo;
+  cookie: string | undefined;
+}
+
 interface SourceStore {
   load(url: string): string | undefined;
   save(url: string, channel: string): void;
@@ -79,7 +84,7 @@ export class YoutubeAdapter implements PlatformAdapter {
     const channelUrl = `https://www.youtube.com/channel/${info.channel_id}/streams`;
     let cached = this.profileLoads.get(channelUrl);
     if (!cached || cached.until <= Date.now()) {
-      const value = this.extract(channelUrl, cookie, true).catch(() => null);
+      const value = this.resolveSession(channelUrl, cookie, true).then(session => session.info).catch(() => null);
       cached = { until: Date.now() + 60_000, value };
       this.profileLoads.delete(channelUrl);
       this.profileLoads.set(channelUrl, cached);
@@ -93,6 +98,23 @@ export class YoutubeAdapter implements PlatformAdapter {
     private readonly extract: typeof extractYoutube = extractYoutube,
     private readonly store?: SourceStore,
   ) {}
+  private async resolveSession(url: string, cookie?: string, listing = false): Promise<YoutubeSession> {
+    // Channel listings may include members-only broadcasts. Public video playback
+    // can use the guest player even when an account's player session is stale.
+    const first = listing ? cookie : undefined;
+    const extract = async (identity?: string): Promise<YoutubeSession> => ({
+      info: listing ? await this.extract(url, identity, true) : await this.extract(url, identity),
+      cookie: identity,
+    });
+    try {
+      return await extract(first);
+    } catch (error) {
+      if (!cookie || !(error instanceof AppError) ||
+          (error.code !== "PLATFORM_ACCESS_RESTRICTED" && error.code !== "PLATFORM_CHANGED")) throw error;
+      return extract(listing ? undefined : cookie);
+    }
+  }
+
   normalizeUrl(raw: string): string {
     return normalizeYoutubeUrl(raw);
   }
@@ -110,7 +132,7 @@ export class YoutubeAdapter implements PlatformAdapter {
       return target.url;
     const saved = this.store?.load(target.url);
     if (saved) return saved;
-    const info = await this.extract(`${target.url}/streams`, cookie, true);
+    const { info } = await this.resolveSession(`${target.url}/streams`, cookie, true);
     const channel =
       info.channel_id ?? info.entries?.find((e) => e.channel_id)?.channel_id;
     if (!channel || !/^UC[\w-]{22}$/.test(channel))
@@ -128,19 +150,13 @@ export class YoutubeAdapter implements PlatformAdapter {
     cookie?: string,
     sessionId?: string | null,
     withArtwork = false,
-  ): Promise<YoutubeInfo | null> {
+  ): Promise<YoutubeSession | null> {
     const target = parseYoutubeUrl(raw);
     if (!target) throw new AppError("ROOM_LINK_INVALID", "YouTube 链接无效");
-    let info: YoutubeInfo;
-    if (sessionId)
-      info = await this.extract(
-        `https://www.youtube.com/watch?v=${sessionId}`,
-        cookie,
-      );
-    else if (target.kind === "video")
-      info = await this.extract(target.url, cookie);
-    else {
-      const list = await this.extract(`${target.url}/streams`, cookie, true);
+    let videoUrl = target.url;
+    if (sessionId) videoUrl = `https://www.youtube.com/watch?v=${sessionId}`;
+    else if (target.kind !== "video") {
+      const { info: list } = await this.resolveSession(`${target.url}/streams`, cookie, true);
       this.rememberProfile(raw, list);
       const live = (list.entries ?? []).filter(
         (e) => e.live_status === "is_live" || e.is_live,
@@ -158,13 +174,12 @@ export class YoutubeAdapter implements PlatformAdapter {
         this.current.delete(raw);
         return null;
       }
-      info = await this.extract(
-        `https://www.youtube.com/watch?v=${selected.id}`,
-        cookie,
-      );
+      videoUrl = `https://www.youtube.com/watch?v=${selected.id}`;
     }
+    const session = await this.resolveSession(videoUrl, cookie);
+    const { info } = session;
     this.rememberProfile(raw, info);
-    if (withArtwork) await this.loadChannelProfile(raw, info, cookie);
+    if (withArtwork) await this.loadChannelProfile(raw, info, session.cookie);
     if (info.live_status !== "is_live" && !info.is_live) {
       this.current.delete(raw);
       return null;
@@ -175,7 +190,7 @@ export class YoutubeAdapter implements PlatformAdapter {
     this.current.set(raw, `https://www.youtube.com/watch?v=${info.id}`);
     if (this.current.size > 512)
       this.current.delete(this.current.keys().next().value!);
-    return info;
+    return session;
   }
   async checkLiveStatus(
     raw: string,
@@ -188,7 +203,8 @@ export class YoutubeAdapter implements PlatformAdapter {
   }
   private async readStatus(raw: string, cookie: string | undefined, withArtwork: boolean): Promise<LiveStatusResult> {
     try {
-      const info = await this.liveInfo(raw, cookie, undefined, withArtwork);
+      const session = await this.liveInfo(raw, cookie, undefined, withArtwork);
+      const info = session?.info;
       if (!info) return { status: "offline", ...this.profiles.get(raw) };
       const max = Math.max(
         0,
@@ -262,13 +278,13 @@ export class YoutubeAdapter implements PlatformAdapter {
     quality: Quality,
     cookie?: string,
   ): Promise<StreamUrlResult> {
-    const info = await this.liveInfo(raw, cookie);
-    if (!info)
+    const session = await this.liveInfo(raw, cookie);
+    if (!session)
       throw new AppError(
         "ROOM_CONTENT_UNAVAILABLE",
         "YouTube 直播尚未开始或已经结束",
       );
-    return this.stream(info, quality, cookie);
+    return this.stream(session.info, quality, session.cookie);
   }
   async resolveRecordingSource(
     raw: string,
@@ -277,9 +293,9 @@ export class YoutubeAdapter implements PlatformAdapter {
     context?: { streamSessionId?: string | null },
   ): Promise<RecordingSourceResult> {
     try {
-      const info = await this.liveInfo(raw, cookie, context?.streamSessionId);
-      return info
-        ? { status: "live", stream: this.stream(info, quality, cookie) }
+      const session = await this.liveInfo(raw, cookie, context?.streamSessionId);
+      return session
+        ? { status: "live", stream: this.stream(session.info, quality, session.cookie) }
         : { status: "offline" };
     } catch (error) {
       const err =

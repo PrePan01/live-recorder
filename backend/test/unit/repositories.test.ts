@@ -19,9 +19,9 @@ function freshDb() {
 describe('migrations', () => {
   it('is idempotent and records schema_version', () => {
     const db = openDatabase(':memory:');
-    expect(runMigrations(db)).toBe(60);
+    expect(runMigrations(db)).toBe(61);
     expect(runMigrations(db)).toBe(0);
-    expect(currentSchemaVersion(db)).toBe(60);
+    expect(currentSchemaVersion(db)).toBe(61);
     db.prepare(`INSERT INTO rooms (id, platform, url) VALUES ('r1', 'bilibili', 'https://live.bilibili.com/1')`).run();
     runMigrations(db);
     expect((db.prepare('SELECT COUNT(*) AS c FROM rooms').get() as { c: number }).c).toBe(1);
@@ -41,6 +41,28 @@ describe('migrations', () => {
 
       expect(runMigrations(db)).toBe(1);
       expect(repo.getRun(run.id)).toMatchObject({ progressStep: 'convert', progressPct: 28, stepProgressPct: null });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps single-path pipeline artifacts when upgrading from v60', () => {
+    const db = freshDb();
+    try {
+      const room = new RoomRepository(db).create({ platform: 'bilibili', url: 'https://live.bilibili.com/1', displayName: '旧管线' });
+      const recording = new RecordingRepository(db).create({
+        roomId: room.id, roomName: room.displayName, platform: 'bilibili', streamSessionId: null, streamTitle: '',
+      });
+      const repo = new PipelineRepository(db);
+      const run = repo.createRun({ recordingId: recording.id, configSnapshot: { exportAudio: true } });
+      const audio = repo.createArtifact({ runId: run.id, step: 'audio' });
+      repo.setArtifact(audio.id, { status: 'ok', path: '/tmp/sample.mp3' });
+      db.exec('ALTER TABLE pipeline_artifacts DROP COLUMN output_files; DELETE FROM schema_version WHERE version = 61');
+
+      expect(runMigrations(db)).toBe(1);
+      expect(repo.getRun(run.id)?.configSnapshot).toEqual({ exportAudio: true });
+      expect(repo.listArtifacts(run.id)[0]).toMatchObject({ status: 'ok', path: '/tmp/sample.mp3' });
+      expect(repo.artifact(audio.id)).not.toHaveProperty('outputFiles');
     } finally {
       db.close();
     }
@@ -68,11 +90,11 @@ describe('migrations', () => {
     expect(colsBefore).not.toContain('favorited');
 
     // 跑完整迁移：v2 被跳过（已记录），v3 幂等补列、v4 加 integrity 列、v8 重建 recordings（去外键+room_name），v9-v11 新增 V5 表列，v12 管线表
-    expect(runMigrations(db)).toBe(58);
+    expect(runMigrations(db)).toBe(59);
     const colsAfter = (db.prepare(`SELECT name FROM pragma_table_info('rooms')`).all() as { name: string }[]).map((c) => c.name);
     expect(colsAfter).toContain('favorited');
     expect(colsAfter).toContain('upload_enabled');
-    expect(currentSchemaVersion(db)).toBe(60);
+    expect(currentSchemaVersion(db)).toBe(61);
 
     // 再次运行不再补列也不报错（幂等）
     expect(runMigrations(db)).toBe(0);
@@ -102,7 +124,7 @@ describe('migrations', () => {
     expect(roomsCols).not.toContain('upload_enabled');
 
     // 仅 v16 及之后未应用：补齐缺失列和追加索引并可用 repo 正常读写。
-    expect(runMigrations(db)).toBe(45);
+    expect(runMigrations(db)).toBe(46);
     const after = (db.prepare(`SELECT name FROM pragma_table_info('rooms')`).all() as { name: string }[]).map((c) => c.name);
     expect(after).toContain('title_source');
     expect(after).toContain('title_updated_at');
@@ -116,7 +138,7 @@ describe('migrations', () => {
     repo.setTitleInfo(room.id, { titleSource: 'adapter', titleFallbackUsed: false });
     expect(repo.get(room.id)!.titleSource).toBe('adapter');
 
-    expect(currentSchemaVersion(db)).toBe(60);
+    expect(currentSchemaVersion(db)).toBe(61);
     expect(runMigrations(db)).toBe(0);
   });
 
@@ -138,7 +160,7 @@ describe('migrations', () => {
     expect(colsBefore).not.toContain('expected_quality');
 
     // v19 补列，v20 追加索引，v21 增加直播间顺序，v22 增加上传清理资格列。
-    expect(runMigrations(db)).toBe(42);
+    expect(runMigrations(db)).toBe(43);
     const colsAfter = (db.prepare(`SELECT name FROM pragma_table_info('recordings')`).all() as { name: string }[]).map((c) => c.name);
     expect(colsAfter).toContain('expected_quality');
 
@@ -150,7 +172,7 @@ describe('migrations', () => {
     expect(recs.get(rec.id)!.quality).toBe('720p');
     expect(recs.get(rec.id)!.expectedQuality).toBe('360p');
 
-    expect(currentSchemaVersion(db)).toBe(60);
+    expect(currentSchemaVersion(db)).toBe(61);
     expect(runMigrations(db)).toBe(0);
   });
 

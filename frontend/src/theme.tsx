@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_KEYS } from "./constant/storageKeys";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { ConfigProvider, theme as antdTheme } from "antd";
 import type { ReactNode } from "react";
@@ -11,7 +12,6 @@ interface ThemeContextValue {
   setPreference: (p: ThemePreference) => void;
 }
 
-const STORAGE_KEY = "live-recorder-theme";
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export const baseToken = {
@@ -38,7 +38,7 @@ const componentTokens = {
 };
 
 export function initialPreference(): ThemePreference {
-  const saved = window.localStorage.getItem(STORAGE_KEY);
+  const saved = window.localStorage.getItem(LOCAL_STORAGE_KEYS.theme);
   if (saved === "light" || saved === "dark" || saved === "system") return saved;
   return "system";
 }
@@ -53,7 +53,7 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
   const [systemDark, setSystemDark] = useState<boolean>(systemPrefersDark);
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, preference);
+    window.localStorage.setItem(LOCAL_STORAGE_KEYS.theme, preference);
   }, [preference]);
 
   const mode = useMemo<AppThemeMode>(() => {

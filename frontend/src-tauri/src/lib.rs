@@ -2,6 +2,8 @@ mod backend;
 mod power;
 mod contract;
 mod updates;
+#[cfg(target_os = "macos")]
+mod sparkle;
 mod platform;
 
 use std::{fs, sync::Mutex};

@@ -244,6 +244,8 @@ test('public allowlist contains only two installers and required manifests', asy
     writeFileSync(join(directory, win), 'windows installer');
     writeFileSync(join(directory, `${win}.sig`), signature('windows installer'));
     writeFileSync(join(directory, `${mac}.sig`), signature('mac installer'));
+    const feed = 'Live.Recorder_1.2.3_appcast.xml';
+    writeFileSync(join(directory, feed), 'signed appcast');
     const notes = join(tmpdir(), `lr-notes-${process.pid}.json`);
     try {
       writeFileSync(notes, JSON.stringify({ releases: [{ version: '1.2.3', publishedAt: '2026-10-05', notes: ['Fix'] }] }));
@@ -254,7 +256,7 @@ test('public allowlist contains only two installers and required manifests', asy
       for (const [name, digest] of Object.entries(files)) {
         assert.equal(digest, createHash('sha256').update(readFileSync(join(directory, name))).digest('hex'));
       }
-      assert.deepEqual(Object.keys(files).sort(), [mac, win, 'latest.json', 'releases.json'].sort());
+      assert.deepEqual(Object.keys(files).sort(), [mac, win, feed, 'latest.json', 'releases.json'].sort());
       rmSync(join(directory, `${mac}.sig`));
       rmSync(join(directory, `${win}.sig`));
       assert.deepEqual(await verifyFrozenFiles(directory, '1.2.3', pubkey), files);

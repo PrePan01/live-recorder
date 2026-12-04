@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_KEYS } from "../../constant/storageKeys";
 import { useMouseDrag } from "../../hooks/useMouseDrag";
 import {
   useCallback,
@@ -25,8 +26,6 @@ const MODAL_VIEWPORT_GUTTER_X = 32;
 const MODAL_CHROME_HEIGHT = 108;
 const RECORDING_TRACK_MIN_WIDTH = 450;
 const MIN_VIDEO_HEIGHT = 240;
-const LANDSCAPE_WIDTH_KEY = "lr-preview-landscape-width";
-const PORTRAIT_HEIGHT_KEY = "lr-preview-portrait-height";
 type PlayerBounds = {
   left: number;
   top: number;
@@ -58,12 +57,12 @@ export function usePreviewLayout(
       ),
   );
   const [landscapeWidth, setLandscapeWidth] = useState(() =>
-    readPreviewSize(LANDSCAPE_WIDTH_KEY),
+    readPreviewSize(LOCAL_STORAGE_KEYS.previewLandscapeWidth),
   );
   const [streamRatio, setStreamRatio] = useState<number | null>(null);
   const [streamRatioReady, setStreamRatioReady] = useState(false);
   const [portraitHeight, setPortraitHeight] = useState(() =>
-    readPreviewSize(PORTRAIT_HEIGHT_KEY),
+    readPreviewSize(LOCAL_STORAGE_KEYS.previewPortraitHeight),
   );
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [viewportHeight, setViewportHeight] = useState(
@@ -430,7 +429,7 @@ export function usePreviewLayout(
       // 释放鼠标时立刻提交尚未等到下一帧的末尾位置。
       commitPendingResize();
       if (latestSize !== startSize && latestSize > 0) {
-        writePref(portrait ? PORTRAIT_HEIGHT_KEY : LANDSCAPE_WIDTH_KEY, latestSize);
+        writePref(portrait ? LOCAL_STORAGE_KEYS.previewPortraitHeight : LOCAL_STORAGE_KEYS.previewLandscapeWidth, latestSize);
       }
     };
     startMouseDrag({

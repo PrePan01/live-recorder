@@ -1,6 +1,6 @@
 // 校验版本、发布记录和文件完整性，判断已有检查结果能否复用。
 import { createHash } from "node:crypto";
-import { createReadStream, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { verifyInstallerSignature } from "./verify-installer-signatures.mjs";
 import { generateUpdateManifest, updaterPublicKey } from "./generate-update-manifest.mjs";
@@ -84,6 +84,8 @@ export async function prepareReleaseFiles(
   );
   for (const name of ["latest.json", "releases.json"])
     files[name] = await hashFile(join(directory, name));
+  const feed = `Live.Recorder_${version}_appcast.xml`;
+  if (existsSync(join(directory, feed))) files[feed] = await hashFile(join(directory, feed));
   return files;
 }
 
@@ -105,7 +107,9 @@ export async function verifyFrozenFiles(
     Object.values(manifest.platforms).map((asset) => [asset.filename, asset]),
   );
   const files = {};
-  const names = expectedFiles ? Object.keys(expectedFiles) : [...installers.keys(), "latest.json", "releases.json"];
+  const feed = `Live.Recorder_${version}_appcast.xml`;
+  const names = expectedFiles ? Object.keys(expectedFiles) : [...installers.keys(), "latest.json", "releases.json",
+    ...(existsSync(join(directory, feed)) ? [feed] : [])];
   for (const name of names.sort()) {
     const asset = installers.get(name);
     const hash = createHash("sha256");

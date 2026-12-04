@@ -5,6 +5,8 @@ import {
   OTHER_NAME,
   PIE_PALETTE_12,
   WEEKDAY_LABELS,
+} from '../constant/statsDashboardConstants';
+import {
   buildMonthGrid,
   formatAxisLabel,
   formatMetric,

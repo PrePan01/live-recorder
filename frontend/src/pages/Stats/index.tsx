@@ -32,6 +32,9 @@ import {
   METRIC_OPTIONS,
   PIE_PALETTE_12,
   WEEKDAY_LABELS,
+  type StatMetric,
+} from "../../constant/statsDashboardConstants";
+import {
   buildMonthGrid,
   cssVar,
   formatAxisLabel,
@@ -43,10 +46,9 @@ import {
   unmeasuredBytesNote,
   unmeasuredDurationNote,
   type PieDatum,
-  type StatMetric,
 } from "../../utils/statsAggregation";
 
-import { PLATFORM_LABEL, PLATFORM_OPTIONS } from "../../utils/room/roomPlatform";
+import { PLATFORM_LABEL, PLATFORM_OPTIONS } from "../../constant/platformDisplayConstants";
 
 const platformLabels: Record<string, string> = PLATFORM_LABEL;
 

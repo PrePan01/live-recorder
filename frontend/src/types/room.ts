@@ -20,7 +20,7 @@ export interface RoomEffectivePolicy {
   danmakuEnabled: EffectivePolicyValue<boolean>;
 }
 
-export type LiveStatus = "live" | "offline" | "restricted";
+export type LiveStatus = "unknown" | "live" | "offline" | "restricted";
 
 export type MonitorState =
   | "idle"

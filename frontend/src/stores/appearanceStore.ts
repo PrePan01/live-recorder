@@ -1,5 +1,6 @@
 import { create } from './createStore';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { LOCAL_STORAGE_KEYS } from '../constant/storageKeys';
 
 interface AppearanceState {
   showGlobalSearch: boolean;
@@ -22,7 +23,7 @@ export const useAppearanceStore = create<AppearanceState>()(
       setShowLiveRoomCover: (showLiveRoomCover) => set({ showLiveRoomCover }),
     }),
     {
-      name: 'live-recorder-appearance',
+      name: LOCAL_STORAGE_KEYS.appearance,
       storage: createJSONStorage(() => localStorage),
       partialize: ({ showGlobalSearch, showStatusBarAlerts, showLiveRoomCover }) => ({ showGlobalSearch, showStatusBarAlerts, showLiveRoomCover }),
     },

@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_KEYS } from "../../constant/storageKeys";
 import { useRef, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Alert, App, Button, Empty, Table } from "antd";
@@ -20,7 +21,7 @@ import {
 import { credentialStatus } from "../../utils/credentialStatus";
 import { ApiError } from "../../types/error";
 import { describeError } from "../../utils/error/errorMap";
-import { PLATFORM_OPTIONS } from "../../utils/room/roomPlatform";
+import { PLATFORM_OPTIONS } from "../../constant/platformDisplayConstants";
 import type { MonitorStatusFilter, Platform, Room } from "../../types/room";
 import RoomMasonry from "./components/RoomMasonry";
 import RoomGrid from "./components/RoomGrid";
@@ -58,7 +59,7 @@ function readSavedMonitorFilters(): SavedMonitorFilters {
     ...PLATFORM_OPTIONS.map(({ value }) => value),
   ];
   try {
-    const raw = localStorage.getItem("lr-monitor-filters");
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEYS.monitorFilters);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const out: SavedMonitorFilters = {};
@@ -114,7 +115,7 @@ export default function Monitor() {
   const [bilibiliCookieStatus, setBilibiliCookieStatus] =
     useState<BilibiliCookieStatus | null>(null);
   const [view, setView] = useState<"卡片" | "列表">(() =>
-    localStorage.getItem("lr-monitor-view") === "列表" ? "列表" : "卡片",
+    localStorage.getItem(LOCAL_STORAGE_KEYS.monitorView) === "列表" ? "列表" : "卡片",
   );
   const [savedFilters] = useState(readSavedMonitorFilters);
   const [filter, setFilter] = useState<MonitorStatusFilter>(
@@ -153,7 +154,7 @@ export default function Monitor() {
   useEffect(() => {
     try {
       localStorage.setItem(
-        "lr-monitor-filters",
+        LOCAL_STORAGE_KEYS.monitorFilters,
         JSON.stringify({ filter, platformFilter, tagIds, sort }),
       );
     } catch {

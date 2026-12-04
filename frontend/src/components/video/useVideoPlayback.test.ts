@@ -367,6 +367,51 @@ describe("preview audio preference", () => {
     expect(reopened.muted).toBe(muted);
   });
 
+  it.each([true, false])("saves a mute button change to %s even if the preview closes before volumechange", (muted) => {
+    storage.set(key, JSON.stringify({ volume: 0.37, muted: !muted }));
+    const first = videoElement();
+    render({ roomId: "first", rememberAudio: true }, first);
+    first.dispatchEvent(new Event("playing"));
+    expect(first.muted).toBe(!muted);
+    first.muted = muted;
+    unmount();
+
+    const reopened = videoElement();
+    render({ roomId: "second", rememberAudio: true }, reopened);
+    reopened.dispatchEvent(new Event("playing"));
+    expect(reopened.muted).toBe(muted);
+    expect(reopened.volume).toBe(0.37);
+  });
+
+  it("keeps native unmute and mute clicks during autoplay startup", () => {
+    storage.set(key, JSON.stringify({ volume: 0.37, muted: false }));
+    const video = videoElement();
+    render({ roomId: "room", rememberAudio: true }, video);
+    expect(video.muted).toBe(true);
+
+    video.muted = false;
+    video.dispatchEvent(new Event("volumechange"));
+    video.muted = true;
+    video.dispatchEvent(new Event("volumechange"));
+    video.dispatchEvent(new Event("playing"));
+
+    expect(video.muted).toBe(true);
+    expect(JSON.parse(storage.get(key)!)).toEqual({ volume: 0.37, muted: true });
+  });
+
+  it("saves a volume change during startup without persisting the autoplay mute", () => {
+    storage.set(key, JSON.stringify({ volume: 0.37, muted: false }));
+    const video = videoElement();
+    render({ roomId: "room", rememberAudio: true }, video);
+    video.volume = 0.2;
+    video.dispatchEvent(new Event("volumechange"));
+    video.dispatchEvent(new Event("playing"));
+
+    expect(video.muted).toBe(false);
+    expect(video.volume).toBe(0.2);
+    expect(JSON.parse(storage.get(key)!)).toEqual({ volume: 0.2, muted: false });
+  });
+
   it("ignores thumbnail and wall audio changes", () => {
     storage.set(key, JSON.stringify({ volume: 0.4, muted: false }));
     for (const props of [{ thumbnail: true, rememberAudio: true }, {}]) {

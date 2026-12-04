@@ -154,6 +154,7 @@ jobs:
             files: |
               release/*.dmg
               release/*.dmg.sig
+              release/*_appcast.xml
           - os: windows-latest
             artifact: live-recorder-windows-${{ needs.prepare.outputs.version }}
             files: |
@@ -232,6 +233,8 @@ jobs:
           # needs the backend compiled for the platform-specific package.
           LR_SKIP_BACKEND_BUILD: '1'
           LR_REQUIRE_SIGNATURE: '1'
+          SPARKLE_PRIVATE_KEY: ${{ runner.os == 'macOS' && secrets.SPARKLE_PRIVATE_KEY || '' }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: npm run package
 
       - name: Upload installer artifact
@@ -376,7 +379,9 @@ jobs:
         if: needs.prepare.outputs.reuse_release != 'true' && steps.publication.outputs.frozen != 'true' && steps.publication.outputs.published != 'true'
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: node "$RELEASE_PIPELINE" prepare release-assets "$RELEASE_VERSION"
+        run: |
+          test -s "release-assets/Live.Recorder_${RELEASE_VERSION}_appcast.xml"
+          node "$RELEASE_PIPELINE" prepare release-assets "$RELEASE_VERSION"
 
       - name: Save internal release checkpoint before uploads
         if: needs.prepare.outputs.reuse_release != 'true' && steps.publication.outputs.frozen != 'true' && steps.publication.outputs.published != 'true'

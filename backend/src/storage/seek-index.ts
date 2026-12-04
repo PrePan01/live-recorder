@@ -1,6 +1,9 @@
 import { createReadStream } from 'node:fs';
 import { open, rename, rm, stat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { RECORDING_CACHE_DIRECTORY } from './recording-markers.js';
+
+export const SEEK_INDEX_SUFFIX = '.seekindex.jsonl';
 
 /**
  * 跳播定位索引（关键帧 → 文件字节偏移）。
@@ -27,7 +30,7 @@ export interface SeekEntry {
 
 export function seekSidecarPath(filePath: string): string {
   // 归位：索引不与视频混放，统一进房间目录下的 .cache（中文房名/双平台均由 path 层处理）。
-  return path.join(path.dirname(filePath), '.cache', `${path.basename(filePath)}.seekindex.jsonl`);
+  return path.join(path.dirname(filePath), RECORDING_CACHE_DIRECTORY, `${path.basename(filePath)}${SEEK_INDEX_SUFFIX}`);
 }
 
 function isKeyframeVideoTag(tagType: number, data0: number, data1: number): boolean {

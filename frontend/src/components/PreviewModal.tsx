@@ -231,7 +231,7 @@ export default function PreviewModal({
     mediaClock,
     previewFrameGenerationRef,
   );
-  const { markers, addingMarker, updateMarkers, quickAddMarker } =
+  const { markers, addingMarker, markerActions, quickAddMarker } =
     usePreviewMarkers(
       room,
       live,
@@ -241,6 +241,7 @@ export default function PreviewModal({
       trackClosing,
       trackElapsedSeconds,
       media.getPosition,
+      displayedTrack?.id,
     );
   const segmentPreviewEnd = useRef<number | null>(null);
   const segmentPreviewActive = useRef(false);
@@ -520,7 +521,7 @@ export default function PreviewModal({
               seekPlayback={seekPlayback}
               seekIndexState={seekIndexState}
               seekActualStart={seekActualStart}
-              updateMarkers={updateMarkers}
+              markerActions={markerActions}
               media={media}
               onPreviewSegment={previewSegment}
               setTrackCollapsed={setTrackCollapsed}

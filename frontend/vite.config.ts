@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { LOCAL_STORAGE_KEYS } from "./src/constant/storageKeys.ts";
 
 const pkg = JSON.parse(
   readFileSync(new URL("./package.json", import.meta.url), "utf-8"),
@@ -14,7 +15,19 @@ if (process.env.RECORDING_ADAPTER === "real") {
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   base: "./",
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "inline-theme-storage-key",
+      transformIndexHtml(html) {
+        // Keep the theme bootstrap synchronous, before the app loads.
+        return html.replace(
+          '"__THEME_STORAGE_KEY__"',
+          JSON.stringify(LOCAL_STORAGE_KEYS.theme),
+        );
+      },
+    },
+  ],
   build: {
     rollupOptions: {
       input: {

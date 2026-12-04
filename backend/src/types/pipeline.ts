@@ -4,6 +4,7 @@ export type PipelineStep =
   | "cover"
   | "segment"
   | "audio"
+  | "danmaku"
   | "convert"
   | "compress"
   | "archive";
@@ -20,6 +21,7 @@ export interface PipelineArtifact {
   step: PipelineStep;
   status: PipelineArtifactStatus;
   path: string | null;
+  outputFiles?: { videoPath: string; paths: string[] };
   sizeBytes: number | null;
   error: string | null;
   startedAt: string | null;

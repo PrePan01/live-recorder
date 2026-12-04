@@ -2,11 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { App, Input, Modal, Space, Typography } from "antd";
 import { useUploadStore } from "../stores/uploadStore";
 import { fetchUploads, submitOpenList2fa } from "../api/openlist";
+import { OPENLIST_2FA_MARKER } from "../constant/uploadConstants";
 import { ApiError } from "../types/error";
 import { describeError } from "../utils/error/errorMap";
-
-/** 上传任务错误中标记 OpenList 需要 2FA 验证（BE #13 契约）。 */
-const OPENLIST_2FA_MARKER = "OpenList 需要 2FA 验证";
 
 /** 全局 OpenList 2FA 一次性码弹窗：任一上传任务带「需要 2FA 验证」标记即弹出（#13）。
  * 挂在 App 根部，随 SSE upload:updated 实时更新，不受当前页面限制。 */

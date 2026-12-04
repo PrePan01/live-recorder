@@ -151,7 +151,7 @@ export function terminateYoutube(child: ChildProcess, force = false): void {
   }
 }
 
-export function youtubeError(stderr: string, missing = false): AppError {
+export function youtubeError(stderr: string, missing = false, stage: "extract" | "media" = "extract"): AppError {
   // 失败分类诊断只留词面尾部，不碰凭证值；桶名随报文一起定位归因。
   if (stderr && stderr !== "timeout" && stderr !== "invalid json")
     console.log(`[youtube] error-classify stderr=${stderr.slice(-300)}`);
@@ -207,11 +207,11 @@ export function youtubeError(stderr: string, missing = false): AppError {
       "未找到该频道或直播，请检查链接是否正确（重试不会恢复）",
       { retryable: false },
     );
-  return new AppError(
-    "NETWORK_UNAVAILABLE",
-    "YouTube 解析或拉流失败，请检查系统网络后重试",
-    { retryable: true },
-  );
+  if (/timed? ?out|timeout|网络超时|connection (?:reset|refused|aborted)|host not found|name resolution|nodename nor servname|network is unreachable|proxyerror|unable to connect/i.test(stderr))
+    return new AppError("NETWORK_UNAVAILABLE", "YouTube 连接失败，请检查系统网络后重试", { retryable: true });
+  return stage === "extract"
+    ? new AppError("PLATFORM_CHANGED", "YouTube 播放器信息解析失败，请稍后重试", { retryable: true })
+    : new AppError("NETWORK_UNAVAILABLE", "YouTube 媒体流读取失败", { retryable: true });
 }
 
 export interface YoutubeInfo {

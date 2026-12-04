@@ -121,3 +121,20 @@ describe('recording power policy and sleep evidence', () => {
     await app.close();
   });
 });
+
+describe('macOS update relaunch', () => {
+  it('waits for pending recordings and releases an abandoned reservation', async () => {
+    const { services, clock, app } = setup();
+    const starting = (services.manager as unknown as { starting: Set<string> }).starting;
+    const prepare = async () => (await app.inject({ method: 'POST', url: '/api/v1/service/prepare-update', headers })).json();
+    starting.add('room');
+    expect(await prepare()).toEqual({ ready: false });
+    expect(services.manager.preparingUpdate).toBe(false);
+    starting.clear();
+    expect(await prepare()).toEqual({ ready: true });
+    expect(services.manager.preparingUpdate).toBe(true);
+    clock.advance(16_000);
+    expect(services.manager.preparingUpdate).toBe(false);
+    await app.close();
+  });
+});

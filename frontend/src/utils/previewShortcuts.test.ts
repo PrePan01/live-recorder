@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { previewShortcutDefinitions } from "../constant/previewShortcutConstants";
 import {
   findPreviewAction,
   previewBinding,
-  previewShortcutDefinitions,
   readShortcutEvent,
   readShortcutOverrides,
   updateShortcutOverride,

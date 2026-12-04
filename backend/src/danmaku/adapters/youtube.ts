@@ -39,7 +39,7 @@ export function createYoutubeDanmakuAdapter(
       const { Innertube } = await import("youtubei.js");
       const client = await Innertube.create({
         retrieve_player: false,
-        ...(cookie ? { cookie: youtubeCookieHeader(cookie) } : {}),
+        ...(live.cookie ? { cookie: youtubeCookieHeader(live.cookie) } : {}),
         fetch: (input, init) =>
           youtubeFetch(input, {
             ...init,
@@ -47,7 +47,7 @@ export function createYoutubeDanmakuAdapter(
           }),
       });
       if (signal.aborted) return;
-      const info = await client.getInfo(live.id);
+      const info = await client.getInfo(live.info.id);
       const chat = info.getLiveChat();
       const queue: DanmakuMessage[] = [];
       const seen = new Set<string>();
@@ -93,7 +93,7 @@ export function createYoutubeDanmakuAdapter(
         seen.add(item.id);
         if (seen.size > 8192) seen.delete(seen.values().next().value!);
         queue.push({
-          id: `youtube:${live.id}:${item.id}`,
+          id: `youtube:${live.info.id}:${item.id}`,
           text,
           wallMs: Date.now(),
           tMs: null,

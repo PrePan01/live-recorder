@@ -1,4 +1,5 @@
-import { PLATFORM_OPTIONS } from "../../../utils/room/roomPlatform";
+import { LOCAL_STORAGE_KEYS } from "../../../constant/storageKeys";
+import { PLATFORM_OPTIONS } from "../../../constant/platformDisplayConstants";
 import { Button, Input, Popover, Select, Tooltip, Typography } from "antd";
 import {
   AppstoreOutlined,
@@ -176,7 +177,7 @@ export function MonitorToolbar({
             onChange={(e) => {
               const nextView = e.target.value as "卡片" | "列表";
               setView(nextView);
-              localStorage.setItem("lr-monitor-view", nextView);
+              localStorage.setItem(LOCAL_STORAGE_KEYS.monitorView, nextView);
             }}
           />
           <Input.Search

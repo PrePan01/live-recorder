@@ -158,13 +158,39 @@ it('cancels a start waiting for credentials before creating a collector', async 
   await manager.removeSidecar(rec); expect(await DanmakuStore.openExisting(rec)).toBeNull();
 });
 
-it('marks a quiet authenticated connection as collecting and persists a gap on stop', async () => {
+it('marks a quiet authenticated connection as collecting and retains its initial gap on stop', async () => {
   const store = await DanmakuStore.open(await recording()); let media = 100;
   const collector = DanmakuCollector.start({ recordingId: 'quiet', store, roomUrl: '', cookie: null, sink: { status: () => undefined }, mediaNow: () => media,
     adapter: { platform: 'fake', async *collect(_url, _cookie, signal, ready) { media = 500; ready?.(); await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); } },
   });
   expect(collector.status.state).toBe('collecting'); media = 1000; await collector.stop();
   expect(await store.readGaps()).toEqual([{ fromMs: 100, toMs: 500, reason: 'stream_disconnect' }]);
+});
+
+it('does not open a gap when a healthy collector is cancelled after the live clock stops', async () => {
+  const store = await DanmakuStore.open(await recording());
+  const append = vi.spyOn(store, 'append');
+  let media: number | null = 4995;
+  const collector = DanmakuCollector.start({
+    recordingId: 'stop', store, roomUrl: '', cookie: null,
+    sink: { status: () => undefined }, mediaNow: () => media,
+    adapter: {
+      platform: 'fake',
+      async *collect(_url, _cookie, signal, ready) {
+        ready?.();
+        yield { id: 'saved', tMs: null, wallMs: 1, text: '已保存' };
+        await new Promise<never>((_resolve, reject) => {
+          const abort = () => reject(signal.reason);
+          if (signal.aborted) abort();
+          else signal.addEventListener('abort', abort, { once: true });
+        });
+      },
+    },
+  });
+  await vi.waitFor(() => expect(append).toHaveBeenCalledWith(expect.objectContaining({ tMs: 4995 })));
+  media = null;
+  await collector.stop(12417);
+  expect(await store.readGaps()).toEqual([]);
 });
 
 function vint(n: bigint) { const a: number[] = []; do { a.push(Number(n & 127n) | (n > 127n ? 128 : 0)); n >>= 7n; } while (n); return Buffer.from(a); }

@@ -18,8 +18,8 @@ export type MonitorState =
   | 'failed'
   | 'disabled';
 
-/** 最近一次检测的直播状态：live=开播、offline=未开播、restricted=受限/需更新 Cookie。 */
-export type LiveStatus = 'live' | 'offline' | 'restricted';
+/** 最近一次检测的直播状态：live=开播、offline=未开播、restricted=受限，unknown=本次检测无法确认先前的受限状态。 */
+export type LiveStatus = 'unknown' | 'live' | 'offline' | 'restricted';
 
 /** 房间标题来源：adapter=平台接口识别、fallback=回退源、manual=手动改名、placeholder=安全占位。 */
 export type TitleSource = 'adapter' | 'fallback' | 'manual' | 'placeholder';
