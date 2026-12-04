@@ -423,7 +423,7 @@ export default function PipelineFlow({
             num="8"
             label="归档"
             tip="复制视频到归档目录；未填路径时运行中跳过该步"
-            desc="复制视频至归档目录，保留原文件；未填目录时跳过"
+            desc="复制视频至归档目录，保留原文件"
             on={archiveOn}
             switchNode={
               <Switch
@@ -440,14 +440,16 @@ export default function PipelineFlow({
               />
             }
           >
-            <details
-              open={archiveOn}
-              className="lr-pipeline-archive-editor"
-              data-settings-details
-            >
-              <summary>归档目录</summary>
-              {archiveEditor}
-            </details>
+            {archiveOn && (
+              <details
+                open
+                className="lr-pipeline-archive-editor"
+                data-settings-details
+              >
+                <summary>归档目录</summary>
+                {archiveEditor}
+              </details>
+            )}
           </StepCard>
           <div className="lr-pipeline-terminal lr-pipeline-terminal--end">
             <i />
