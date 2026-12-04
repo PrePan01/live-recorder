@@ -289,10 +289,13 @@ describe("marker click position", () => {
     vi.mocked(updateRecordingMarker).mockResolvedValueOnce(renamed);
     vi.mocked(createRecordingMarker).mockResolvedValueOnce(quickMarker);
 
+    function PreviewMarkersHarness() {
+      return usePreviewMarkers(room, room, recordingId, activeRecordingRef, { mode: "live" }, false, 93);
+    }
     const render = () => {
       hooks.cursor = 0;
       hooks.effects = [];
-      return usePreviewMarkers(room, room, recordingId, activeRecordingRef, { mode: "live" }, false, 93);
+      return PreviewMarkersHarness();
     };
     render();
     hooks.effects.forEach(effect => effect());
