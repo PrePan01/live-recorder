@@ -102,6 +102,19 @@ it('rejects invalid directories and recordings without timed text without creati
   expect(await readdir(directory)).toEqual([]);
 });
 
+it('exports an existing timed message at the start of a collector stop gap', async () => {
+  const { rec, directory } = await fixture(), store = await DanmakuStore.open(rec);
+  store.append(msg('saved', 4995, '已保存'));
+  await store.saveGaps([{ fromMs: 4995, toMs: 12417, reason: 'collector_stopped' }]);
+  await store.close();
+
+  const result = await exportDanmakuFiles(rec, {
+    ...options, durationMs: 12497, directory, format: 'xml', fileName: 'recovered', overwrite: false,
+  });
+  expect(result.count).toBe(1);
+  expect(await readFile(result.path, 'utf8')).toContain('4.995000');
+});
+
 it('reads all offset pages instead of stopping at the first 20000 messages', async () => {
   const { rec, directory } = await fixture(), store = await DanmakuStore.open(rec);
   for (let i = 0; i < 20001; i++) store.append(msg(String(i), 1000, `弹幕${i}`));
