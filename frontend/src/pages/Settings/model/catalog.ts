@@ -1,5 +1,5 @@
 import type { PlatformIntervals } from "../../../types/settings";
-import { PLATFORM_LABEL } from "../../../utils/room/roomPlatform";
+import { PLATFORM_LABEL } from "../../../constant/platformDisplayConstants";
 import type { Patch } from "./saveQueue";
 export type Domain =
   | "settings"
@@ -21,6 +21,7 @@ export const SECTIONS = [
   ["authorization", "平台授权", "平台登录与凭据管理"],
   ["notifications", "消息通知", "桌面、邮件与 QQ 消息提醒"],
   ["upload", "自动上传", "OpenList 连接与上传行为"],
+  ["cache-management", "缓存管理", "查看和清理录像数据文件"],
   ["maintenance", "运行信息", "诊断、备份与危险操作"],
 ] as const;
 export interface SettingDefinition {
@@ -279,6 +280,24 @@ export const DEFINITIONS: SettingDefinition[] = [
     "导出音频",
     "录制完成后导出 MP3 音频。",
     { dependsOn: "pipeline-enabled" },
+  ),
+  field(
+    "pipeline-danmaku",
+    "pipeline",
+    "pipeline",
+    "exportDanmaku",
+    "导出弹幕文件",
+    "录制完成后自动导出弹幕文件，支持 XML、ASS、SRT。",
+    { dependsOn: "pipeline-enabled" },
+  ),
+  field(
+    "pipeline-danmaku-formats",
+    "pipeline",
+    "pipeline",
+    "danmakuFormats",
+    "导出格式",
+    "可同时勾选多个弹幕导出格式。",
+    { dependsOn: "pipeline-danmaku" },
   ),
   field(
     "pipeline-format",

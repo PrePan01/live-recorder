@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { LiveStatus } from "../types/room";
 
 const META: Record<LiveStatus, { colorClass: string; text: string }> = {
+  unknown: { colorClass: "lr-live-status-text--offline", text: "状态未知" },
   live: { colorClass: "lr-live-status-text--live", text: "直播中" },
   offline: { colorClass: "lr-live-status-text--offline", text: "未开播" },
   restricted: { colorClass: "lr-live-status-text--restricted", text: "受限" },

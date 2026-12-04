@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_KEYS } from "../constant/storageKeys";
 import {
   Suspense,
   useEffect,
@@ -29,15 +30,13 @@ import { readPref, writePref, type PrefCodec } from "../utils/prefStorage";
 
 const { Sider, Content, Footer } = Layout;
 
-const SIDEBAR_COLLAPSED_STORAGE_KEY = "lr-sidebar-collapsed";
-
 const sidebarCollapsedCodec: PrefCodec<boolean> = {
   read: (raw) => raw === "true",
   write: (value) => String(value),
 };
 
 function readSidebarCollapsed() {
-  return readPref(SIDEBAR_COLLAPSED_STORAGE_KEY, false, sidebarCollapsedCodec);
+  return readPref(LOCAL_STORAGE_KEYS.sidebarCollapsed, false, sidebarCollapsedCodec);
 }
 
 const ITEMS = [
@@ -120,7 +119,7 @@ export default function AppLayout() {
     if (type !== "clickTrigger") return;
 
     setSidebarCollapsed(collapsed);
-    writePref(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed, sidebarCollapsedCodec);
+    writePref(LOCAL_STORAGE_KEYS.sidebarCollapsed, collapsed, sidebarCollapsedCodec);
   };
 
   return (

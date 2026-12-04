@@ -52,6 +52,7 @@
 @import './controls/inline-help.css';
 @import './controls/room-url-input.css';
 @import './components/danmaku/danmaku-settings.css';
+@import './components/danmaku/danmaku-export.css';
 @import './components/danmaku/danmaku-player.css';
 @import './components/danmaku/danmaku-overlay.css';
 @import './components/setup-celebration.css';

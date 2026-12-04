@@ -64,7 +64,7 @@ export async function settingsView(services: Services): Promise<SettingsView> {
       Math.max(20, settings.floatingRecorderSize ?? 36),
     ),
     notifications: notificationPreference(services),
-    pipeline: settings.pipeline ?? structuredClone(DEFAULT_SETTINGS.pipeline),
+    pipeline: { ...structuredClone(DEFAULT_SETTINGS.pipeline), ...settings.pipeline },
     namingRule: settings.namingRule ?? DEFAULT_SETTINGS.namingRule,
     confirmAfterComplete: settings.confirmAfterComplete ?? false,
     preventSleepWhileRecording: settings.preventSleepWhileRecording ?? true,

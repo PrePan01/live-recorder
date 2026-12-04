@@ -76,6 +76,16 @@ export class RecorderManager {
   private shuttingDown = false;
   wallRecorder: import("../recorder/wall-recording.js").WallRecorder | null = null;
 
+  private updateReservedUntil = 0;
+  get preparingUpdate(): boolean { return this.services.clock.now() < this.updateReservedUntil; }
+
+  reserveIdleForUpdate(): boolean {
+    if (this.busy) return false;
+    // A shell that disappears between reservation and shutdown must not block future recordings.
+    this.updateReservedUntil = this.services.clock.now() + 15_000;
+    return true;
+  }
+
   get busy(): boolean {
     return (
       Boolean(this.wallRecorder?.busy) ||
@@ -754,7 +764,7 @@ export class RecorderManager {
       recovering.writeRestartCancelled = true;
       await recovering.writeRestartDone?.catch(() => undefined);
     }
-    if (this.active.has(room.id) || this.starting.has(room.id)) {
+    if (this.preparingUpdate || this.active.has(room.id) || this.starting.has(room.id)) {
       startupTrace.finish("skipped");
       return false;
     }

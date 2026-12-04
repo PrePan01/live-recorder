@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { guessPlatform, PLATFORM_LABEL } from "./roomPlatform";
+import { PLATFORM_LABEL } from "../../constant/platformDisplayConstants";
+import { guessPlatform } from "./roomPlatform";
 
 describe("YouTube platform presentation", () => {
   it.each([

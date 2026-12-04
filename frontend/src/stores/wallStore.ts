@@ -2,8 +2,9 @@ import { create } from './createStore';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { Room } from '../types/room';
 import type { VideoAudioSettings } from '../components/video/types';
+import { LOCAL_STORAGE_KEYS } from '../constant/storageKeys';
 
-export const STORAGE_KEY = 'lr-wall-store';
+export const STORAGE_KEY = LOCAL_STORAGE_KEYS.wall;
 
 export type WallGrid = '2x2' | '3x3' | '3x1';
 export const DEFAULT_WALL_AUDIO: VideoAudioSettings = { muted: false, volume: 1 };

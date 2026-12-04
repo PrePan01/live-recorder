@@ -1,3 +1,5 @@
+import { OPENLIST_2FA_MARKER } from '../../constant/uploadConstants';
+
 /** 上传错误码：映射 job.error 纯文本为稳定分类，供分级展示/错误码对照。 */
 export type UploadErrorCode =
   | 'OPENLIST_2FA_REQUIRED'
@@ -24,7 +26,7 @@ export interface UploadErrorInfo {
 }
 
 const ERROR_MATCHERS: Array<{ code: UploadErrorCode; test: RegExp; action: string }> = [
-  { code: 'OPENLIST_2FA_REQUIRED', test: /OpenList 需要 2FA 验证/, action: 'OpenList 账号已启用 2FA，请在弹窗中输入验证器生成的一次性验证码后重新上传。' },
+  { code: 'OPENLIST_2FA_REQUIRED', test: new RegExp(OPENLIST_2FA_MARKER), action: 'OpenList 账号已启用 2FA，请在弹窗中输入验证器生成的一次性验证码后重新上传。' },
   { code: 'OPENLIST_QUOTA_EXCEEDED', test: /配额|存储空间不足|资源配额/, action: 'OpenList 云端存储配额不足，请到 OpenList/云盘清理旧文件或扩容后重新上传。' },
   { code: 'OPENLIST_RESOURCE_NOT_FOUND', test: /资源不存在|文件不存在|目录不存在/, action: 'OpenList 云端找不到该上传资源（目标目录/文件缺失），请先在 OpenList 核对目标路径与云盘状态，确认后重新上传。' },
   { code: 'OPENLIST_TASK_NOT_FOUND', test: /task.*不存在|not found|任务不存在/i, action: 'OpenList 后台任务不存在，可能已被服务端清理，请点击重新上传。' },

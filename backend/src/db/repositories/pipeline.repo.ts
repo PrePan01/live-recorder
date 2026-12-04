@@ -23,6 +23,7 @@ interface PipelineArtifactRow {
   step: string;
   status: string;
   path: string | null;
+  output_files?: string | null;
   size_bytes: number | null;
   error: string | null;
   started_at: string | null;
@@ -111,21 +112,8 @@ export class PipelineRepository {
   listArtifacts(runId: string): PipelineArtifact[] {
     const rows = this.db
       .prepare('SELECT * FROM pipeline_artifacts WHERE run_id = ? ORDER BY rowid')
-      .all(runId) as Record<string, unknown>[];
-    // 显式驼峰映射：库列 snake_case 与消费面 camelCase 对齐（含编码面两列）。
-    return rows.map((r) => ({
-      id: r.id as string,
-      runId: r.run_id as string,
-      step: r.step as PipelineArtifact['step'],
-      status: r.status as PipelineArtifact['status'],
-      path: (r.path ?? null) as string | null,
-      sizeBytes: (r.size_bytes ?? null) as number | null,
-      error: (r.error ?? null) as string | null,
-      startedAt: (r.started_at ?? null) as string | null,
-      endedAt: (r.ended_at ?? null) as string | null,
-      actualEncoder: (r.actual_encoder ?? null) as string | null,
-      fallbackReason: (r.fallback_reason ?? null) as string | null,
-    }));
+      .all(runId) as PipelineArtifactRow[];
+    return rows.map(rowToArtifact);
   }
 
   setRunStatus(id: string, status: PipelineRunStatus, endedAt: string | null = null): void {
@@ -147,7 +135,7 @@ export class PipelineRepository {
     return row ? rowToArtifact(row) : null;
   }
 
-  setArtifact(id: string, patch: { status?: PipelineArtifactStatus; path?: string | null; sizeBytes?: number | null; error?: string | null; startedAt?: string | null; endedAt?: string | null; actualEncoder?: string | null; fallbackReason?: string | null }): void {
+  setArtifact(id: string, patch: { status?: PipelineArtifactStatus; path?: string | null; outputFiles?: PipelineArtifact['outputFiles'] | null; sizeBytes?: number | null; error?: string | null; startedAt?: string | null; endedAt?: string | null; actualEncoder?: string | null; fallbackReason?: string | null }): void {
     const sets: string[] = [];
     const params: (string | number | null)[] = [];
     if (patch.status !== undefined) {
@@ -157,6 +145,10 @@ export class PipelineRepository {
     if (patch.path !== undefined) {
       sets.push('path = ?');
       params.push(patch.path);
+    }
+    if (patch.outputFiles !== undefined) {
+      sets.push('output_files = ?');
+      params.push(patch.outputFiles ? JSON.stringify(patch.outputFiles) : null);
     }
     if (patch.sizeBytes !== undefined) {
       sets.push('size_bytes = ?');
@@ -189,12 +181,17 @@ export class PipelineRepository {
 }
 
 function rowToArtifact(row: PipelineArtifactRow): PipelineArtifact {
+  const outputFiles = row.output_files ? parseSnapshot(row.output_files) : null;
   return {
     id: row.id,
     runId: row.run_id,
     step: row.step as PipelineStep,
     status: row.status as PipelineArtifactStatus,
     path: row.path,
+    ...(typeof outputFiles?.videoPath === 'string' && Array.isArray(outputFiles.paths) &&
+      outputFiles.paths.every(path => typeof path === 'string')
+      ? { outputFiles: { videoPath: outputFiles.videoPath, paths: outputFiles.paths as string[] } }
+      : {}),
     sizeBytes: row.size_bytes,
     error: row.error,
     startedAt: row.started_at,

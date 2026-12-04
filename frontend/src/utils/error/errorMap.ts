@@ -1,6 +1,6 @@
 import type { ErrorCode } from "../../types/error";
 import type { Platform } from "../../types/room";
-import { PLATFORM_LABEL } from "../room/roomPlatform";
+import { PLATFORM_LABEL } from "../../constant/platformDisplayConstants";
 
 /**
  * 错误码 → 用户可读文案（兜底用）。

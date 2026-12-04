@@ -1,7 +1,8 @@
 // 按应用版本保存本地错误诊断，保留历史累计，并限制重复提醒频率。
+import { LOCAL_STORAGE_KEYS } from '../../constant/storageKeys';
+
 const MAX_ENTRIES = 200;
 const NOTIFICATION_INTERVAL_MS = 30_000;
-const STORAGE_KEY = 'lr-error-diagnostics';
 
 export interface ErrorDiagnostic {
   key: string;
@@ -50,7 +51,7 @@ export function recordRecentErrorAction(action: string): void {
 function load(): ErrorDiagnostic[] {
   try {
     if (typeof localStorage === 'undefined') return [];
-    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as unknown;
+    const value = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.errorDiagnostics) ?? '[]') as unknown;
     if (!Array.isArray(value)) return [];
     return value.flatMap((item): ErrorDiagnostic[] => {
       if (!item || typeof item !== 'object') return [];
@@ -90,7 +91,7 @@ function diagnosticKey(appVersion: string, source: string, message: string): str
 function persist(): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+    localStorage.setItem(LOCAL_STORAGE_KEYS.errorDiagnostics, JSON.stringify(entries));
   } catch {
     // Diagnostics must never make the UI less usable.
   }

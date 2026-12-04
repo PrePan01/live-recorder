@@ -23,7 +23,7 @@ import { IntegrityTag } from "../../components/StatusTags";
 import { RecordingActions, RecordingStatusCell } from "../../pages/History/components/RecordingTableCells";
 import { PlatformLogoTag } from "../../components/PlatformLogo";
 import { describeEndReason, isInterruptedEnd } from "./recordingEndReason";
-import { uploadPhaseLabel, uploadPhaseText } from "../upload/uploadProgress";
+import { phaseOfUpload, uploadPhaseLabel, uploadPhaseText } from "../upload/uploadProgress";
 import {
   describeUploadError,
   classifyUploadError,
@@ -32,7 +32,9 @@ import type { Recording } from "../../types/recording";
 import { recordingIntegrityLabel, recordingOutcome } from "./recordingOutcome";
 import GapDetail from "../../pages/History/components/GapDetail";
 import EditableRecordingTitle from "../../pages/History/components/EditableRecordingTitle";
-import { QUALITY_LABEL, phaseOfUpload, openExternalUrl } from "./historyUtils";
+import { QUALITY_LABEL } from "../../constant/recordingQualityConstants";
+import { UPLOAD_VERIFY_PROGRESS } from "../../constant/uploadConstants";
+import { openExternalUrl } from "./historyUtils";
 
 type MessageApi = ReturnType<typeof import("antd").App.useApp>["message"];
 
@@ -282,7 +284,7 @@ export function buildRecordingColumns(
           (u.status === "failed" && u.error
             ? info.action
             : describeUploadError(u.error)) ??
-          (u.status === "running" && u.progress >= 99
+          (u.status === "running" && u.progress >= UPLOAD_VERIFY_PROGRESS
             ? uploadPhaseText(
                 "verifying",
                 u.progress,

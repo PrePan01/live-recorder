@@ -182,7 +182,7 @@ export class YoutubeRecordingEngine implements RecordingEngine {
           stage => this.startupObserver?.(stage));
       } catch {
         await auth.dispose();
-        if (!this.stopped) yield { type: 'error', error: youtubeError('HLS input initialization').toObject(), endTimestampMs: offset };
+        if (!this.stopped) yield { type: 'error', error: youtubeError('HLS input initialization', false, 'media').toObject(), endTimestampMs: offset };
         return;
       }
       if (this.stopped) { await this.hlsSource.close(); await auth.dispose(); return; }
@@ -393,7 +393,7 @@ export class YoutubeRecordingEngine implements RecordingEngine {
       closed = false;
     const sourceClosed = new Promise<void>((resolve) => {
       child.once("error", (error: NodeJS.ErrnoException) => {
-        failure = youtubeError("", error.code === "ENOENT");
+        failure = youtubeError("", error.code === "ENOENT", "media");
         resolve();
       });
       child.once("close", (code) => {
@@ -402,7 +402,7 @@ export class YoutubeRecordingEngine implements RecordingEngine {
         console.log(`[youtube-recorder] source exit code=${code} +${Date.now() - startedMs}ms stderr=${stderr.slice(-300)}`);
         if (code !== null && code !== 0 && !this.stopped &&
             (!failure || (failure instanceof AppError && failure.code === 'RECORDING_REMUX_FAILED'))) {
-          failure = youtubeError(stderr);
+          failure = youtubeError(stderr, false, "media");
         }
         resolve();
       });
@@ -433,7 +433,7 @@ export class YoutubeRecordingEngine implements RecordingEngine {
     let lastData = Date.now();
     const watchdog = setInterval(() => {
       if (Date.now() - lastData > 45_000) {
-        failure = youtubeError("stall");
+        failure = youtubeError("stall", false, "media");
         terminateYoutube(child, true);
         remux.kill('SIGKILL');
       }
@@ -580,7 +580,7 @@ export class YoutubeRecordingEngine implements RecordingEngine {
         type: "error",
         error: (failure instanceof AppError
           ? failure
-          : youtubeError(stderr)
+          : youtubeError(stderr, false, "media")
         ).toObject(),
         endTimestampMs: timestamp,
       };

@@ -1,9 +1,9 @@
 import { Button, Input, Space } from "antd";
 import { useState, type KeyboardEvent } from "react";
+import { previewShortcutDefinitions } from "../../../constant/previewShortcutConstants";
 import { usePreviewShortcutStore } from "../../../stores/previewShortcutStore";
 import {
   previewBinding,
-  previewShortcutDefinitions,
   readShortcutEvent,
   updateShortcutOverride,
   type PreviewAction,

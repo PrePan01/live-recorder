@@ -92,6 +92,10 @@ export interface DanmakuListPage {
   cacheSkipped?: boolean;
 }
 /** Append-only JSONL with bounded buffering and incremental sparse range indexes. */
+export const DANMAKU_DIRECTORY = ".danmaku";
+export const DANMAKU_SUFFIX = ".danmaku.jsonl";
+export const DANMAKU_GAPS_SUFFIX = ".gaps.json";
+
 export class DanmakuStore {
   private writer: WriteStream | null = null;
   private queue: Buffer[] = [];
@@ -106,11 +110,11 @@ export class DanmakuStore {
   private constructor(readonly filePath: string, private readonly onSaved?: () => void) {}
   static sidecarPathFor(recordingFilePath: string): string {
     const ext = path.extname(recordingFilePath);
-    return path.join(path.dirname(recordingFilePath), ".danmaku", `${path.basename(recordingFilePath, ext)}.danmaku.jsonl`);
+    return path.join(path.dirname(recordingFilePath), DANMAKU_DIRECTORY, `${path.basename(recordingFilePath, ext)}${DANMAKU_SUFFIX}`);
   }
   private static legacyPathFor(recordingFilePath: string): string {
     const ext = path.extname(recordingFilePath);
-    return `${ext ? recordingFilePath.slice(0, -ext.length) : recordingFilePath}.danmaku.jsonl`;
+    return `${ext ? recordingFilePath.slice(0, -ext.length) : recordingFilePath}${DANMAKU_SUFFIX}`;
   }
   /** 旧文件首次访问时移入隐藏目录；并发读取共用迁移，已有目标绝不覆盖。 */
   private static async migrateLegacy(recordingFilePath: string): Promise<void> {
@@ -119,7 +123,7 @@ export class DanmakuStore {
     if (pending) return pending;
     const source = this.legacyPathFor(recordingFilePath);
     const migration = (async () => {
-      for (const suffix of ["", ".gaps.json"]) {
+      for (const suffix of ["", DANMAKU_GAPS_SUFFIX]) {
         if (!(await stat(source + suffix).catch(() => null))?.isFile()) continue;
         await mkdir(path.dirname(target), { recursive: true });
         try {
@@ -329,13 +333,13 @@ export class DanmakuStore {
     return { messages, next: null };
   }
   async saveGaps(gaps: DanmakuGap[]): Promise<void> {
-    const file = `${this.filePath}.gaps.json`, temp = `${file}.part`;
+    const file = `${this.filePath}${DANMAKU_GAPS_SUFFIX}`, temp = `${file}.part`;
     const handle = await open(temp, "w");
     try { await handle.writeFile(JSON.stringify(gaps)); } finally { await handle.close(); }
     await rename(temp, file);
   }
   async readGaps(): Promise<DanmakuGap[]> {
-    const handle = await open(`${this.filePath}.gaps.json`, "r").catch(() => null);
+    const handle = await open(`${this.filePath}${DANMAKU_GAPS_SUFFIX}`, "r").catch(() => null);
     if (!handle) return [];
     try {
       const value: unknown = JSON.parse(await handle.readFile("utf8"));
@@ -346,7 +350,7 @@ export class DanmakuStore {
     const a = this.sidecarPathFor(from), b = this.sidecarPathFor(to);
     if (a === b) return;
     await this.migrateLegacy(from);
-    for (const suffix of ["", ".gaps.json"]) {
+    for (const suffix of ["", DANMAKU_GAPS_SUFFIX]) {
       if (!(await stat(a + suffix).catch(() => null))) continue;
       await mkdir(path.dirname(b), { recursive: true });
       try { await rename(a + suffix, b + suffix); }
@@ -362,6 +366,6 @@ export class DanmakuStore {
     await migrations.get(file);
     const files = [file, this.legacyPathFor(recordingFilePath)];
     for (const candidate of files) indexes.delete(candidate);
-    await Promise.all(files.flatMap(candidate => ["", ".gaps.json", ".gaps.json.part"].map(suffix => rm(candidate + suffix, { force: true }))));
+    await Promise.all(files.flatMap(candidate => ["", DANMAKU_GAPS_SUFFIX, `${DANMAKU_GAPS_SUFFIX}.part`].map(suffix => rm(candidate + suffix, { force: true }))));
   }
 }

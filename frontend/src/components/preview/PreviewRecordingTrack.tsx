@@ -1,16 +1,12 @@
 import { promptRangeExport } from "../../utils/timeline/promptRangeExport";
 import { playbackClock } from "../../utils/player/playbackClock";
-import {
-  createRecordingMarker,
-  deleteRecordingMarker,
-  updateRecordingMarker,
-} from "../../api/recordings";
 import { MarkerNavPanel } from "../MarkerNavPanel";
 import { QualityLight } from "../QualityLight";
 
 import RecordingTrack from "../RecordingTrack";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
 import type { RecordingMarker } from "../../types/recording";
+import { useMarkerRangeEditor } from "../../hooks/useMarkerRangeEditor";
 import { useSegmentMarking } from "../../hooks/useSegmentMarking";
 import { useSegmentExport } from "../../hooks/useSegmentExport";
 import type { useRecordingMediaPosition } from "../../hooks/useRecordingMediaPosition";
@@ -46,7 +42,7 @@ type Props = Pick<
   Pick<ReturnType<typeof usePreviewDanmaku>, "trackGaps" | "streamHealth"> &
   Pick<
     ReturnType<typeof usePreviewMarkers>,
-    "markers" | "quickAddMarker" | "addingMarker" | "updateMarkers"
+    "markers" | "quickAddMarker" | "addingMarker" | "markerActions"
   > &
   Pick<
     ReturnType<typeof usePreviewSeek>,
@@ -82,7 +78,7 @@ export function PreviewRecordingTrack({
   seekPlayback,
   seekIndexState,
   seekActualStart,
-  updateMarkers,
+  markerActions,
   media,
   onPreviewSegment,
   setTrackCollapsed,
@@ -90,27 +86,20 @@ export function PreviewRecordingTrack({
   shortcutOverrides,
 }: Props) {
   const id = displayedTrack?.id;
-  const [editingRange, setEditingRange] = useState<{
-    marker: RecordingMarker;
-    range: [number, number];
-  } | null>(null);
+  const rangeEditor = useMarkerRangeEditor(id, changeRange);
+  const editingRange = rangeEditor.range != null;
   const [selectingRange, setSelectingRange] = useState(false);
-  const [rangeSaving, setRangeSaving] = useState(false);
   useEffect(() => {
-    setEditingRange(null);
     setSelectingRange(false);
   }, [id]);
-  const saved = useCallback(() => {
-    void updateMarkers(async () => {}).catch(() => undefined);
-  }, [updateMarkers]);
-  const selectionActive = editingRange != null || selectingRange;
+  const selectionActive = editingRange || selectingRange;
   const markDisabled = !id || trackClosing || !!displayPreview.loading;
   const segmentDisabled = markDisabled || !media.duration || selectionActive;
   const marking = useSegmentMarking(
     id,
     markers,
     media.getPosition,
-    saved,
+    markerActions.onMarkerSaved,
     segmentDisabled,
   );
   const returnToLive = seekPlayback ? () => handleSeekCommit("live") : undefined;
@@ -150,23 +139,12 @@ export function PreviewRecordingTrack({
     [shortcutOverrides],
   );
   const exports = useSegmentExport(id, markers);
-  const changeRange = async (
-    marker: RecordingMarker,
-    start: number,
-    end: number,
-  ) => {
-    if (!id) return;
-    await updateMarkers(() =>
-      updateRecordingMarker(id, marker.id, {
-        positionSeconds: start,
-        endPositionSeconds: end,
-      }),
-    );
-  };
+  function changeRange(marker: RecordingMarker, start: number, end: number) {
+    return markerActions.moveMarker(marker.id, start, end);
+  }
   const removeMarker = async (marker: RecordingMarker) => {
-    if (!id) return;
-    await updateMarkers(() => deleteRecordingMarker(id, marker.id));
-    if (editingRange?.marker.id === marker.id) setEditingRange(null);
+    await markerActions.deleteMarker(marker.id);
+    rangeEditor.discardDeleted(marker);
   };
   return (
     <>
@@ -183,7 +161,7 @@ export function PreviewRecordingTrack({
             <RecordingTrack
               key={id}
               onExport={
-                marking.start != null || editingRange != null
+                marking.start != null || editingRange
                   ? undefined
                   : (start, end) =>
                       promptRangeExport(displayedTrack.id, roomId, start, end)
@@ -193,7 +171,7 @@ export function PreviewRecordingTrack({
               }
               onSelectionChange={setSelectingRange}
               segmentActions={
-                editingRange == null ? (
+                !editingRange ? (
                   <SegmentMarkActions
                     marking={marking}
                     current={media.current}
@@ -202,7 +180,7 @@ export function PreviewRecordingTrack({
                   >
                     <SegmentExportActions
                       exports={exports}
-                      disabled={trackClosing || editingRange != null}
+                      disabled={trackClosing || editingRange}
                     />
                   </SegmentMarkActions>
                 ) : null
@@ -215,26 +193,11 @@ export function PreviewRecordingTrack({
                     ]
                   : null
               }
-              rangeSelection={
-                editingRange && editingRange.marker.recordingId === id
-                  ? editingRange.range
-                  : null
-              }
-              busy={rangeSaving}
+              rangeSelection={rangeEditor.range}
+              busy={rangeEditor.saving}
               showRangeNudge
-              onSaveRange={async (start, end) => {
-                if (!editingRange || rangeSaving) return;
-                setRangeSaving(true);
-                try {
-                  await changeRange(editingRange.marker, start, end);
-                  setEditingRange(null);
-                } catch {
-                  /* updateMarkers presents the error and preserves the range. */
-                } finally {
-                  setRangeSaving(false);
-                }
-              }}
-              onCancelRange={() => setEditingRange(null)}
+              onSaveRange={rangeEditor.save}
+              onCancelRange={rangeEditor.cancel}
               gaps={trackGaps}
               elapsedSeconds={trackElapsedSeconds}
               markers={markers}
@@ -266,37 +229,10 @@ export function PreviewRecordingTrack({
                     ? `从 ${playbackClock(seekActualStart.second, false)} 起播`
                     : undefined
               }
-              onAdd={(text, positionSeconds) =>
-                updateMarkers(() =>
-                  createRecordingMarker(
-                    displayedTrack.id,
-                    text,
-                    positionSeconds,
-                  ),
-                )
-              }
-              onEdit={(markerId, text) =>
-                updateMarkers(() =>
-                  updateRecordingMarker(displayedTrack.id, markerId, {
-                    text,
-                  }),
-                )
-              }
-              onMove={(markerId, positionSeconds, endPositionSeconds) =>
-                updateMarkers(() =>
-                  updateRecordingMarker(displayedTrack.id, markerId, {
-                    positionSeconds,
-                    ...(endPositionSeconds !== undefined
-                      ? { endPositionSeconds }
-                      : {}),
-                  }),
-                )
-              }
-              onDelete={(markerId) =>
-                updateMarkers(() =>
-                  deleteRecordingMarker(displayedTrack.id, markerId),
-                )
-              }
+              onAdd={markerActions.addMarker}
+              onEdit={markerActions.renameMarker}
+              onMove={markerActions.moveMarker}
+              onDelete={markerActions.deleteMarker}
               onCollapsedChange={setTrackCollapsed}
             >
               <MarkerNavPanel
@@ -331,14 +267,7 @@ export function PreviewRecordingTrack({
                 onAdjustRange={
                   marking.start != null || marking.saving
                     ? undefined
-                    : (marker) =>
-                        setEditingRange({
-                          marker,
-                          range: [
-                            marker.positionSeconds,
-                            marker.endPositionSeconds!,
-                          ],
-                        })
+                    : rangeEditor.begin
                 }
                 onPreview={onPreviewSegment}
                 onExport={(marker) => exports.submit([marker.id])}
@@ -346,13 +275,7 @@ export function PreviewRecordingTrack({
                 selectedSegmentIds={exports.selectedSet}
                 onSelectSegment={exports.select}
                 exportBusy={exports.busy}
-                onEdit={(marker, text) =>
-                  updateMarkers(() =>
-                    updateRecordingMarker(displayedTrack.id, marker.id, {
-                      text,
-                    }),
-                  )
-                }
+                onEdit={(marker, text) => markerActions.renameMarker(marker.id, text)}
               />
             </RecordingTrack>
           </div>

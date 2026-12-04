@@ -1,5 +1,6 @@
 import { Button, InputNumber, Select, Switch, Input, Popconfirm } from "antd";
 import type { ReactNode } from "react";
+import { QUALITY_OPTIONS } from "../../../constant/recordingQualityConstants";
 import { BY_ID, ORIGINAL_HELP } from "../model/catalog";
 import { useSettingsModelContext } from "../model/SettingsContext";
 export function SaveStatus({ id }: { id?: string }) {
@@ -115,13 +116,7 @@ const OPTIONS: Record<string, Array<{ value: string; label: string }>> = {
     { value: "dark", label: "深色" },
     { value: "system", label: "跟随系统" },
   ],
-  quality: [
-    { value: "original", label: "原画" },
-    ...["1080p", "720p", "540p", "360p"].map((value) => ({
-      value,
-      label: value,
-    })),
-  ],
+  quality: QUALITY_OPTIONS,
   "wall-recording-quality": [
     ...["720p", "1080p", "1440p"].map((value) => ({ value, label: value })),
     { value: "4k", label: "4K" },
@@ -227,6 +222,7 @@ export function SettingControl({
       "pipeline-verify",
       "pipeline-cover",
       "pipeline-audio",
+      "pipeline-danmaku",
     ].includes(id) ||
     id.startsWith("notify-") ||
     [

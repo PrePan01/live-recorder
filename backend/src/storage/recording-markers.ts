@@ -2,12 +2,16 @@ import { copyFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Recording, RecordingMarker } from "../types/index.js";
 
+export const RECORDING_CACHE_DIRECTORY = ".cache";
+export const MARKER_SUFFIX = ".markers.json";
+export const KEPT_MARKER_DIRECTORY = "标签";
+
 /** 录制中/待确认期间的临时居所：房间目录 .cache/（不与视频混放）。 */
 export function liveMarkerSidecarPath(filePath: string): string {
   return path.join(
     path.dirname(filePath),
-    ".cache",
-    `${path.basename(filePath)}.markers.json`,
+    RECORDING_CACHE_DIRECTORY,
+    `${path.basename(filePath)}${MARKER_SUFFIX}`,
   );
 }
 
@@ -15,8 +19,8 @@ export function liveMarkerSidecarPath(filePath: string): string {
 export function keptMarkerSidecarPath(filePath: string): string {
   return path.join(
     path.dirname(filePath),
-    "标签",
-    `${path.basename(filePath)}.markers.json`,
+    KEPT_MARKER_DIRECTORY,
+    `${path.basename(filePath)}${MARKER_SUFFIX}`,
   );
 }
 

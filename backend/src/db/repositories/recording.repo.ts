@@ -205,6 +205,13 @@ export class RecordingRepository {
     return { items: rows.map(rowToRecording), total, page, pageSize };
   }
 
+  /** Narrow projection for associating sidecars without decoding recording metadata. */
+  listCacheReferences(activeOnly = false): { file_path: string; active: number }[] {
+    const active = "(state IN ('pending', 'recording', 'reconnecting', 'processing', 'awaiting_confirmation') OR COALESCE(pipeline_status IN ('queued', 'running'), 0))";
+    return this.db.prepare(`SELECT file_path, ${active} AS active FROM recordings
+      WHERE file_path IS NOT NULL ${activeOnly ? `AND ${active}` : ''}`).all() as { file_path: string; active: number }[];
+  }
+
   /** Stable keyset page used by CSV export: no OFFSET scan and no 100-row cap. */
   listExportPage(query: Omit<RecordingListQuery, 'page' | 'pageSize' | 'groupBy'>, cursor?: RecordingExportCursor, pageSize = 500): Recording[] {
     const where: string[] = [];

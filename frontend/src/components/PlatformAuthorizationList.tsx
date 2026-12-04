@@ -23,7 +23,7 @@ import {
   type CookieProbeStatus,
   type CredentialStatus,
 } from "../utils/credentialStatus";
-import { PLATFORM_LABEL } from "../utils/room/roomPlatform";
+import { PLATFORM_LABEL } from "../constant/platformDisplayConstants";
 import { PlatformIcon } from "./PlatformLogo";
 
 export interface PlatformAuthorizationConfig {

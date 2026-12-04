@@ -1,5 +1,6 @@
 import { create } from './createStore';
-import type { UploadJob } from '../api/openlist';
+import { retryUpload, type UploadJob } from '../api/openlist';
+import { OPENLIST_2FA_MARKER } from '../constant/uploadConstants';
 
 function latest(current: UploadJob | undefined, incoming: UploadJob): UploadJob {
   if (!current) return incoming;
@@ -43,3 +44,13 @@ export const useUploadStore = create<UploadState>((set) => ({
     set((state) => ({ twoFactorPromptVersion: state.twoFactorPromptVersion + 1 }));
   },
 }));
+
+export async function retryUploadAndSync(id: string) {
+  const job = await retryUpload(id);
+  const { upsert, requestTwoFactorPrompt } = useUploadStore.getState();
+  // A retry can require 2FA immediately, before the SSE update arrives.
+  upsert(job);
+  const requiresTwoFactor = job.error?.includes(OPENLIST_2FA_MARKER) ?? false;
+  if (requiresTwoFactor) requestTwoFactorPrompt();
+  return { requiresTwoFactor };
+}

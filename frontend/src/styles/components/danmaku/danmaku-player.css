@@ -10,16 +10,6 @@
   width: 80px;
 }
 
-.lr-danmaku-player__export.ant-btn,
-.lr-danmaku-player__export.ant-btn .anticon {
-  font-size: 12px;
-}
-
-.lr-danmaku-player__export.ant-btn {
-  padding: 0 6px;
-  gap: 4px;
-}
-
 /* 文件回放弹窗独立排版，避免改变录制中预览和共用弹幕设置。 */
 
 .lr-danmaku-player__title {

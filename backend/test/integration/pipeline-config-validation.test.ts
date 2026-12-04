@@ -9,11 +9,17 @@ it('rejects invalid pipeline through whole settings, config import and dedicated
   const { app } = buildApp(services);
   const before = services.settings.load();
   try {
-    for (const maxConcurrency of [0, 1.5, 3, '2']) {
+    for (const pipeline of [
+      ...[0, 1.5, 3, '2'].map(maxConcurrency => ({ maxConcurrency })),
+      { exportDanmaku: 'true' },
+      { danmakuFormats: 'xml' },
+      { danmakuFormats: ['vtt'] },
+      { danmakuFormats: ['xml', 'xml'] },
+    ]) {
       for (const request of [
-        { method: 'PUT' as const, url: '/api/v1/settings', payload: { pipeline: { maxConcurrency } } },
-        { method: 'PUT' as const, url: '/api/v1/settings/pipeline', payload: { maxConcurrency } },
-        { method: 'POST' as const, url: '/api/v1/config/import', payload: { config: { settings: { pipeline: { maxConcurrency } } } } },
+        { method: 'PUT' as const, url: '/api/v1/settings', payload: { pipeline } },
+        { method: 'PUT' as const, url: '/api/v1/settings/pipeline', payload: pipeline },
+        { method: 'POST' as const, url: '/api/v1/config/import', payload: { config: { settings: { pipeline } } } },
       ]) {
         const response = await app.inject({ ...request, headers: { host: '127.0.0.1:43120' } });
         expect(response.statusCode).toBe(422);

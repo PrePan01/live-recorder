@@ -8,8 +8,9 @@ import {
   readdirSync,
   rmSync,
 } from "node:fs";
+import { signingPublicKey, sparkleBundleConfig, withSdk, writeAppcast } from "../frontend/scripts/sparkle.mjs";
 import path from "node:path";
-import { repositoryRoot as root } from "./project-utils.mjs";
+import { repositoryRoot as root, readProjectJson } from "./project-utils.mjs";
 
 const isWin = process.platform === "win32";
 const bundle = path.join(
@@ -57,17 +58,15 @@ try {
   // 仅在 .bundle/backend 副本中裁剪依赖，保留开发目录。
   console.log("[package] 2/4 tauri build…");
   process.env.LR_SKIP_BACKEND_BUILD = "1";
-  run(
+  const build = (config) => run(
     isWin ? "npx.cmd" : "npx",
-    [
-      "tauri",
-      "build",
-      ...(process.env.CI ? ["--verbose"] : []),
-      "--",
-      "--locked",
-    ],
+    ["tauri", "build", ...(config ? ["--config", JSON.stringify(config)] : []),
+      ...(process.env.CI ? ["--verbose"] : []), "--", "--locked"],
     path.join(root, "frontend"),
   );
+  const sparkleKey = isWin ? null : signingPublicKey();
+  if (sparkleKey) withSdk(sdk => build(sparkleBundleConfig(sdk, sparkleKey)));
+  else build();
 
   if (!isWin) {
     console.log("[package] 3/4 生成 dmg…");
@@ -100,6 +99,7 @@ try {
       /\.(dmg|exe|msi)$/.test(f) ||
       f === "Live Recorder.app" ||
       f === ".DS_Store" ||
+      /^Live\.Recorder_[\d.]+_appcast\.xml$/.test(f) ||
       /^Live Recorder/.test(f)
     ) {
       rmSync(path.join(release, f), { recursive: true, force: true });
@@ -163,6 +163,12 @@ try {
     }
   }
 
+  if (!isWin && process.env.SPARKLE_PRIVATE_KEY) {
+    const dmg = products.find(file => file.endsWith(".dmg"));
+    const { version } = readProjectJson("package.json");
+    const notes = readProjectJson("release-notes.json").releases.find(entry => entry.version === version)?.notes;
+    withSdk(sdk => writeAppcast(sdk, path.join(release, dmg), version, notes));
+  }
   if (!isWin && process.env.TAURI_SIGNING_PRIVATE_KEY) {
     for (const file of products.filter((file) => file.endsWith(".dmg"))) {
       run(

@@ -17,21 +17,11 @@ import { usePipelineStore } from "../../../stores/pipelineStore";
 import { describeError } from "../../../utils/error/errorMap";
 import { ApiError } from "../../../types/error";
 import { formatBytes, formatRelative } from "../../../utils/format";
-const PIPELINE_STEP_ORDER = [
-  "verify",
-  "cover",
-  "segment",
-  "audio",
-  "convert",
-  "compress",
-  "archive",
-] as const;
-
 import type {
   PipelineArtifact,
   PipelineRunStatus,
 } from "../../../types/pipeline";
-import { STEP_LABEL } from "../../../utils/pipelineStepText";
+import { PIPELINE_STEP_ORDER, STEP_LABEL } from "../../../constant/pipelineConstants";
 
 const STATUS_COLOR: Record<string, string> = {
   queued: "default",
@@ -163,6 +153,7 @@ export default function PipelineTimeline({
   const hasAudio = artifacts.some((a) => a.step === "audio");
   const configSnapshot = run.run.configSnapshot as {
     exportAudio?: boolean;
+    exportDanmaku?: boolean;
     segmentSeconds?: number;
     archiveDirectory?: string;
   } | null;
@@ -187,12 +178,14 @@ export default function PipelineTimeline({
       segIdx >= 0 ? segIdx + 1 : cmpIdx >= 0 ? cmpIdx : artifacts.length;
     artifacts.splice(insertAt, 0, virtualAudio);
   }
-  const virtualSkippedStep = (step: "segment" | "archive") => {
+  const virtualSkippedStep = (step: "segment" | "danmaku" | "archive") => {
     if (artifacts.some((artifact) => artifact.step === step)) return;
     const disabled =
       step === "segment"
         ? (configSnapshot?.segmentSeconds ?? 0) <= 0
-        : !configSnapshot?.archiveDirectory;
+        : step === "danmaku"
+          ? configSnapshot?.exportDanmaku === false
+          : !configSnapshot?.archiveDirectory;
     if (!disabled) return;
     artifacts.push({
       id: `${step}-disabled`,
@@ -201,12 +194,13 @@ export default function PipelineTimeline({
       status: "skipped",
       path: null,
       sizeBytes: null,
-      error: null,
+      error: step === "danmaku" ? "未启用弹幕导出" : null,
       startedAt: null,
       endedAt: null,
     });
   };
   virtualSkippedStep("segment");
+  virtualSkippedStep("danmaku");
   virtualSkippedStep("archive");
   const visibleArtifacts = artifacts
     .filter(
@@ -227,7 +221,7 @@ export default function PipelineTimeline({
     (a) => a.status === "ok",
   ).length;
   // 后端进度还包含隐藏的 sidecar 内部步骤；详情页按可见的设置流程重算，
-  // 保证进度条与七个展示节点一致。
+  // 保证进度条与展示的步骤一致。
   const progress = Math.round(
     (completedCount / Math.max(visibleArtifacts.length, 1)) * 100,
   );
@@ -343,11 +337,33 @@ function ArtifactItem({
   stepProgress: number | null;
 }) {
   const { message } = App.useApp();
-  const statusText = ARTIFACT_STATUS_TEXT[artifact.status];
+  const statusText =
+    artifact.step === "danmaku" && artifact.status === "skipped"
+      ? "已跳过"
+      : ARTIFACT_STATUS_TEXT[artifact.status];
+  const outputPaths =
+    artifact.outputFiles?.paths ?? (artifact.path ? [artifact.path] : []);
+  const open = (target: "file" | "directory", index: number) => {
+    void openPipelineArtifact(
+      recordingId,
+      artifact.id,
+      target,
+      artifact.outputFiles ? index : undefined,
+    ).catch((error) =>
+      message.error(
+        error instanceof ApiError
+          ? describeError(error.code, error.message)
+          : target === "directory"
+            ? "无法打开目录"
+            : "无法打开文件",
+      ),
+    );
+  };
   const skipReason =
     artifact.status === "skipped" && artifact.error
       ? `（${artifact.error}）`
       : "";
+
   return (
     <div className={`pipeline-flow-stage pipeline-step-${artifact.status}`}>
       <div className="pipeline-flow-node">{statusIcon(artifact.status)}</div>
@@ -391,56 +407,27 @@ function ArtifactItem({
             </Typography.Text>
           </div>
         ) : null}
-        {artifact.path ? (
-          <>
+        {outputPaths.map((file, index) => (
+          <div key={file}>
             <Typography.Text
               type="secondary"
               className="pipeline-path"
-              ellipsis={{ tooltip: artifact.path }}
+              ellipsis={{ tooltip: file }}
             >
-              {artifact.path}
+              {file}
             </Typography.Text>
             <Space size={4} className="pipeline-file-actions">
-              <Button
-                size="small"
-                onClick={() =>
-                  void openPipelineArtifact(
-                    recordingId,
-                    artifact.id,
-                    "directory",
-                  ).catch((error) =>
-                    message.error(
-                      error instanceof ApiError
-                        ? describeError(error.code, error.message)
-                        : "无法打开目录",
-                    ),
-                  )
-                }
-              >
+              <Button size="small" onClick={() => open("directory", index)}>
                 打开目录
               </Button>
-              <Button
-                size="small"
-                onClick={() =>
-                  void openPipelineArtifact(
-                    recordingId,
-                    artifact.id,
-                    "file",
-                  ).catch((error) =>
-                    message.error(
-                      error instanceof ApiError
-                        ? describeError(error.code, error.message)
-                        : "无法打开文件",
-                    ),
-                  )
-                }
-              >
+              <Button size="small" onClick={() => open("file", index)}>
                 打开文件
               </Button>
             </Space>
-          </>
-        ) : null}
-        {artifact.error ? (
+          </div>
+        ))}
+        {artifact.error &&
+        (artifact.step !== "danmaku" || artifact.status !== "skipped") ? (
           <Typography.Text type="danger" className="pipeline-error">
             {artifact.error}
           </Typography.Text>

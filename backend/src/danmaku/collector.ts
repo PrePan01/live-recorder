@@ -120,7 +120,7 @@ export class DanmakuCollector {
   }
 
   private openGap(): void {
-    if (this.gapFromMs === null) this.gapFromMs = this.mediaTime ?? this.lastMediaMs ?? 0;
+    if (!this.stopped && this.gapFromMs === null) this.gapFromMs = this.mediaTime ?? this.lastMediaMs ?? 0;
   }
 
   private closeGap(reason: string, finalMediaMs?: number): void {
@@ -165,8 +165,9 @@ export class DanmakuCollector {
           }
         }
         // 适配器正常返回=连接结束；按断连处理进重试。
-        if (!this.stopped) this.openGap();
+        this.openGap();
       } catch (error) {
+        if (this.stopped) break;
         // 采集异常只降级弹幕：开缺失账、进退避重试。
         this.openGap();
         console.log(`[danmaku ${new Date().toISOString()}] disconnect recording=${this.recordingId} err=${(error as Error)?.message ?? error}`);
@@ -202,7 +203,6 @@ export class DanmakuCollector {
 
   async stop(finalMediaMs?: number): Promise<void> {
     this.stopped = true;
-    this.openGap();
     this.abort?.abort();
     this.wakeSleep?.();
     await this.loop?.catch(() => undefined);

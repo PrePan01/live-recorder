@@ -454,20 +454,24 @@ describe("RecorderManager", () => {
     });
     services.rooms.setLiveStatus(room.id, "live");
 
-    await services.manager.ensurePreviewStream(room.id);
-    await waitFor(() => services.manager.isPreviewStreaming(room.id));
-    await services.manager.maybeStartRecording(
-      room,
-      { streamSessionId: "close-while-recording" },
-      { manual: true },
-    );
-    expect(services.manager.isRoomActive(room.id)).toBe(true);
+    try {
+      await services.manager.ensurePreviewStream(room.id);
+      await waitFor(() => services.manager.isPreviewStreaming(room.id));
+      await services.manager.maybeStartRecording(
+        room,
+        { streamSessionId: "close-while-recording" },
+        { manual: true },
+      );
+      expect(services.manager.isRoomActive(room.id)).toBe(true);
 
-    // 与最后一个预览 WebSocket 断开时 server.ts 调用的路径一致。
-    await services.manager.stopPreviewStream(room.id);
+      // 与最后一个预览 WebSocket 断开时 server.ts 调用的路径一致。
+      await services.manager.stopPreviewStream(room.id);
 
-    expect(services.manager.isPreviewStreaming(room.id)).toBe(true);
-    expect(services.manager.isRoomActive(room.id)).toBe(true);
+      expect(services.manager.isPreviewStreaming(room.id)).toBe(true);
+      expect(services.manager.isRoomActive(room.id)).toBe(true);
+    } finally {
+      await services.manager.shutdown();
+    }
   });
 
   it("marks a 0-byte recording as failed and removes the empty file, not completed (#165 空文件)", async () => {

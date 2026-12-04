@@ -1,15 +1,14 @@
+import { LOCAL_STORAGE_KEYS } from "../../../../constant/storageKeys";
 import { useEffect, useRef } from "react";
 import styles from "./WallLiveCard.module.css";
-
-const DEBUG_STORAGE_KEY = "lr-wall-mirror-debug";
 
 function saveDebugSnapshot(id: string, value: Record<string, unknown>) {
   try {
     const current = JSON.parse(
-      localStorage.getItem(DEBUG_STORAGE_KEY) ?? "{}",
+      localStorage.getItem(LOCAL_STORAGE_KEYS.wallMirrorDebug) ?? "{}",
     ) as Record<string, unknown>;
     localStorage.setItem(
-      DEBUG_STORAGE_KEY,
+      LOCAL_STORAGE_KEYS.wallMirrorDebug,
       JSON.stringify({ ...current, [id]: value }),
     );
   } catch {
@@ -19,7 +18,6 @@ function saveDebugSnapshot(id: string, value: Record<string, unknown>) {
 
 /**
  * 将同一房间的主 video 镜像到重复格子。
- *
  * CSS 尺寸与 Canvas 绘制缓冲区是两套尺寸。绘制缓冲区绝不能参与画面框的布局，
  * 否则 WebKit 全屏重排会产生 ResizeObserver loop 并令镜像按固有尺寸缩小。
  */

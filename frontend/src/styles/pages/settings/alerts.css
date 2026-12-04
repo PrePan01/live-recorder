@@ -1,6 +1,6 @@
-.lr-alerts-card .ant-card-body {
-  max-height: min(680px, 72vh);
-  overflow: auto;
+.lr-alerts-card__list {
+  max-height: min(320px, 45vh);
+  overflow-y: auto;
   scrollbar-gutter: stable;
 }
 

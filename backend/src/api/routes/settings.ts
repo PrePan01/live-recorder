@@ -324,7 +324,7 @@ export function registerSettingsRoutes(app: FastifyInstance, services: Services)
   // V5 后处理管线配置契约：默认关闭、校验/切片/压缩/归档/并发 N=2。
   app.get('/api/v1/settings/pipeline', async (_req, reply) => {
     const settings = services.settings.load() ?? (structuredClone(DEFAULT_SETTINGS) as unknown as AppSettings);
-    return reply.send({ pipeline: settings.pipeline ?? structuredClone(DEFAULT_SETTINGS.pipeline) });
+    return reply.send({ pipeline: { ...structuredClone(DEFAULT_SETTINGS.pipeline), ...settings.pipeline } });
   });
 
   app.put('/api/v1/settings/pipeline', async (req, reply) => {
