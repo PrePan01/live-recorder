@@ -24,6 +24,7 @@ import {
   classifyUploadError,
 } from "../../../utils/upload/uploadError";
 import {
+  phaseOfUpload,
   uploadPhaseLabel,
   uploadPhaseText,
 } from "../../../utils/upload/uploadProgress";
@@ -147,8 +148,8 @@ export default function UploadStatus({ recordingId }: { recordingId: string }) {
             ) : null}
             {j.status === "running" ? (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {uploadPhaseLabel(phaseOf(j.progress), j.progress)} ·{" "}
-                {uploadPhaseText(phaseOf(j.progress), j.progress, j.updatedAt)}
+                {uploadPhaseLabel(phaseOfUpload(j.progress), j.progress)} ·{" "}
+                {uploadPhaseText(phaseOfUpload(j.progress), j.progress, j.updatedAt)}
               </Typography.Text>
             ) : null}
             {j.status === "ok" && j.remotePath ? (
@@ -224,10 +225,4 @@ export default function UploadStatus({ recordingId }: { recordingId: string }) {
       ))}
     </Space>
   );
-}
-
-function phaseOf(progress: number): "sending" | "cloud" | "verifying" {
-  if (progress >= 99) return "verifying";
-  if (progress < 50) return "sending";
-  return "cloud";
 }

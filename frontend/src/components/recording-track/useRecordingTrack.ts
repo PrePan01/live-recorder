@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_KEYS } from "../../constant/storageKeys";
 import { App } from "antd";
 import {
   useCallback,
@@ -30,7 +31,6 @@ type Drag =
       duration?: number;
     }
   | null;
-const TRACK_COLLAPSED_KEY = "lr-recording-track-collapsed";
 const trackCollapsedCodec: PrefCodec<boolean> = {
   read: (raw) => raw === "1",
   write: (value) => (value ? "1" : "0"),
@@ -74,7 +74,7 @@ export function useRecordingTrack({
   const addPositionRef = useRef(0);
   const submitLock = useRef(false);
   const [collapsed, setCollapsed] = useLocalPref<boolean>(
-    TRACK_COLLAPSED_KEY,
+    LOCAL_STORAGE_KEYS.recordingTrackCollapsed,
     false,
     trackCollapsedCodec,
   );

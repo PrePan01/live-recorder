@@ -17,22 +17,11 @@ import { usePipelineStore } from "../../../stores/pipelineStore";
 import { describeError } from "../../../utils/error/errorMap";
 import { ApiError } from "../../../types/error";
 import { formatBytes, formatRelative } from "../../../utils/format";
-const PIPELINE_STEP_ORDER = [
-  "verify",
-  "cover",
-  "segment",
-  "audio",
-  "danmaku",
-  "convert",
-  "compress",
-  "archive",
-] as const;
-
 import type {
   PipelineArtifact,
   PipelineRunStatus,
 } from "../../../types/pipeline";
-import { STEP_LABEL } from "../../../utils/pipelineStepText";
+import { PIPELINE_STEP_ORDER, STEP_LABEL } from "../../../constant/pipelineConstants";
 
 const STATUS_COLOR: Record<string, string> = {
   queued: "default",

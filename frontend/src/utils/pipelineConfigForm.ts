@@ -1,3 +1,4 @@
+import { FIRST_ENABLE_CRF, FIRST_ENABLE_SEGMENT_SECONDS } from "../constant/pipelineConstants";
 import type { PipelineConfig } from "../types/pipeline";
 
 /**
@@ -23,10 +24,6 @@ export function derivePipelineSwitches(
     archiveEnabled: config.archiveDirectory !== "",
   };
 }
-
-/** 首开默认值：切片 10s、压缩 CRF 23（评估稿 dda73910 定死）。 */
-export const FIRST_ENABLE_SEGMENT_SECONDS = 10;
-export const FIRST_ENABLE_CRF = 23;
 
 type FormValues = Record<string, unknown>;
 

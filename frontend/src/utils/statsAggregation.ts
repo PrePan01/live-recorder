@@ -1,18 +1,6 @@
-// 统计看板纯函数层（task #51 · 评审稿 v2）：指标定义/格式化、TOP10 归并、房间名解析。
-// 保持无 DOM 依赖（cssVar 有 window 守卫），可在 node 环境单测。
+import type { Dayjs } from "dayjs";
+import { OTHER_NAME, type StatMetric } from "../constant/statsDashboardConstants";
 import { formatBytes } from "./format";
-
-export type StatMetric = "recordings" | "bytes" | "durationMs";
-
-/** 三指标切换（Q2 拍板：次数/大小/时长），默认次数。 */
-export const METRIC_OPTIONS: ReadonlyArray<{
-  value: StatMetric;
-  label: string;
-}> = [
-  { value: "recordings", label: "次数" },
-  { value: "bytes", label: "大小" },
-  { value: "durationMs", label: "时长" },
-];
 
 export interface MetricRow {
   recordings: number;
@@ -24,7 +12,6 @@ export function metricValue(row: MetricRow, metric: StatMetric): number {
   return row[metric];
 }
 
-/** 指标值展示：0 字节显示 0 B（而非 formatBytes 的 "-"），时长不足 1 小时按分钟。 */
 export function formatMetric(value: number, metric: StatMetric): string {
   if (metric === "bytes") return value > 0 ? formatBytes(value) : "0 B";
   if (metric === "durationMs") {
@@ -35,7 +22,6 @@ export function formatMetric(value: number, metric: StatMetric): string {
   return `${value} 场`;
 }
 
-/** 轴刻度简写（不带单位后缀的紧凑形态由轴标签承担，这里直接给可读串）。 */
 export function formatAxisLabel(value: number, metric: StatMetric): string {
   if (metric === "bytes") return value > 0 ? formatBytes(value) : "0 B";
   if (metric === "durationMs") {
@@ -46,21 +32,14 @@ export function formatAxisLabel(value: number, metric: StatMetric): string {
   return `${value}`;
 }
 
-/** Q5/E1：有场次但大小为 0 → 含未统计大小的历史录制，tooltip 需标注。 */
 export function unmeasuredBytesNote(row: MetricRow): boolean {
   return row.bytes === 0 && row.recordings > 0;
 }
 
-/** B4：有场次但时长为 0（ended_at NULL 的进行中录制等）→ tooltip 标注。 */
 export function unmeasuredDurationNote(row: MetricRow): boolean {
   return row.durationMs === 0 && row.recordings > 0;
 }
 
-/**
- * 图3 房间名口径（评审稿 v2【四】/FE 意见 1）：
- * 房间存在 → 用 rooms store 当前 displayName（显示现名）；
- * 已删除/改名 → 回落 recordings.room_name 快照；两者皆无 → 占位。
- */
 export function resolveRoomName(
   roomId: string,
   snapshot: string,
@@ -81,7 +60,6 @@ export interface PieDatum extends MetricRow {
   value: number;
 }
 
-/** 饼图数据：按当前指标降序（TOPN 归并与「其他」计算都依赖该顺序）。 */
 export function toPieData(
   rows: readonly NamedMetricRow[],
   metric: StatMetric,
@@ -100,13 +78,6 @@ export function toPieData(
     );
 }
 
-export const OTHER_NAME = "其他";
-
-/**
- * TOP10+其他（Q3 默认形态，QA B5）：其余项归并为「其他」，
- * 其值 = 总量 − TOP10 之和（逐字段，不只当前指标，保证 tooltip 对账一致）。
- * 行数 ≤ topN 时原样返回。
- */
 export function rollupTop(data: readonly PieDatum[], topN: number): PieDatum[] {
   if (data.length <= topN) return [...data];
   const top = data.slice(0, topN);
@@ -140,7 +111,6 @@ export function rollupTop(data: readonly PieDatum[], topN: number): PieDatum[] {
   ];
 }
 
-/** 读取 lr-* 主题 token，供 echarts 使用；主题切换（data-theme）由页面驱动重建 option。 */
 export function cssVar(name: string, fallback: string): string {
   if (typeof window === "undefined" || typeof getComputedStyle !== "function")
     return fallback;
@@ -150,35 +120,13 @@ export function cssVar(name: string, fallback: string): string {
   return v || fallback;
 }
 
-// ======================= task #55-① 日历月视图网格 =======================
-import type { Dayjs } from "dayjs";
-
-/** 周内天标签（周一为首列） */
-export const WEEKDAY_LABELS = [
-  "一",
-  "二",
-  "三",
-  "四",
-  "五",
-  "六",
-  "日",
-] as const;
-
 export interface MonthCell {
-  /** 日号 1-31（格内展示） */
   day: number;
-  /** 周内天：0=周一 … 6=周日 */
   weekday: number;
-  /** 第几周（0 起，= 纵轴分类） */
   week: number;
-  /** YYYY-MM-DD（本地日，与 byDay 键一致） */
   date: string;
 }
 
-/**
- * 构建某月的日历月视图网格（GitHub 式：横轴=星期、纵轴=周）。
- * 与项目切日口径一致：直接用 Dayjs 本地日历字段，不涉及时区转换。
- */
 export function buildMonthGrid(month: Dayjs): {
   cells: MonthCell[];
   weekCount: number;
@@ -199,24 +147,3 @@ export function buildMonthGrid(month: Dayjs): {
   const weekCount = Math.floor((firstWeekday + total - 1) / 7) + 1;
   return { cells, weekCount };
 }
-
-// ======================= task #55-② 饼图 12 色板 =======================
-
-/**
- * 互不重复的 12 色（孟菲斯四色基调 + 同饱和/亮度扩展）：
- * TOP10+其他 11 扇区全不重复；前两色保持平台饼图原观感，前四色保持原房间饼观感。
- */
-export const PIE_PALETTE_12: readonly string[] = [
-  "#FF5FA2",
-  "#F4C400",
-  "#20B7A5",
-  "#7564E8",
-  "#F28C38",
-  "#8DBF3C",
-  "#3182CE",
-  "#A45BC5",
-  "#E85D5D",
-  "#30A9C6",
-  "#5667C9",
-  "#8A7868",
-];

@@ -2,7 +2,7 @@
 import { GENERIC_GAP_REASON } from "./recordingGapKindText";
 import type { RecordingGap } from "../../types/recording";
 import type { Platform } from "../../types/room";
-import { PLATFORM_LABEL } from "../room/roomPlatform";
+import { PLATFORM_LABEL } from "../../constant/platformDisplayConstants";
 
 const CAUSE_TEXT: Record<string, string> = {
   NETWORK_UNAVAILABLE: "网络或直播平台连接异常，暂时无法接收直播数据。",

@@ -8,7 +8,8 @@ import {
   liveNotifyChannels,
   liveNotifySentence,
 } from "../../../utils/notification/liveNotifyChannels";
-import { QUALITY_OPTIONS, type RoomPolicy } from "../utils/roomPolicy";
+import { QUALITY_OPTIONS } from "../../../constant/recordingQualityConstants";
+import type { RoomPolicy } from "../utils/roomPolicy";
 
 const INHERIT = "inherit";
 const SKIP = "skip";

@@ -5,11 +5,8 @@ import { useRoomStore } from "../../../stores/roomStore";
 import type { Room } from "../../../types/room";
 import { ApiError } from "../../../types/error";
 import { describeError } from "../../../utils/error/errorMap";
-import {
-  guessPlatform,
-  PLATFORM_LABEL,
-  PLATFORM_OPTIONS,
-} from "../../../utils/room/roomPlatform";
+import { PLATFORM_LABEL, PLATFORM_OPTIONS } from "../../../constant/platformDisplayConstants";
+import { guessPlatform } from "../../../utils/room/roomPlatform";
 import { promptDouyinAuthorization } from "../utils/douyinAuthorization";
 import TagSelect from "./TagSelect";
 

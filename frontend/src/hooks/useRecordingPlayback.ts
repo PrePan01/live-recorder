@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_KEYS } from "../constant/storageKeys";
 import { App } from "antd";
 import mpegts from "mpegts.js";
 import {
@@ -13,20 +14,17 @@ import { FilePlaybackClock } from "../utils/player/filePlaybackClock";
 import { NativePlaybackSeek } from "../utils/player/nativePlaybackSeek";
 import { readPref, writePref } from "../utils/prefStorage";
 
-const RECORDING_AUDIO_KEY = "live-recorder.recording-audio";
-const LEGACY_VOLUME_KEY = "live-recorder.recording-volume";
-
 function isVolume(value: unknown): value is number {
   return typeof value === "number" && value >= 0 && value <= 1;
 }
 
 function readRecordingAudio(): { volume: number; muted: boolean } {
-  const saved = readPref<unknown>(RECORDING_AUDIO_KEY, null);
+  const saved = readPref<unknown>(LOCAL_STORAGE_KEYS.recordingAudio, null);
   if (saved && typeof saved === "object" && "volume" in saved && "muted" in saved &&
       isVolume(saved.volume) && typeof saved.muted === "boolean") {
     return { volume: saved.volume, muted: saved.muted };
   }
-  const legacyVolume = readPref<unknown>(LEGACY_VOLUME_KEY, 1);
+  const legacyVolume = readPref<unknown>(LOCAL_STORAGE_KEYS.legacyRecordingVolume, 1);
   const volume = isVolume(legacyVolume) ? legacyVolume : 1;
   return { volume, muted: volume === 0 };
 }
@@ -291,7 +289,7 @@ export function useRecordingPlayback({
     if (volume === previous.volume && muted === previous.muted) return;
     const audio = { volume, muted };
     playbackPrefs.current = { ...previous, ...audio };
-    writePref(RECORDING_AUDIO_KEY, audio);
+    writePref(LOCAL_STORAGE_KEYS.recordingAudio, audio);
     setAudio(audio);
   };
   const videoProps: ComponentPropsWithRef<"video"> = {

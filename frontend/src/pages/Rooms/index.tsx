@@ -1,4 +1,4 @@
-import { PLATFORM_OPTIONS } from "../../utils/room/roomPlatform";
+import { PLATFORM_OPTIONS } from "../../constant/platformDisplayConstants";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {

@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_KEYS } from "../../../constant/storageKeys";
 import { useState } from "react";
 import {
   App,
@@ -20,13 +21,13 @@ interface ResetSettingsCardProps {
 
 function finishReset() {
   for (const key of [
-    "lr-wall-store",
-    "lr-monitor-view",
-    "lr-error-diagnostics",
-    "lr-react-mounted",
-    "live-recorder-theme",
-    "live-recorder-appearance",
-    "lr-sidebar-collapsed",
+    LOCAL_STORAGE_KEYS.wall,
+    LOCAL_STORAGE_KEYS.monitorView,
+    LOCAL_STORAGE_KEYS.errorDiagnostics,
+    LOCAL_STORAGE_KEYS.reactMounted,
+    LOCAL_STORAGE_KEYS.theme,
+    LOCAL_STORAGE_KEYS.appearance,
+    LOCAL_STORAGE_KEYS.sidebarCollapsed,
   ]) {
     localStorage.removeItem(key);
   }

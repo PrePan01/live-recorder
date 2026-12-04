@@ -4,7 +4,7 @@ import type { DanmakuExportFormat } from "../../../api/danmaku";
 import {
   FIRST_ENABLE_CRF,
   FIRST_ENABLE_SEGMENT_SECONDS,
-} from "../../../utils/pipelineConfigForm";
+} from "../../../constant/pipelineConstants";
 import { useSettingsModelContext } from "../model/SettingsContext";
 import {
   OrdinaryRow,

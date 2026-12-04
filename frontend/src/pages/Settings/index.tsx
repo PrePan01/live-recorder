@@ -64,7 +64,7 @@ import ResetSettingsCard from "./components/ResetSettingsCard";
 import SelfDiagnosticsCard from "./components/SelfDiagnosticsCard";
 import AlertsCard from "./components/AlertsCard";
 import { ShortcutsPanel } from "./components/ShortcutsPanel";
-import { previewShortcutDefinitions } from "../../utils/previewShortcuts";
+import { previewShortcutDefinitions } from "../../constant/previewShortcutConstants";
 
 function openExternalUrl(url: string) {
   if (bridge.isDesktop)

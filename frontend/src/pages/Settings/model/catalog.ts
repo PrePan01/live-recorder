@@ -1,5 +1,5 @@
 import type { PlatformIntervals } from "../../../types/settings";
-import { PLATFORM_LABEL } from "../../../utils/room/roomPlatform";
+import { PLATFORM_LABEL } from "../../../constant/platformDisplayConstants";
 import type { Patch } from "./saveQueue";
 export type Domain =
   | "settings"
