@@ -4,6 +4,9 @@ import type { StreamHealth } from "../types/streamHealth";
 import type {
   PagedRecordings,
   Recording,
+  RecordingGroup,
+  RecordingGroupBy,
+  RecordingPage,
   RecordingQuery,
   RecordingMarker,
 } from "../types/recording";
@@ -141,9 +144,22 @@ export async function verifyRecordings(
 
 export async function fetchRecordings(
   query: RecordingQuery,
+  signal?: AbortSignal,
 ): Promise<PagedRecordings> {
   const { data } = await http.get<PagedRecordings>("/recordings", {
     params: query,
+    signal,
+  });
+  return data;
+}
+
+export async function fetchRecordingGroups(
+  query: Omit<RecordingQuery, "groupBy" | "recordingId"> & { groupBy: RecordingGroupBy },
+  signal?: AbortSignal,
+): Promise<RecordingPage<RecordingGroup>> {
+  const { data } = await http.get<RecordingPage<RecordingGroup>>("/recordings/groups", {
+    params: query,
+    signal,
   });
   return data;
 }

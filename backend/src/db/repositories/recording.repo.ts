@@ -98,16 +98,59 @@ export function rowToRecording(row: RecordingRow): Recording {
   return rec;
 }
 
-export interface RecordingListQuery {
+interface RecordingFilters {
   title?: string | undefined;
-  page?: number | undefined;
-  pageSize?: number | undefined;
   roomId?: string | undefined;
   state?: RecordingState | undefined;
   sessionId?: string | undefined;
-  groupBy?: 'session' | undefined;
   dateFrom?: string | undefined;
   dateTo?: string | undefined;
+}
+
+export interface RecordingListQuery extends RecordingFilters {
+  page?: number | undefined;
+  pageSize?: number | undefined;
+  groupBy?: 'session' | undefined;
+  recordingId?: string | undefined;
+}
+
+export type RecordingGroupBy = 'room' | 'session';
+
+interface RecordingGroup {
+  roomId: string;
+  roomName: string;
+  sessionId: string | null;
+  recordingId: string | null;
+  streamTitle: string;
+  startedAt: string;
+  count: number;
+}
+
+function recordingFilters(query: RecordingFilters) {
+  const where: string[] = [];
+  const params: string[] = [];
+  const title = query.title?.trim();
+  if (title) {
+    where.push('instr(lower(stream_title), lower(?)) > 0');
+    params.push(title);
+  }
+  for (const [filter, condition] of [
+    [query.roomId, 'room_id = ?'],
+    [query.state, 'state = ?'],
+    [query.sessionId, 'stream_session_id = ?'],
+    [query.dateFrom, 'started_at >= ?'],
+    [query.dateTo, 'started_at <= ?'],
+  ] as const) {
+    if (filter) {
+      where.push(condition);
+      params.push(filter);
+    }
+  }
+  return { where, params };
+}
+
+function whereClause(where: string[]): string {
+  return where.length ? `WHERE ${where.join(' AND ')}` : '';
 }
 
 export interface RecordingExportCursor { startedAt: string; id: string }
@@ -160,33 +203,12 @@ export class RecordingRepository {
   list(query: RecordingListQuery = {}): { items: Recording[]; total: number; page: number; pageSize: number } {
     const page = Math.max(1, query.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 20));
-    const where: string[] = [];
-    const params: (string | number)[] = [];
-    if (query.title?.trim()) {
-      where.push('instr(lower(stream_title), lower(?)) > 0');
-      params.push(query.title.trim());
+    const { where, params } = recordingFilters(query);
+    if (query.recordingId) {
+      where.push('id = ?');
+      params.push(query.recordingId);
     }
-    if (query.roomId) {
-      where.push('room_id = ?');
-      params.push(query.roomId);
-    }
-    if (query.state) {
-      where.push('state = ?');
-      params.push(query.state);
-    }
-    if (query.sessionId) {
-      where.push('stream_session_id = ?');
-      params.push(query.sessionId);
-    }
-    if (query.dateFrom) {
-      where.push('started_at >= ?');
-      params.push(query.dateFrom);
-    }
-    if (query.dateTo) {
-      where.push('started_at <= ?');
-      params.push(query.dateTo);
-    }
-    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const whereSql = whereClause(where);
     const total = (this.db.prepare(`SELECT COUNT(*) AS c FROM recordings ${whereSql}`).get(...params) as { c: number }).c;
     const sql = `SELECT *, EXISTS(SELECT 1 FROM recording_gaps WHERE recording_id = recordings.id AND kind = 'system_sleep') AS system_sleep_interrupted FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`;
     const rows = this.db.prepare(sql).all(...params, pageSize, (page - 1) * pageSize) as RecordingRow[];
@@ -205,6 +227,38 @@ export class RecordingRepository {
     return { items: rows.map(rowToRecording), total, page, pageSize };
   }
 
+  listGroups(groupBy: RecordingGroupBy, query: Omit<RecordingListQuery, 'groupBy' | 'recordingId'>) {
+    const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 20));
+    const { where, params } = recordingFilters(query);
+    const whereSql = whereClause(where);
+    // Legacy rows without a session ID form individual groups, even if their
+    // recording ID happens to match another group's session ID.
+    const session = groupBy === 'session' ? "NULLIF(stream_session_id, '')" : 'NULL';
+    const recording = groupBy === 'session'
+      ? `CASE WHEN ${session} IS NULL THEN id END`
+      : 'NULL';
+    const partition = groupBy === 'session' ? `room_id, ${session}, ${recording}` : 'room_id';
+    const { total } = this.db.prepare(`
+      SELECT COUNT(*) AS total FROM (
+        SELECT 1 FROM recordings ${whereSql} GROUP BY ${partition}
+      )
+    `).get(...params) as { total: number };
+    const page = Math.min(Math.max(1, query.page ?? 1), Math.max(1, Math.ceil(total / pageSize)));
+    const items = this.db.prepare(`
+      SELECT roomId, roomName, sessionId, recordingId, streamTitle, startedAt, count
+      FROM (
+        SELECT room_id AS roomId, room_name AS roomName, ${session} AS sessionId,
+          ${recording} AS recordingId, stream_title AS streamTitle, started_at AS startedAt, id,
+          COUNT(*) OVER (PARTITION BY ${partition}) AS count,
+          ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY started_at DESC, id DESC) AS position
+        FROM recordings ${whereSql}
+      )
+      WHERE position = 1
+      ORDER BY startedAt DESC, id DESC LIMIT ? OFFSET ?
+    `).all(...params, pageSize, (page - 1) * pageSize) as RecordingGroup[];
+    return { items, total, page, pageSize };
+  }
+
   /** Narrow projection for associating sidecars without decoding recording metadata. */
   listCacheReferences(activeOnly = false): { file_path: string; active: number }[] {
     const active = "(state IN ('pending', 'recording', 'reconnecting', 'processing', 'awaiting_confirmation') OR COALESCE(pipeline_status IN ('queued', 'running'), 0))";
@@ -213,23 +267,13 @@ export class RecordingRepository {
   }
 
   /** Stable keyset page used by CSV export: no OFFSET scan and no 100-row cap. */
-  listExportPage(query: Omit<RecordingListQuery, 'page' | 'pageSize' | 'groupBy'>, cursor?: RecordingExportCursor, pageSize = 500): Recording[] {
-    const where: string[] = [];
-    const params: (string | number)[] = [];
-    if (query.title?.trim()) {
-      where.push('instr(lower(stream_title), lower(?)) > 0');
-      params.push(query.title.trim());
-    }
-    if (query.roomId) { where.push('room_id = ?'); params.push(query.roomId); }
-    if (query.state) { where.push('state = ?'); params.push(query.state); }
-    if (query.sessionId) { where.push('stream_session_id = ?'); params.push(query.sessionId); }
-    if (query.dateFrom) { where.push('started_at >= ?'); params.push(query.dateFrom); }
-    if (query.dateTo) { where.push('started_at <= ?'); params.push(query.dateTo); }
+  listExportPage(query: RecordingFilters, cursor?: RecordingExportCursor, pageSize = 500): Recording[] {
+    const { where, params } = recordingFilters(query);
     if (cursor) {
       where.push('(started_at < ? OR (started_at = ? AND id < ?))');
       params.push(cursor.startedAt, cursor.startedAt, cursor.id);
     }
-    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const whereSql = whereClause(where);
     const rows = this.db.prepare(`SELECT * FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ?`)
       .all(...params, Math.min(500, Math.max(1, pageSize))) as RecordingRow[];
     return rows.map(rowToRecording);

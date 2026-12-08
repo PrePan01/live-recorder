@@ -36,6 +36,15 @@ let historyEpoch = 0;
 
 /** 新记录事件无法按分页/筛选语义插行：防抖失效查询、静默重取当前页。 */
 let historyRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let groupedHistoryRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleGroupedHistoryRefresh() {
+  if (groupedHistoryRefreshTimer) return;
+  groupedHistoryRefreshTimer = setTimeout(() => {
+    groupedHistoryRefreshTimer = null;
+    useRecordingStore.getState().invalidateRecordingGroups();
+  }, 800);
+}
 
 /** 导出选区的确认框参数：确认（保留）前零后台动作，保存后才启动导出。 */
 export type PendingClipExport = {
@@ -56,6 +65,8 @@ interface RecordingState {
   loading: boolean;
   /** 历史查询是否加载过；未加载过时新事件无需重取（首访自会拉取）。 */
   historyLoaded: boolean;
+  groupedHistoryRevision: number;
+  invalidateRecordingGroups: () => void;
   query: RecordingQuery;
   fetchHistory: (
     q?: RecordingQuery,
@@ -107,6 +118,10 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
   pageSize: 20,
   loading: false,
   historyLoaded: false,
+  groupedHistoryRevision: 0,
+  invalidateRecordingGroups() {
+    set((s) => ({ groupedHistoryRevision: s.groupedHistoryRevision + 1 }));
+  },
   completionNotice: null,
   pendingConfirm: null,
   pendingConfirmQueue: [],
@@ -145,12 +160,14 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
   async renameRecording(id, streamTitle) {
     const rec = await renameRecording(id, streamTitle);
     get().upsertRecording(rec);
+    get().invalidateRecordingGroups();
   },
   async removeRecording(id) {
     await deleteRecording(id);
     set((s) => ({
       items: s.items.filter((r) => r.id !== id),
       total: Math.max(s.total - 1, 0),
+      groupedHistoryRevision: s.groupedHistoryRevision + 1,
     }));
   },
   async batchRemove(ids) {
@@ -159,6 +176,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     set((s) => ({
       items: s.items.filter((r) => !del.has(r.id)),
       total: Math.max(s.total - del.size, 0),
+      groupedHistoryRevision: s.groupedHistoryRevision + (del.size > 0 ? 1 : 0),
     }));
     return res;
   },
@@ -180,6 +198,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     // 列表外的新记录（新录制/新片段）：分页筛选语义无法客户端插行，防抖重取当前页。
     const old = get().items.find(item => item.id === rec.id);
     const accepted = !old || !TERMINAL_STATES.has(old.state) || TERMINAL_STATES.has(rec.state) || (rec.id in get().clipExports && rec.state === "processing" && (rec.pipelineStatus === "queued" || rec.pipelineStatus === "running"));
+    if (accepted) scheduleGroupedHistoryRefresh();
     if (accepted && (!known || (old && (old.filePath !== rec.filePath || old.state !== rec.state || old.missingMs !== rec.missingMs || old.gapCount !== rec.gapCount)))) {
       const s = get();
       const inScope =
@@ -294,6 +313,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
   },
   removeRecordingFromEvent(recordingId) {
     eventStateByRecordingId.delete(recordingId);
+    scheduleGroupedHistoryRefresh();
     set((s) => {
       const pendingConfirmQueue = s.pendingConfirmQueue.filter((item) => item.id !== recordingId);
       return {
@@ -342,6 +362,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     }));
   },
   patchRecordingUpload(recordingId, upload) {
+    scheduleGroupedHistoryRefresh();
     set((s) => {
       const idx = s.items.findIndex((item) => item.id === recordingId);
       if (idx === -1) return {};

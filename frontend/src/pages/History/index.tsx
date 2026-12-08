@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { Switch, Typography } from "antd";
 import MemphisRadioGroup from "../../components/MemphisRadioGroup";
-import RoomRecordingHistory from "./components/RoomRecordingHistory";
+import RoomRecordingHistory, {
+  type RecordingGrouping,
+} from "./components/RoomRecordingHistory";
 import WallRecordingHistory from "./components/WallRecordingHistory";
 
 export default function History() {
   const [category, setCategory] = useState<"rooms" | "wall">("rooms");
-  const [grouped, setGrouped] = useState(false);
+  const [grouping, setGrouping] = useState<RecordingGrouping>("none");
   return (
     <div className="lr-page lr-history-page">
       <div className="lr-page-header lr-history-header">
@@ -24,21 +26,37 @@ export default function History() {
           />
         </div>
         {category === "rooms" && (
-          <label
-            className="lr-history-header__group"
-            htmlFor="recording-history-group"
-          >
-            按场次分组
-            <Switch
-              id="recording-history-group"
-              aria-label="按场次分组"
-              checked={grouped}
-              onChange={setGrouped}
-            />
-          </label>
+          <div className="lr-history-header__groups">
+            <label
+              className="lr-history-header__group"
+              htmlFor="recording-history-group"
+            >
+              按场次分组
+              <Switch
+                id="recording-history-group"
+                aria-label="按场次分组"
+                checked={grouping === "session"}
+                disabled={grouping === "room"}
+                onChange={(checked) => setGrouping(checked ? "session" : "none")}
+              />
+            </label>
+            <label
+              className="lr-history-header__group"
+              htmlFor="recording-history-group-room"
+            >
+              按直播间分组
+              <Switch
+                id="recording-history-group-room"
+                aria-label="按直播间分组"
+                checked={grouping === "room"}
+                disabled={grouping === "session"}
+                onChange={(checked) => setGrouping(checked ? "room" : "none")}
+              />
+            </label>
+          </div>
         )}
       </div>
-      <RoomRecordingHistory grouped={grouped} hidden={category !== "rooms"} />
+      <RoomRecordingHistory grouping={grouping} hidden={category !== "rooms"} />
       {category === "wall" && <WallRecordingHistory />}
     </div>
   );

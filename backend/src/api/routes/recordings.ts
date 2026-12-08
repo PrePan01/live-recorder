@@ -1,7 +1,7 @@
 import { finalizeYoutube, removeYoutubeParts } from "../../recorder/youtube-media.js";
 import { openYoutubePlayback, stopYoutubePlayback } from "../../recorder/youtube-playback.js";
 import { recordedSeconds, assertSegmentRange } from '../../core/recording-range.js';
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { open, stat } from "node:fs/promises";
@@ -13,6 +13,7 @@ import { exportDanmakuFiles } from "../../danmaku/export.js";
 import { AppError } from "../../types/error.js";
 import { SeekRangeError } from "../../core/seek-service.js";
 import type { Services } from "../../core/services.js";
+import type { RecordingListQuery } from "../../db/repositories/recording.repo.js";
 import type { Recording, RecordingState } from "../../types/index.js";
 import { CsvExportWorkerPool } from "../csv-export-worker-pool.js";
 import {
@@ -221,17 +222,16 @@ export function registerRecordingRoutes(
     return Boolean(info && info.size > 0);
   }
 
-  app.get("/api/v1/recordings", async (req, reply) => {
-    const q = req.query as Record<string, string | undefined>;
+  function parseRecordingListQuery(q: Record<string, string | undefined>, reply: FastifyReply): RecordingListQuery | undefined {
     const page = Number(q.page ?? "1");
     const pageSize = Number(q.pageSize ?? "20");
     if (
-      !Number.isFinite(page) ||
+      !Number.isSafeInteger(page) ||
       page < 1 ||
-      !Number.isFinite(pageSize) ||
+      !Number.isSafeInteger(pageSize) ||
       pageSize < 1
     ) {
-      return reply.status(400).send({
+      reply.status(400).send({
         error: {
           code: "CONFIG_INVALID",
           message: "分页参数非法",
@@ -241,9 +241,10 @@ export function registerRecordingRoutes(
           retryable: false,
         },
       });
+      return;
     }
     if (q.state && !STATES.includes(q.state as RecordingState)) {
-      return reply.status(400).send({
+      reply.status(400).send({
         error: {
           code: "CONFIG_INVALID",
           message: "state 过滤值非法",
@@ -253,13 +254,14 @@ export function registerRecordingRoutes(
           retryable: false,
         },
       });
+      return;
     }
     for (const [k, v] of [
       ["dateFrom", q.dateFrom],
       ["dateTo", q.dateTo],
     ] as const) {
       if (v !== undefined && Number.isNaN(Date.parse(v))) {
-        return reply.status(422).send({
+        reply.status(422).send({
           error: {
             code: "CONFIG_INVALID",
             message: `${k} 必须为合法日期格式`,
@@ -269,18 +271,39 @@ export function registerRecordingRoutes(
             retryable: false,
           },
         });
+        return;
       }
     }
-    const rawResult = services.recordings.list({
+    return {
       title: q.title,
       page,
       pageSize,
       roomId: q.roomId,
       state: q.state as RecordingState | undefined,
       sessionId: q.sessionId,
-      groupBy: q.groupBy === "session" ? "session" : undefined,
       dateFrom: q.dateFrom,
       dateTo: q.dateTo,
+    };
+  }
+
+  app.get("/api/v1/recordings/groups", async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const query = parseRecordingListQuery(q, reply);
+    if (!query) return reply;
+    if (q.groupBy !== "room" && q.groupBy !== "session") {
+      throw new AppError("CONFIG_INVALID", "groupBy 仅支持 room 或 session");
+    }
+    return reply.send(services.recordings.listGroups(q.groupBy, query));
+  });
+
+  app.get("/api/v1/recordings", async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const query = parseRecordingListQuery(q, reply);
+    if (!query) return reply;
+    const rawResult = services.recordings.list({
+      ...query,
+      recordingId: q.recordingId,
+      groupBy: q.groupBy === "session" ? "session" : undefined,
     });
     const gapSummaries = services.recordings.gapSummaries(rawResult.items.map(item => item.id));
     const result = {

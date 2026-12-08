@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   App,
   Button,
-  Collapse,
   DatePicker,
   Input,
   Modal,
@@ -22,19 +21,26 @@ import { useRoomStore } from "../../../stores/roomStore";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { retryUploadAndSync } from "../../../stores/uploadStore";
 import { ApiError } from "../../../types/error";
-import type { Recording } from "../../../types/recording";
+import type {
+  Recording,
+  RecordingFilters,
+  RecordingGroupBy,
+} from "../../../types/recording";
 import { describeError } from "../../../utils/error/errorMap";
 import { buildRecordingColumns } from "../../../utils/recording/recordingColumns";
 import { roomSavesDanmaku } from "../../../utils/room/roomDanmaku";
+import GroupedRecordingHistory from "./GroupedRecordingHistory";
 import PipelineDrawer from "./PipelineDrawer";
 import RecordingBackupExport from "./RecordingBackupExport";
 import UploadErrorDetailsModal from "./UploadErrorDetailsModal";
 
+export type RecordingGrouping = "none" | RecordingGroupBy;
+
 export default function RoomRecordingHistory({
-  grouped,
+  grouping,
   hidden,
 }: {
-  grouped: boolean;
+  grouping: RecordingGrouping;
   hidden: boolean;
 }) {
   const { message } = App.useApp();
@@ -45,6 +51,7 @@ export default function RoomRecordingHistory({
     pageSize,
     loading,
     fetchHistory,
+    invalidateRecordingGroups,
     openDirectory,
     renameRecording,
     removeRecording,
@@ -82,41 +89,42 @@ export default function RoomRecordingHistory({
   const [uploadErrorRecording, setUploadErrorRecording] =
     useState<Recording | null>(null);
 
-  // 录制中记录时长本地走时：每秒重渲染一次，不再依赖后端每秒 SSE（QA 性能建议③）。
   useEffect(() => {
     const hasRecording = items.some(
       (r) => r.state === "recording" || r.state === "reconnecting",
     );
     if (!hasRecording) return;
     const timer = setInterval(() => {
-      // 后台不刷相对时间（表格无人观看）；回前台下一次心跳即更新。
       if (document.visibilityState !== "visible") return;
       setTick((t) => t + 1);
     }, 1000);
     return () => clearInterval(timer);
   }, [items]);
 
-  useEffect(() => {
-    const q: {
-      page: number;
-      title?: string;
-      roomId?: string;
-      dateFrom?: string;
-      dateTo?: string;
-    } = {
-      page: 1,
+  const filters = useMemo<RecordingFilters>(
+    () => ({
       title: titleSearch || undefined,
       roomId,
-      dateFrom: dateRange
-        ? dateRange[0].startOf("day").toISOString()
-        : undefined,
-      dateTo: dateRange ? dateRange[1].endOf("day").toISOString() : undefined,
-    };
-    void fetchHistory(q).catch(() =>
+      dateFrom: dateRange?.[0].startOf("day").toISOString(),
+      dateTo: dateRange?.[1].endOf("day").toISOString(),
+    }),
+    [titleSearch, roomId, dateRange],
+  );
+
+  useEffect(() => {
+    if (grouping !== "none") return;
+    void fetchHistory({ ...filters, page: 1 }).catch(() =>
       message.error("历史列表加载失败，请稍后重试"),
     );
-    if (rooms.length === 0) void fetchRooms();
-  }, [fetchHistory, titleSearch, roomId, dateRange]);
+  }, [fetchHistory, filters, grouping, message]);
+
+  useEffect(() => {
+    if (rooms.length === 0) void fetchRooms().catch(() => undefined);
+  }, [fetchRooms, rooms.length]);
+
+  useEffect(() => {
+    setSelectedKeys([]);
+  }, [grouping]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -141,7 +149,8 @@ export default function RoomRecordingHistory({
     [rooms],
   );
   const roomLabel = useCallback(
-    (r: Recording) => r.roomName || roomName.get(r.roomId) || r.roomId,
+    (r: Pick<Recording, "roomId" | "roomName">) =>
+      r.roomName || roomName.get(r.roomId) || r.roomId,
     [roomName],
   );
 
@@ -204,14 +213,19 @@ export default function RoomRecordingHistory({
       );
     }
   }, [selectedKeys, message, fetchHistory]);
+
   const handleManualUpload = useCallback(
     async (recordingId: string) => {
       try {
         await uploadRecording(recordingId);
         message.success("已触发上传");
-        void fetchHistory().catch(() =>
-          message.error("历史列表刷新失败，请稍后重试"),
-        );
+        if (grouping === "none") {
+          void fetchHistory().catch(() =>
+            message.error("历史列表刷新失败，请稍后重试"),
+          );
+        } else {
+          invalidateRecordingGroups();
+        }
       } catch (e) {
         const msg = e instanceof ApiError ? e.message : "上传失败";
         message.error(msg);
@@ -226,7 +240,7 @@ export default function RoomRecordingHistory({
         }
       }
     },
-    [message, fetchHistory],
+    [message, fetchHistory, grouping, invalidateRecordingGroups],
   );
 
   const handleExportCsv = async () => {
@@ -286,17 +300,19 @@ export default function RoomRecordingHistory({
     ],
   );
 
-  const groups = useMemo(() => {
-    const map = new Map<string, Recording[]>();
-    items.forEach((r) => {
-      const key = r.streamSessionId ?? r.id;
-      map.set(key, [...(map.get(key) ?? []), r]);
-    });
-    return [...map.entries()].map(([sessionId, recs]) => ({ sessionId, recs }));
-  }, [items]);
-
   const { columns: resizedColumns, components: resizableComponents } =
     useResizableColumns<Recording>(columns);
+
+  const pagination = {
+    current: page,
+    pageSize,
+    total,
+    showSizeChanger: true,
+    onChange: (p: number, ps: number) =>
+      void fetchHistory({ page: p, pageSize: ps, roomId }).catch(() =>
+        message.error("历史列表加载失败，请稍后重试"),
+      ),
+  };
 
   return (
     <div hidden={hidden}>
@@ -352,34 +368,14 @@ export default function RoomRecordingHistory({
           </Button>
         </Popconfirm>
       </Space>
-      {grouped ? (
-        <Collapse
-          items={groups.map(({ sessionId, recs }) => ({
-            key: sessionId,
-            label: (
-              <Space>
-                <Typography.Text strong>
-                  {recs[0].streamTitle || "未命名场次"}
-                </Typography.Text>
-                <Typography.Text type="secondary">
-                  {dayjs(recs[0].startedAt).format("MM-DD HH:mm")} ·{" "}
-                  {recs.length} 段 · {roomLabel(recs[0])}
-                </Typography.Text>
-              </Space>
-            ),
-            children: (
-              <Table
-                rowKey="id"
-                size="small"
-                columns={resizedColumns}
-                components={resizableComponents}
-                dataSource={recs}
-                pagination={false}
-                sticky={{ offsetScroll: 8 }}
-                scroll={{ x: 1400 }}
-              />
-            ),
-          }))}
+      {grouping !== "none" ? (
+        <GroupedRecordingHistory
+          key={JSON.stringify([grouping, filters])}
+          grouping={grouping}
+          filters={filters}
+          roomLabel={roomLabel}
+          columns={resizedColumns}
+          components={resizableComponents}
         />
       ) : (
         <Table
@@ -397,16 +393,7 @@ export default function RoomRecordingHistory({
             onChange: setSelectedKeys,
           }}
           scroll={{ x: 1400 }}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            onChange: (p, ps) =>
-              void fetchHistory({ page: p, pageSize: ps, roomId }).catch(() =>
-                message.error("历史列表加载失败，请稍后重试"),
-              ),
-          }}
+          pagination={pagination}
         />
       )}
       <PipelineDrawer

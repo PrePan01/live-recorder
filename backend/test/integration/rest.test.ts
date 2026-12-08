@@ -1210,6 +1210,63 @@ describe("REST contract v1.1 (fake stack)", () => {
     }
   });
 
+  it("paginates matching rooms and sessions before loading their recording rows", async () => {
+    const services = newServices();
+    const { app } = buildApp(services);
+    const create = (roomId: string, streamSessionId: string | null, streamTitle: string, minute: number) => {
+      const recording = services.recordings.create({
+        roomId, roomName: roomId, platform: "bilibili", streamSessionId, streamTitle,
+      });
+      services.recordings.update(recording.id, { startedAt: new Date(Date.UTC(2026, 11, 8, 0, minute)).toISOString() });
+      return recording;
+    };
+    const legacy = create("room-a", null, "Live legacy", 1);
+    const early = create("room-a", legacy.id, "Live early", 2);
+    const anotherRoom = create("room-b", legacy.id, "Live other", 3);
+    const latest = create("room-a", legacy.id, "Live latest", 4);
+    create("room-a", legacy.id, "Unmatched title", 5);
+    create("room-c", "s1", "Live before range", 0);
+    const headers = { host: "127.0.0.1:43120" };
+    const filters = "title=live&dateFrom=2026-12-08T00%3A01%3A00.000Z&pageSize=1";
+    const get = async (path: string, query: string) => {
+      const res = await app.inject({ method: "GET", url: `/api/v1/recordings${path}?${filters}&${query}`, headers });
+      expect(res.statusCode).toBe(200);
+      return res.json();
+    };
+    try {
+      const rooms = await get("/groups", "groupBy=room");
+      expect(rooms).toMatchObject({
+        total: 2, page: 1, items: [{ roomId: "room-a", count: 3, streamTitle: "Live latest" }],
+      });
+      expect(await get("/groups", "groupBy=room&page=2")).toMatchObject({
+        total: 2, page: 2, items: [{ roomId: "room-b", count: 1 }],
+      });
+      const sessionGroup = await get("/groups", "groupBy=session");
+      expect(sessionGroup).toMatchObject({
+        total: 3, page: 1, items: [{ roomId: "room-a", sessionId: legacy.id, recordingId: null, count: 2 }],
+      });
+      expect(await get("/groups", "groupBy=session&page=2")).toMatchObject({
+        items: [{ roomId: "room-b", sessionId: legacy.id, count: 1 }],
+      });
+      expect(await get("/groups", "groupBy=session&page=3")).toMatchObject({
+        items: [{ roomId: "room-a", sessionId: null, recordingId: legacy.id, count: 1 }],
+      });
+      const sessionQuery = `roomId=room-a&sessionId=${legacy.id}`;
+      expect(await get("", sessionQuery)).toMatchObject({ total: 2, items: [{ id: latest.id }] });
+      expect(await get("", `${sessionQuery}&page=2`)).toMatchObject({ total: 2, items: [{ id: early.id }] });
+      expect(await get("", `roomId=room-a&recordingId=${legacy.id}`)).toMatchObject({
+        total: 1, items: [{ id: legacy.id }],
+      });
+      expect(await get("", "roomId=room-a")).toMatchObject({ total: 3, items: [{ id: latest.id }] });
+      services.recordings.remove(anotherRoom.id);
+      expect(await get("/groups", "groupBy=room&page=2")).toMatchObject({
+        total: 1, page: 1, items: [{ roomId: "room-a", count: 3 }],
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("recordings pagination + open, alerts flow", async () => {
     const services = newServices();
     const { app } = buildApp(services);
