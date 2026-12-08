@@ -27,6 +27,8 @@ export async function settingsView(services: Services): Promise<SettingsView> {
   const mail = { ...settings.mail, passwordSet };
   return {
     recordingDirectory: settings.recordingDirectory,
+    recordingPlatformSubfolder: settings.recordingPlatformSubfolder ?? DEFAULT_SETTINGS.recordingPlatformSubfolder,
+    recordingRoomSubfolder: settings.recordingRoomSubfolder ?? DEFAULT_SETTINGS.recordingRoomSubfolder,
     maxConcurrentRecordings: settings.maxConcurrentRecordings,
     quality: settings.quality,
     wallRecordingQuality: resolveWallRecordingQuality(settings.wallRecordingQuality),

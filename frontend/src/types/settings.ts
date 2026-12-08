@@ -44,6 +44,8 @@ export interface MailSettings {
 
 export interface Settings {
   recordingDirectory: string;
+  recordingPlatformSubfolder?: boolean;
+  recordingRoomSubfolder?: boolean;
   maxConcurrentRecordings: number;
   checkIntervalSec: PlatformIntervals;
   checkIntervalDefaults?: Record<Platform, number>;
@@ -83,6 +85,8 @@ export interface Settings {
 export interface SettingsDefaults {
   settings: Pick<
     Settings,
+    | "recordingPlatformSubfolder"
+    | "recordingRoomSubfolder"
     | "maxConcurrentRecordings"
     | "checkIntervalSec"
     | "quality"
@@ -118,6 +122,8 @@ export interface MailInput {
 
 export interface SettingsInput {
   recordingDirectory?: string;
+  recordingPlatformSubfolder?: boolean;
+  recordingRoomSubfolder?: boolean;
   maxConcurrentRecordings?: number;
   checkIntervalSec?: Partial<PlatformIntervals>;
   quality?: Quality;

@@ -18,6 +18,9 @@ export function validateSettings(input: unknown): AppSettings {
   if (!path.isAbsolute(s.recordingDirectory)) {
     throw new AppError('DIRECTORY_NOT_WRITABLE', '录像目录必须为绝对路径');
   }
+  if ([s.recordingPlatformSubfolder, s.recordingRoomSubfolder].some(value => value !== undefined && typeof value !== 'boolean')) {
+    throw new AppError('CONFIG_INVALID', '平台和直播间文件夹开关必须为布尔值');
+  }
   if (!Number.isInteger(s.maxConcurrentRecordings) || typeof s.maxConcurrentRecordings !== 'number' || s.maxConcurrentRecordings < 1 || s.maxConcurrentRecordings > 8) {
     throw new AppError('CONFIG_INVALID', '最大并发数需为 1-8 之间的整数');
   }

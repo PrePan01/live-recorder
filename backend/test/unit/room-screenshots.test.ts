@@ -101,6 +101,17 @@ describe("preview screenshots", () => {
       path.join(directory, "original", "截图"),
     );
   });
+  it("uses the configured subfolders for screenshots without an associated recording", async () => {
+    const { directory, services, save } = await setup();
+    services.settings.save({
+      ...services.manager.settings(),
+      recordingPlatformSubfolder: false,
+      recordingRoomSubfolder: true,
+    });
+    const response = await save();
+    expect(response.statusCode).toBe(200);
+    expect(path.dirname(response.json().filePath)).toBe(path.join(directory, "主播", "截图"));
+  });
   it("resolves the current active recording when the client sends no recording ID", async () => {
     const { directory, services, room, save } = await setup();
     const id = recording(

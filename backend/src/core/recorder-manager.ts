@@ -633,7 +633,9 @@ export class RecorderManager {
     const defaultDirectory = settings.recordingDirectory;
     const customDirectory = settings.roomRecordingDirectory;
     const unique = room.platform === "youtube" ||
-      settings.namingRule?.includes(ROOM_TITLE_VARIABLE);
+      settings.namingRule?.includes(ROOM_TITLE_VARIABLE) ||
+      settings.recordingPlatformSubfolder === false ||
+      settings.recordingRoomSubfolder === false;
     const targetFor = (directory: string) => recordingFilePath(
       directory,
       room.platform,
@@ -644,6 +646,7 @@ export class RecorderManager {
       quality,
       room.id,
       streamTitle,
+      settings,
     );
 
     if (customDirectory && customDirectory !== defaultDirectory) {

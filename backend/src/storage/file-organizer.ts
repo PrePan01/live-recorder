@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { stat, open, mkdir } from 'node:fs/promises';
-import type { Platform, RecordingFormat } from '../types/index.js';
+import type { AppSettings, Platform, RecordingFormat } from '../types/index.js';
 import { NAMING_VARS } from '../types/index.js';
 
 type NamingVariable = (typeof NAMING_VARS)[number];
@@ -74,11 +74,24 @@ export async function uniqueTargetPath(
   return { targetPath, base: path.basename(targetPath, ext) };
 }
 
+type RecordingSubfolders = Pick<AppSettings, 'recordingPlatformSubfolder' | 'recordingRoomSubfolder'>;
+
+export function recordingFolderPath(
+  root: string,
+  platform: Platform,
+  displayName: string,
+  settings: RecordingSubfolders = {},
+): string {
+  const platformFolder = settings.recordingPlatformSubfolder === false ? '' : platform;
+  const roomFolder = settings.recordingRoomSubfolder === false ? '' : sanitize(displayName);
+  return path.join(root, platformFolder, roomFolder === '.' || roomFolder === '..' ? 'unknown' : roomFolder);
+}
+
 /** 录制文件路径：source_flv 直写用 .flv；mp4_after 录制阶段仍落 .flv，完成后转 MP4。template 为 V5 命名规则。 */
-export function recordingFilePath(recordingDirectory: string, platform: Platform, displayName: string, startedAtIso: string, format?: RecordingFormat, template?: string | null, quality?: string, roomId?: string, roomTitle?: string | null): string {
+export function recordingFilePath(recordingDirectory: string, platform: Platform, displayName: string, startedAtIso: string, format?: RecordingFormat, template?: string | null, quality?: string, roomId?: string, roomTitle?: string | null, subfolders?: RecordingSubfolders): string {
   const ext = platform === 'youtube' ? '.mkv' : '.flv';
   const base = resolveBaseName(displayName, startedAtIso, platform, quality, roomId, template, roomTitle);
-  return path.join(recordingDirectory, platform, sanitize(displayName), `${base}${ext}`);
+  return path.join(recordingFolderPath(recordingDirectory, platform, displayName, subfolders), `${base}${ext}`);
 }
 
 /** 解析文件基名：template 为空用时间戳；否则按变量替换+过滤。 */

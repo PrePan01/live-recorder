@@ -304,6 +304,7 @@ export class HighlightController {
       bufferedQuality,
       room.id,
       room.currentStreamTitle,
+      settings,
     );
     const parsed = path.parse(base);
     const filePath = path.join(

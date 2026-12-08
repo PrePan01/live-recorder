@@ -355,6 +355,8 @@ function SettingsContent() {
     files: (
       <>
         <DirectoryRow id="recording-directory" />
+        <OrdinaryRow id="recording-platform-subfolder" />
+        <OrdinaryRow id="recording-room-subfolder" />
         <NamingPanel />
       </>
     ),

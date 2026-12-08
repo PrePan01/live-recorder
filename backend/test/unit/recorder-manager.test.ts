@@ -113,6 +113,44 @@ function engineOf(services: Services): FakeRecordingEngine {
 
 describe("RecorderManager", () => {
   it.each([
+    { platformFolder: true, roomFolder: true, parts: ["bilibili", "主播"] },
+    { platformFolder: true, roomFolder: false, parts: ["bilibili"] },
+    { platformFolder: false, roomFolder: true, parts: ["主播"] },
+    { platformFolder: false, roomFolder: false, parts: [] },
+  ])("writes recordings to the configured subfolders (platform=$platformFolder, room=$roomFolder)", async ({ platformFolder, roomFolder, parts }) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "lr-recording-folders-"));
+    const services = buildServices({ dbPath: ":memory:", clock: new FakeClock() });
+    services.settings.save({
+      ...baseSettings(directory),
+      recordingPlatformSubfolder: platformFolder,
+      recordingRoomSubfolder: roomFolder,
+      namingRule: "录像",
+    });
+    const room = services.rooms.create({ platform: "bilibili", url: "https://live.bilibili.com/905", displayName: "主播" });
+    const target = path.join(directory, ...parts);
+    const sharedFolder = !platformFolder || !roomFolder;
+    const existingFile = path.join(target, "录像.flv");
+    try {
+      if (sharedFolder) {
+        await mkdir(target, { recursive: true });
+        await writeFile(existingFile, "previous recording");
+      }
+      expect(await services.manager.maybeStartRecording(room, {}, { manual: true })).toBe(true);
+      const recording = services.recordings.list({ roomId: room.id }).items[0]!;
+      await waitFor(() => services.recordings.get(recording.id)?.filePath != null);
+      expect(services.recordings.get(recording.id)?.filePath).toBe(
+        path.join(target, sharedFolder ? "录像 (1).flv" : "录像.flv"),
+      );
+      if (sharedFolder) expect(await readFile(existingFile, "utf8")).toBe("previous recording");
+    } finally {
+      await services.manager.stopRecording(room.id);
+      await services.manager.shutdown();
+      services.db.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
     { preview: false, unavailable: false },
     { preview: false, unavailable: true },
     { preview: true, unavailable: false },
