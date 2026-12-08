@@ -10,10 +10,8 @@ import {
   FlvTimestampNormalizer,
   type FlvTagInfo,
 } from "../../recorder/stream-recorder.js";
-import { recordingFilePath } from "../../storage/file-organizer.js";
 import { SeekIndexWriter, endSeekWriter } from "../../storage/seek-index.js";
 import { AppError } from "../../types/error.js";
-import { ROOM_TITLE_VARIABLE } from "../../types/index.js";
 import type { AppSettings, ErrorObject, Room } from "../../types/index.js";
 import { DownloadSpeed } from "../download-speed.js";
 import type { Notifier } from "../notifier.js";
@@ -25,6 +23,7 @@ import type {
   ActiveSession,
   PreviewSession,
   PreviewSink,
+  RecordingStartupSettings,
   SharedPreviewRecording,
 } from "./types.js";
 
@@ -68,9 +67,10 @@ interface PreviewControllerHost {
   ): Promise<void>;
   settleRecordingGap(session: ActiveSession, now: number): void;
   createRecordingFile(
-    filePath: string,
-    roomId: string,
-    unique?: boolean,
+    room: Room,
+    settings: RecordingStartupSettings,
+    quality: string,
+    streamTitle: string | null | undefined,
   ): Promise<string>;
   newSession(
     recordingId: string,
@@ -748,7 +748,7 @@ export class PreviewController {
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
     actualQuality: string,
-    settings: AppSettings,
+    settings: RecordingStartupSettings,
     origin: import("../../types/index.js").RecordingOrigin,
     startupTrace?: PerformanceTrace,
   ): Promise<boolean> {
@@ -769,21 +769,11 @@ export class PreviewController {
     if (previewSession.streamSessionId)
       status = { ...status, streamSessionId: previewSession.streamSessionId };
 
-    const preferredPath = recordingFilePath(
-      settings.recordingDirectory,
-      room.platform,
-      room.displayName || room.id,
-      this.services.clock.iso(),
-      settings.recordingFormat,
-      settings.namingRule,
-      actualQuality,
-      room.id,
-      status.streamTitle?.trim() || room.currentStreamTitle,
-    );
     const filePath = await this.host.createRecordingFile(
-      preferredPath,
-      room.id,
-      settings.namingRule?.includes(ROOM_TITLE_VARIABLE),
+      room,
+      settings,
+      actualQuality,
+      status.streamTitle?.trim() || room.currentStreamTitle,
     );
     startupTrace?.mark("recording_file_ready");
     const recording = this.services.recordings.create({
@@ -909,7 +899,7 @@ export class PreviewController {
   async startRecordingFromExistingPreview(
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
-    settings: AppSettings,
+    settings: RecordingStartupSettings,
     origin: import("../../types/index.js").RecordingOrigin,
     startupTrace?: PerformanceTrace,
   ): Promise<boolean> {

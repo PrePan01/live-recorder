@@ -37,6 +37,7 @@ function normalizeRoom(room: Room): Room {
     danmakuEnabled: room.danmakuEnabled ?? null,
     checkIntervalSec: room.checkIntervalSec ?? null,
     quality: room.quality ?? null,
+    recordingDirectory: room.recordingDirectory ?? null,
     liveNotificationEnabled: room.liveNotificationEnabled ?? false,
     liveEmailNotificationEnabled: room.liveEmailNotificationEnabled ?? false,
     lastLiveStatus: room.lastLiveStatus ?? null,

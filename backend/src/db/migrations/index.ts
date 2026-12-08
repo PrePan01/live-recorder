@@ -1111,6 +1111,9 @@ ALTER TABLE rooms ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0;
       ensureColumn(db, 'pipeline_artifacts', 'output_files', 'output_files TEXT');
     }
   } },
+  { version: 62, up: db => {
+    ensureColumn(db, 'rooms', 'recording_directory', 'recording_directory TEXT');
+  } },
 ];
 
 /** 条件补列：列在则跳过（幂等），ALTER 前唯一判据 pragma_table_info。 */

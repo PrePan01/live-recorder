@@ -1,3 +1,4 @@
+import path from "node:path";
 import type {
   AppSettings,
   EffectiveRoomPolicy,
@@ -27,6 +28,7 @@ export type RoomPolicyPatch = Partial<
     | "liveEmailNotificationEnabled"
     | "checkIntervalSec"
     | "quality"
+    | "recordingDirectory"
   >
 >;
 
@@ -77,6 +79,16 @@ export function validateRoomPolicy(
         "录制清晰度需为 original / 1080p / 720p / 540p / 360p 或 null",
       );
     patch.quality = quality as Quality | null;
+  }
+  const directory = input.recordingDirectory;
+  if (directory !== undefined) {
+    if (directory !== null && (
+      typeof directory !== "string" || directory.includes("\0") ||
+      !path.isAbsolute(directory)
+    )) {
+      throw new AppError("DIRECTORY_NOT_WRITABLE", "录像保存目录必须是绝对路径");
+    }
+    patch.recordingDirectory = directory;
   }
   return patch;
 }

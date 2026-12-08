@@ -7,6 +7,8 @@ const hooks = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0,
   effects: [] as Array<() => void>,
   store: { editRoom: vi.fn(), favoriteRoom: vi.fn() },
+  settings: null as { recordingDirectory: string } | null,
+  message: { error: vi.fn() },
 }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
@@ -26,8 +28,9 @@ vi.mock("react", async (original) => ({
   },
 }));
 vi.mock("antd", () => ({
+  App: { useApp: () => ({ message: hooks.message }) },
   Button: "button", Checkbox: "checkbox", Input: "input", Tag: "tag",
-  Tooltip: "tooltip", Typography: { Link: "link" },
+  Select: "select", Tooltip: "tooltip", Typography: { Link: "link" },
 }));
 vi.mock("@ant-design/icons", () => ({
   DeleteOutlined: "delete", EditOutlined: "edit", HolderOutlined: "holder",
@@ -36,10 +39,11 @@ vi.mock("@ant-design/icons", () => ({
 vi.mock("../../../stores/roomStore", () => ({
   useRoomStore: (select: (state: typeof hooks.store) => unknown) => select(hooks.store),
 }));
-vi.mock("../../../stores/settingsStore", () => ({ useSettingsStore: () => null }));
+vi.mock("../../../stores/settingsStore", () => ({ useSettingsStore: () => hooks.settings }));
 vi.mock("../../../components/RoomSortable", () => ({ useRoomSortableItem: () => ({}) }));
 vi.mock("../../../components/PlatformLogo", () => ({ PlatformLogoTag: "platform" }));
 vi.mock("../../../components/StatusTags", () => ({ MonitorStateTag: "status" }));
+vi.mock("../../../components/DirectoryPicker", () => ({ default: "directory-picker" }));
 vi.mock("../../Monitor/components/RoomAvatar", () => ({ default: "avatar" }));
 vi.mock("./RoomPolicyFields", () => ({ default: "policy-fields", RoomEnabledControl: "enabled" }));
 import RoomManagementCard from "./RoomManagementCard";
@@ -54,13 +58,22 @@ function render(room: Room) {
   const component = RoomManagementCard as unknown as (props: Record<string, unknown>) => ReactNode;
   const tree = elements(component({ room, selected: false, onSelect: vi.fn(), onEdit: vi.fn(), onPlans: vi.fn(), onDelete: vi.fn() }));
   hooks.effects.forEach(effect => effect());
+  const fields = tree.find(el => el.type === "policy-fields")!;
+  const directory = elements(fields.props.directoryControl as ReactNode);
   return {
     stateRow: tree.find(el => el.props.className === "lr-room-policy-state-row")!,
     busy: tree[0].props["aria-busy"],
-    fields: tree.find(el => el.type === "policy-fields")!.props as {
+    fields: fields.props as {
       value: RoomPolicy; disabled: boolean; status: ReactNode; onChange: (patch: RoomPolicy) => void;
     },
     enabled: tree.find(el => el.type === "enabled")!.props as { onChange: (enabled: boolean) => void },
+    directorySelect: directory.find(el => el.type === "select")!.props as {
+      value: string; disabled: boolean; onSelect: (next: string) => void;
+    },
+    directoryTooltip: directory.find(el => el.type === "tooltip"),
+    directoryPicker: tree.find(el => el.type === "directory-picker")?.props as {
+      onPick: (path: string) => void; onClose: () => void;
+    } | undefined,
     reset: tree.find(el => el.props["aria-label"] === "恢复 测试房间 的默认设置")?.props.onClick as (() => void) | undefined,
   };
 }
@@ -68,7 +81,37 @@ function render(room: Room) {
 beforeEach(() => {
   hooks.slots = [];
   hooks.cursor = 0;
+  hooks.settings = null;
   vi.resetAllMocks();
+});
+
+it("preserves the default on cancel, saves a custom path and locks it during recording", async () => {
+  const room = { id: "directory-room", displayName: "测试房间", tags: [], monitorState: "idle", ...DEFAULT_ROOM_POLICY } as unknown as Room;
+  hooks.store.editRoom.mockResolvedValue(undefined);
+  expect(render(room).directoryTooltip?.props.title).toBeUndefined();
+  hooks.settings = { recordingDirectory: "/recordings/default" };
+  expect(elements(render(room).directoryTooltip?.props.title as ReactNode)[0].props.children).toBe("/recordings/default");
+  hooks.settings = { recordingDirectory: "/recordings/updated" };
+  expect(elements(render(room).directoryTooltip?.props.title as ReactNode)[0].props.children).toBe("/recordings/updated");
+  const initial = render(room).directorySelect;
+  expect(initial.value).toBe("default");
+  initial.onSelect("custom");
+  render(room).directoryPicker!.onClose();
+  expect(hooks.store.editRoom).not.toHaveBeenCalled();
+
+  render(room).directorySelect.onSelect("custom");
+  render(room).directoryPicker!.onPick("/recordings/custom");
+  await Promise.resolve();
+  expect(hooks.store.editRoom).toHaveBeenLastCalledWith(room.id, { recordingDirectory: "/recordings/custom" });
+
+  const custom = { ...room, recordingDirectory: "/recordings/custom" };
+  const recording = render({ ...custom, monitorState: "reconnecting" });
+  expect(recording.directorySelect).toMatchObject({ disabled: true, value: "custom" });
+  expect(elements(recording.directoryTooltip?.props.title as ReactNode)[0].props.children).toBe("/recordings/custom");
+  const afterStop = render(custom).directorySelect;
+  expect(afterStop.disabled).toBe(false);
+  afterStop.onSelect("default");
+  expect(hooks.store.editRoom).toHaveBeenLastCalledWith(room.id, { recordingDirectory: null });
 });
 
 it.each([

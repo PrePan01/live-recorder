@@ -6,10 +6,14 @@ import type {
   FlvTimestampNormalizer,
 } from "../../recorder/stream-recorder.js";
 import type { SeekIndexWriter } from "../../storage/seek-index.js";
-import type { ErrorObject, RecordingEndReason } from "../../types/index.js";
+import type { AppSettings, ErrorObject, RecordingEndReason } from "../../types/index.js";
 import type { DownloadSpeed } from "../download-speed.js";
 import type { PerformanceTrace } from "../performance-diagnostics.js";
 export type PreviewEndReason = "ended" | "stream_lost" | "live_ended";
+
+export type RecordingStartupSettings = AppSettings & {
+  roomRecordingDirectory: string | null;
+};
 
 export interface PreviewSink {
   canAccept(): boolean;

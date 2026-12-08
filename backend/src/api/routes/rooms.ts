@@ -535,6 +535,10 @@ export function registerRoomRoutes(
     }
     const previous = services.rooms.get(id);
     const settings = services.settings.load();
+    if (patch.recordingDirectory !== undefined &&
+        (services.manager.isRoomActive(id) || services.manager.isRoomStarting(id))) {
+      throw new AppError("RECORDING_NOT_AVAILABLE", "录制期间无法更改录像保存目录", { roomId: id });
+    }
     const room = services.rooms.update(id, patch);
     services.events.emit({ type: "room:updated", data: enrich(room) });
     if (

@@ -40,6 +40,8 @@ export interface Room {
   /** null inherits the current platform/global setting. */
   checkIntervalSec?: number | null;
   quality?: Quality | null;
+  /** null uses the global recording directory. */
+  recordingDirectory?: string | null;
   enabled: boolean;
   favorited: boolean;
   /** 是否单独设置自动录制：未设置(undefined/null)=继承全局 settings.autoRecord；false=该房间仅检测不自动录。 */

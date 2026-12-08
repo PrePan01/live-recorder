@@ -14,6 +14,7 @@ interface RoomRow {
   danmaku_enabled: number | null;
   check_interval_sec: number | null;
   quality: Quality | null;
+  recording_directory: string | null;
   enabled: number;
   favorited: number;
   auto_record: number | null;
@@ -65,6 +66,7 @@ export function rowToRoom(row: RoomRow, tags: Tag[] = []): Room {
     danmakuEnabled: row.danmaku_enabled === null || row.danmaku_enabled === undefined ? null : Boolean(row.danmaku_enabled),
     checkIntervalSec: row.check_interval_sec ?? null,
     quality: row.quality ?? null,
+    recordingDirectory: row.recording_directory ?? null,
     enabled: row.enabled === 1,
     favorited: row.favorited === 1,
     autoRecord: row.auto_record === null ? null : row.auto_record === 1,
@@ -140,6 +142,7 @@ export class RoomRepository {
       autoRecord: null,
       checkIntervalSec: null,
       quality: null,
+      recordingDirectory: null,
       danmakuEnabled: null,
       liveNotificationEnabled: input.liveNotificationEnabled ?? false,
       liveEmailNotificationEnabled: input.liveEmailNotificationEnabled ?? false,
@@ -182,7 +185,7 @@ export class RoomRepository {
     return row?.id ?? null;
   }
 
-  update(id: string, patch: Partial<Pick<Room, 'url' | 'displayName' | 'avatarUrl' | 'liveCoverUrl' | 'enabled' | 'favorited' | 'autoRecord' | 'liveNotificationEnabled' | 'liveEmailNotificationEnabled' | 'uploadEnabled' | 'danmakuEnabled' | 'titleSource' | 'titleUpdatedAt' | 'titleFallbackUsed' | 'checkIntervalSec' | 'quality'>>): Room {
+  update(id: string, patch: Partial<Pick<Room, 'url' | 'displayName' | 'avatarUrl' | 'liveCoverUrl' | 'enabled' | 'favorited' | 'autoRecord' | 'liveNotificationEnabled' | 'liveEmailNotificationEnabled' | 'uploadEnabled' | 'danmakuEnabled' | 'titleSource' | 'titleUpdatedAt' | 'titleFallbackUsed' | 'checkIntervalSec' | 'quality' | 'recordingDirectory'>>): Room {
     validateRoomPolicy({ ...patch });
     const existing = this.get(id);
     if (!existing) throw new AppError('RESOURCE_NOT_FOUND', '房间不存在', { roomId: id, details: { resource: 'room' } });
@@ -193,7 +196,7 @@ export class RoomRepository {
     try {
       this.db
         .prepare(
-          `UPDATE rooms SET url = ?, display_name = ?, avatar_url = ?, live_cover_url = ?, enabled = ?, favorited = ?, auto_record = ?, live_notification_enabled = ?, live_email_notification_enabled = ?, upload_enabled = ?, danmaku_enabled = ?, check_interval_sec = ?, quality = ?, title_source = ?, title_updated_at = ?, title_fallback_used = ?, monitor_state = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE rooms SET url = ?, display_name = ?, avatar_url = ?, live_cover_url = ?, enabled = ?, favorited = ?, auto_record = ?, live_notification_enabled = ?, live_email_notification_enabled = ?, upload_enabled = ?, danmaku_enabled = ?, check_interval_sec = ?, quality = ?, recording_directory = ?, title_source = ?, title_updated_at = ?, title_fallback_used = ?, monitor_state = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           next.url,
@@ -209,6 +212,7 @@ export class RoomRepository {
           next.danmakuEnabled === null || next.danmakuEnabled === undefined ? null : next.danmakuEnabled ? 1 : 0,
           next.checkIntervalSec ?? null,
           next.quality ?? null,
+          next.recordingDirectory ?? null,
           next.titleSource ?? null,
           next.titleUpdatedAt ?? null,
           next.titleFallbackUsed ? 1 : 0,

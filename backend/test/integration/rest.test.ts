@@ -25,6 +25,33 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
 }
 
 describe("REST contract v1.1 (fake stack)", () => {
+  it("persists a room recording directory and rejects changes while starting or recording", async () => {
+    const services = newServices();
+    const { app } = buildApp(services);
+    const room = services.rooms.create({ platform: "bilibili", url: "https://live.bilibili.com/903", displayName: "主播" });
+    const directory = path.join(tmpdir(), "custom-recordings");
+    const patch = (payload: Record<string, unknown>) => app.inject({
+      method: "PATCH",
+      url: `/api/v1/rooms/${room.id}`,
+      headers: { host: "127.0.0.1:43120" },
+      payload,
+    });
+    try {
+      expect((await patch({ recordingDirectory: "relative/path" })).statusCode).toBe(422);
+      expect((await patch({ recordingDirectory: directory })).json().room.recordingDirectory).toBe(directory);
+      const isStarting = vi.spyOn(services.manager, "isRoomStarting").mockReturnValue(true);
+      expect((await patch({ recordingDirectory: null })).statusCode).toBe(409);
+      isStarting.mockRestore();
+      const isActive = vi.spyOn(services.manager, "isRoomActive").mockReturnValue(true);
+      expect((await patch({ recordingDirectory: null })).statusCode).toBe(409);
+      expect((await patch({ quality: "720p" })).json().room).toMatchObject({ quality: "720p", recordingDirectory: directory });
+      isActive.mockRestore();
+      expect((await patch({ recordingDirectory: null })).json().room.recordingDirectory).toBeNull();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('adds root/live Douyin links and deduplicates both webpage formats', async () => {
     const { app } = buildApp(newServices());
     const headers = { host: '127.0.0.1:43120' };
