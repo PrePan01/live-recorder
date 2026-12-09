@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import {
   App,
   Collapse,
@@ -10,7 +10,8 @@ import {
   Typography,
 } from "antd";
 import dayjs from "dayjs";
-import { fetchRecordingGroups, fetchRecordings } from "../../../api/recordings";
+import { useCachedHistoryPage, type HistoryPageSource } from "../../../hooks/useCachedHistoryPage";
+import { recordingGroupPages, recordingHistoryPages } from "../../../stores/historyPages";
 import { useRecordingStore } from "../../../stores/recordingStore";
 import type {
   Recording,
@@ -24,41 +25,30 @@ type TableLayout = Pick<
   ComponentProps<typeof Table<Recording>>,
   "columns" | "components"
 >;
-type LoadPage<T> = (
-  page: number,
-  pageSize: number,
-  signal: AbortSignal,
-) => Promise<RecordingPage<T>>;
+type PageRequest = { page: number; pageSize: number };
 
-function useRecordingPage<T>(loadPage: LoadPage<T>, errorMessage: string) {
+function useRecordingPage<Query extends object, Item>(
+  cache: HistoryPageSource<Query & PageRequest, RecordingPage<Item>>,
+  filters: Query,
+  hidden: boolean,
+  errorMessage: string,
+) {
   const { message } = App.useApp();
   const revision = useRecordingStore((s) => s.groupedHistoryRevision);
-  const [request, setRequest] = useState({ page: 1, pageSize: 20 });
-  const [result, setResult] = useState<RecordingPage<T>>();
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const { page, pageSize } = request;
-    const controller = new AbortController();
-    void loadPage(page, pageSize, controller.signal)
-      .then((next) => {
-        if (controller.signal.aborted) return;
-        const lastPage = Math.max(1, Math.ceil(next.total / next.pageSize));
-        if (next.page > lastPage) {
-          setRequest({ page: lastPage, pageSize });
-          return;
-        }
-        if (next.page !== page) setRequest({ page: next.page, pageSize });
-        setResult(next);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) message.error(errorMessage);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [loadPage, request, revision, errorMessage, message]);
+  const [request, setRequest] = useState<PageRequest>({ page: 1, pageSize: 20 });
+  const query = useMemo(() => ({ ...filters, ...request }), [filters, request]);
+  const onLoad = useCallback((next: RecordingPage<Item>) => {
+    const lastPage = Math.max(1, Math.ceil(next.total / next.pageSize));
+    const page = Math.min(next.page, lastPage);
+    if (page !== request.page) setRequest({ page, pageSize: request.pageSize });
+  }, [request]);
+  const onError = useCallback(() => { message.error(errorMessage); }, [errorMessage, message]);
+  const { result, loading } = useCachedHistoryPage(cache, query, {
+    enabled: !hidden,
+    revision: `groups:${revision}`,
+    onLoad,
+    onError,
+  });
 
   return {
     result,
@@ -68,7 +58,6 @@ function useRecordingPage<T>(loadPage: LoadPage<T>, errorMessage: string) {
       pageSize: result?.pageSize ?? request.pageSize,
       total: result?.total ?? 0,
       onChange: (nextPage: number, nextPageSize: number) => {
-        setLoading(true);
         setRequest({
           page:
             nextPageSize === (result?.pageSize ?? request.pageSize)
@@ -86,25 +75,22 @@ function RecordingGroupTable({
   group,
   columns,
   components,
-}: TableLayout & { filters: RecordingFilters; group: RecordingGroup }) {
+  hidden,
+}: TableLayout & { filters: RecordingFilters; group: RecordingGroup; hidden: boolean }) {
   const { roomId, sessionId, recordingId } = group;
-  const loadPage = useCallback<LoadPage<Recording>>(
-    (page, pageSize, signal) =>
-      fetchRecordings(
-        {
-          ...filters,
-          roomId,
-          sessionId: sessionId ?? filters.sessionId,
-          recordingId: recordingId ?? undefined,
-          page,
-          pageSize,
-        },
-        signal,
-      ),
+  const query = useMemo(
+    () => ({
+      ...filters,
+      roomId,
+      sessionId: sessionId ?? filters.sessionId,
+      recordingId: recordingId ?? undefined,
+    }),
     [filters, roomId, sessionId, recordingId],
   );
   const { result, loading, pagination } = useRecordingPage(
-    loadPage,
+    recordingHistoryPages,
+    query,
+    hidden,
     "组内录制加载失败，请稍后重试",
   );
 
@@ -133,26 +119,18 @@ export default function GroupedRecordingHistory({
   roomLabel,
   columns,
   components,
+  hidden,
 }: TableLayout & {
   grouping: RecordingGroupBy;
   filters: RecordingFilters;
   roomLabel: (group: Pick<RecordingGroup, "roomId" | "roomName">) => string;
+  hidden: boolean;
 }) {
-  const loadPage = useCallback<LoadPage<RecordingGroup>>(
-    (page, pageSize, signal) =>
-      fetchRecordingGroups(
-        {
-          ...filters,
-          groupBy: grouping,
-          page,
-          pageSize,
-        },
-        signal,
-      ),
-    [filters, grouping],
-  );
+  const query = useMemo(() => ({ ...filters, groupBy: grouping }), [filters, grouping]);
   const { result, loading, pagination } = useRecordingPage(
-    loadPage,
+    recordingGroupPages,
+    query,
+    hidden,
     "录制分组加载失败，请稍后重试",
   );
   const byRoom = grouping === "room";
@@ -194,6 +172,7 @@ export default function GroupedRecordingHistory({
                 filters={filters}
                 columns={columns}
                 components={components}
+                hidden={hidden}
               />
             ),
           }))}

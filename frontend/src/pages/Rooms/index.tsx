@@ -1,10 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Button, Space, Typography } from "antd";
+import { App, Button, Space, Typography } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router-dom";
 import RouteLoading from "../../components/RouteLoading";
 import { useDeferredContentRender } from "../../hooks/useDeferredContentRender";
-import { getRouteLoader } from "../../routes/preload";
+import { getRouteLoader, preloadRoute } from "../../routes/preload";
+import { useRoomStore } from "../../stores/roomStore";
+import { useTagStore } from "../../stores/tagStore";
 import type { Room } from "../../types/room";
 
 const RoomList = lazy(getRouteLoader("/rooms"));
@@ -12,6 +14,7 @@ const RoomEditorModal = lazy(() => import("./components/RoomEditorModal"));
 const BatchAddRoomsModal = lazy(() => import("./components/BatchAddRoomsModal"));
 
 export default function Rooms() {
+  const { message } = App.useApp();
   const location = useLocation();
   const navigate = useNavigate();
   const canRenderContent = useDeferredContentRender();
@@ -23,6 +26,16 @@ export default function Rooms() {
   const closeEditor = useCallback(() => {
     setEditor((current) => current && { ...current, open: false });
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    preloadRoute("/rooms");
+    void useRoomStore.getState().fetchRooms(false, controller.signal).catch(() => {
+      if (!controller.signal.aborted) message.error("直播间列表加载失败");
+    });
+    void useTagStore.getState().load(false, controller.signal).catch(() => undefined);
+    return () => controller.abort();
+  }, [message]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);

@@ -21,7 +21,7 @@ export function getRouteLoader<Path extends LazyRoutePath>(path: Path) {
   return loaders[path];
 }
 
-/** Start loading code as soon as navigation intent is visible, never on click. */
+/** Share module loading between navigation intent and the committed page. */
 export function preloadRoute(path: string): void {
   const loader = loaders[path as LazyRoutePath];
   if (loader) void loader().catch(() => undefined);

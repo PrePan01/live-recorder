@@ -46,9 +46,15 @@ export type RecordingGrouping = "none" | RecordingGroupBy;
 export default function RoomRecordingHistory({
   grouping,
   hidden,
+  filters,
+  onFilterChange,
+  onPageChange,
 }: {
   grouping: RecordingGrouping;
   hidden: boolean;
+  filters: RecordingFilters;
+  onFilterChange: (patch: RecordingFilters) => void;
+  onPageChange: (page: number, pageSize: number) => void;
 }) {
   const { message } = App.useApp();
   const location = useLocation();
@@ -71,11 +77,7 @@ export default function RoomRecordingHistory({
   const globalDanmakuEnabled = useSettingsStore(
     (state) => state.settings?.danmaku?.enabled ?? false,
   );
-  const fetchRooms = useRoomStore((s) => s.fetchRooms);
   const [titleInput, setTitleInput] = useState("");
-  const [titleSearch, setTitleSearch] = useState("");
-  const linkedRoomId = new URLSearchParams(location.search).get("roomId") ?? undefined;
-  const [roomId, setRoomId] = useState(linkedRoomId);
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [renaming, setRenaming] = useState<Recording | null>(null);
   const [danmakuRec, setDanmakuRec] = useState<Recording | null>(null);
@@ -93,9 +95,8 @@ export default function RoomRecordingHistory({
   const [uploadErrorRecording, setUploadErrorRecording] =
     useState<Recording | null>();
 
-  useEffect(() => setRoomId(linkedRoomId), [linkedRoomId]);
-
   useEffect(() => {
+    if (hidden || grouping !== "none") return;
     const hasRecording = items.some(
       (r) => r.state === "recording" || r.state === "reconnecting",
     );
@@ -105,28 +106,7 @@ export default function RoomRecordingHistory({
       setTick((t) => t + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [items]);
-
-  const filters = useMemo<RecordingFilters>(
-    () => ({
-      title: titleSearch || undefined,
-      roomId,
-      dateFrom: dateRange?.[0].startOf("day").toISOString(),
-      dateTo: dateRange?.[1].endOf("day").toISOString(),
-    }),
-    [titleSearch, roomId, dateRange],
-  );
-
-  useEffect(() => {
-    if (grouping !== "none") return;
-    void fetchHistory({ ...filters, page: 1 }).catch(() =>
-      message.error("历史列表加载失败，请稍后重试"),
-    );
-  }, [fetchHistory, filters, grouping, message]);
-
-  useEffect(() => {
-    if (rooms.length === 0) void fetchRooms().catch(() => undefined);
-  }, [fetchRooms, rooms.length]);
+  }, [grouping, hidden, items]);
 
   useEffect(() => {
     setSelectedKeys([]);
@@ -317,10 +297,7 @@ export default function RoomRecordingHistory({
     pageSize,
     total,
     showSizeChanger: true,
-    onChange: (p: number, ps: number) =>
-      void fetchHistory({ page: p, pageSize: ps, roomId }).catch(() =>
-        message.error("历史列表加载失败，请稍后重试"),
-      ),
+    onChange: onPageChange,
   };
 
   return (
@@ -334,23 +311,32 @@ export default function RoomRecordingHistory({
           value={titleInput}
           onChange={(event) => {
             setTitleInput(event.target.value);
-            if (!event.target.value) setTitleSearch("");
+            if (!event.target.value) onFilterChange({ title: undefined });
           }}
-          onSearch={(value) => setTitleSearch(value.trim())}
+          onSearch={(value) => onFilterChange({ title: value.trim() || undefined })}
         />
         <Select
           allowClear
           aria-label="按直播间筛选"
           placeholder="按直播间筛选"
           style={{ width: 200 }}
-          value={roomId}
-          onChange={setRoomId}
+          value={filters.roomId}
+          onChange={(roomId) => onFilterChange({ roomId })}
           options={rooms.map((r) => ({ value: r.id, label: r.displayName }))}
         />
         <Suspense
           fallback={<Input disabled style={{ width: 220 }} placeholder="录制日期范围" />}
         >
-          <RecordingDateFilter value={dateRange} onChange={setDateRange} />
+          <RecordingDateFilter
+            value={dateRange}
+            onChange={(range) => {
+              setDateRange(range);
+              onFilterChange({
+                dateFrom: range?.[0].startOf("day").toISOString(),
+                dateTo: range?.[1].endOf("day").toISOString(),
+              });
+            }}
+          />
         </Suspense>
         <Button loading={exporting} onClick={() => void handleExportCsv()}>
           导出 CSV
@@ -385,6 +371,7 @@ export default function RoomRecordingHistory({
             roomLabel={roomLabel}
             columns={resizedColumns}
             components={resizableComponents}
+            hidden={hidden}
           />
         </Suspense>
       ) : (

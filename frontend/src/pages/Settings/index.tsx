@@ -324,7 +324,7 @@ function SettingsContent() {
       await Promise.all([
         model.reload(),
         useRoomStore.getState().fetchRooms(true),
-        useTagStore.getState().load(),
+        useTagStore.getState().load(true),
       ]);
     } catch (e) {
       message.error(

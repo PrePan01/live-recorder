@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import {
   App,
   Button,
@@ -37,7 +37,6 @@ export default function RoomList({
   const {
     rooms,
     loading,
-    fetchRooms,
     removeRoom,
     reorderRooms,
     reorderBusy,
@@ -47,17 +46,6 @@ export default function RoomList({
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [planRoom, setPlanRoom] = useState<Room | null>(null);
-  useEffect(() => {
-    void fetchRooms().catch(() => message.error("直播间列表加载失败"));
-  }, [fetchRooms, message]);
-
-  useEffect(() => {
-    void useTagStore
-      .getState()
-      .load()
-      .catch(() => undefined);
-  }, []);
-
   const list = useRoomList(rooms);
   const { pageSize, setPageSize, setPage, currentPage, filtered, paginated } = list;
 

@@ -2,8 +2,8 @@ import { baseUrl, http } from "./client";
 import type { Room, RoomCreateInput, RoomUpdateInput } from "../types/room";
 import { guessPlatform } from "../utils/room/roomPlatform";
 
-export async function fetchRooms(): Promise<Room[]> {
-  const { data } = await http.get<{ rooms: Room[] }>("/rooms");
+export async function fetchRooms(signal?: AbortSignal): Promise<Room[]> {
+  const { data } = await http.get<{ rooms: Room[] }>("/rooms", { signal });
   return data.rooms;
 }
 
