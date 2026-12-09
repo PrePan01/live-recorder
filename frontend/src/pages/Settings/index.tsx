@@ -119,8 +119,7 @@ function SettingsContent() {
   };
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      currentLocation.pathname !== nextLocation.pathname &&
-      hasUnsaved(),
+      currentLocation.pathname !== nextLocation.pathname && hasUnsaved(),
   );
   const resolvingBlock = useRef(false);
   useEffect(() => {
@@ -340,13 +339,36 @@ function SettingsContent() {
   };
 
   const shortcutQuery = query.trim().toLowerCase();
-  const shortcutResults = shortcutQuery ? previewShortcutDefinitions
-    .filter(({ label }) => `${label} 快捷键 直播预览`.includes(shortcutQuery))
-    .map(({ id, label }) => ({ id: `shortcut-${id}`, label, section: "shortcuts" })) : [];
-  const cacheResults = shortcutQuery && "缓存管理 录像数据文件 录制文件 清理 磁盘空间".includes(shortcutQuery)
-    ? [{ id: "cache-management", label: "缓存管理", section: "cache-management" }] : [];
-  const results = [...searchSettings(query, false, () => false), ...shortcutResults, ...cacheResults];
-  const cacheDirectory = String(model.models.settings?.recordingDirectory ?? "");
+  const shortcutResults = shortcutQuery
+    ? previewShortcutDefinitions
+        .filter(({ label }) =>
+          `${label} 快捷键 直播预览`.includes(shortcutQuery),
+        )
+        .map(({ id, label }) => ({
+          id: `shortcut-${id}`,
+          label,
+          section: "shortcuts",
+        }))
+    : [];
+  const cacheResults =
+    shortcutQuery &&
+    "缓存管理 录像数据文件 录制文件 清理 磁盘空间".includes(shortcutQuery)
+      ? [
+          {
+            id: "cache-management",
+            label: "缓存管理",
+            section: "cache-management",
+          },
+        ]
+      : [];
+  const results = [
+    ...searchSettings(query, false, () => false),
+    ...shortcutResults,
+    ...cacheResults,
+  ];
+  const cacheDirectory = String(
+    model.models.settings?.recordingDirectory ?? "",
+  );
   const panels = {
     appearance: <AppearancePanel />,
     shortcuts: <ShortcutsPanel />,
@@ -428,7 +450,9 @@ function SettingsContent() {
         .map(([domain, error]) => (
           <Alert
             key={domain}
-            className={domain === "openlist" ? "lr-upload-warning-alert" : undefined}
+            className={
+              domain === "openlist" ? "lr-upload-warning-alert" : undefined
+            }
             type="error"
             showIcon
             title={error}

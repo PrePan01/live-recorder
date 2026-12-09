@@ -48,7 +48,7 @@ export interface RecordingColumnsDeps {
   handleUploadErrorDetail: (recording: Recording) => void;
   setRenaming: Dispatch<SetStateAction<Recording | null>>;
   setRenameValue: Dispatch<SetStateAction<string>>;
-  setPipelineRec: Dispatch<SetStateAction<Recording | null>>;
+  setPipelineRec: (recording: Recording) => void;
   retryUploadFor: (recordingId: string) => Promise<void>;
   openDanmakuPlayer: (r: Recording, atSecond?: number) => void;
 }

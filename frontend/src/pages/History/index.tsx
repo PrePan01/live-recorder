@@ -1,14 +1,18 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Switch, Typography } from "antd";
 import MemphisRadioGroup from "../../components/MemphisRadioGroup";
-import RoomRecordingHistory, {
-  type RecordingGrouping,
-} from "./components/RoomRecordingHistory";
-import WallRecordingHistory from "./components/WallRecordingHistory";
+import RouteLoading from "../../components/RouteLoading";
+import { useDeferredContentRender } from "../../hooks/useDeferredContentRender";
+import { getRouteLoader } from "../../routes/preload";
+import type { RecordingGrouping } from "./components/RoomRecordingHistory";
+
+const RoomRecordingHistory = lazy(getRouteLoader("/history"));
+const WallRecordingHistory = lazy(() => import("./components/WallRecordingHistory"));
 
 export default function History() {
   const [category, setCategory] = useState<"rooms" | "wall">("rooms");
   const [grouping, setGrouping] = useState<RecordingGrouping>("none");
+  const canRenderContent = useDeferredContentRender();
   return (
     <div className="lr-page lr-history-page">
       <div className="lr-page-header lr-history-header">
@@ -56,8 +60,20 @@ export default function History() {
           </div>
         )}
       </div>
-      <RoomRecordingHistory grouping={grouping} hidden={category !== "rooms"} />
-      {category === "wall" && <WallRecordingHistory />}
+      {canRenderContent ? (
+        <>
+          <Suspense fallback={category === "rooms" ? <RouteLoading /> : null}>
+            <RoomRecordingHistory grouping={grouping} hidden={category !== "rooms"} />
+          </Suspense>
+          {category === "wall" && (
+            <Suspense fallback={<RouteLoading />}>
+              <WallRecordingHistory />
+            </Suspense>
+          )}
+        </>
+      ) : (
+        <RouteLoading />
+      )}
     </div>
   );
 }
