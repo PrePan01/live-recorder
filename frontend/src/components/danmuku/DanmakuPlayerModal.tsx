@@ -38,9 +38,14 @@ import type { RecordingGap, RecordingMarker } from "../../types/recording";
 import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
 import { readRecordingResumePosition } from "../../utils/player/recordingResumePosition";
+import { usePreviewShortcuts } from "../preview/usePreviewShortcuts";
+import { playheadShortcutSteps } from "../../constant/previewShortcutConstants";
+import type { PreviewAction } from "../../utils/previewShortcuts";
+import { playheadStepTarget } from "../../utils/timeline/recordingTimeline";
 
 const replayKeyboardActive = () =>
   topModalDialog()?.classList.contains("lr-danmaku-player-modal") ?? false;
+const seekSteps: Partial<Record<PreviewAction, number>> = playheadShortcutSteps;
 
 const PLAYBACK_RATES = Array.from({ length: 11 }, (_, index) => {
   const value = 0.5 + index * 0.25;
@@ -281,6 +286,20 @@ export function DanmakuPlayerModal({
     return () => window.removeEventListener("keydown", keydown);
   }, [quickAddLabel, markSegment, failed, duration]);
   const seekDisabled = failed || duration <= 0;
+  const shortcutAnchor = useRef<HTMLDivElement | null>(null);
+  usePreviewShortcuts({
+    enabled: !seekDisabled,
+    anchor: shortcutAnchor,
+    selectionActive: () => selectingRange || editingRange,
+    run: (action) => {
+      const step = seekSteps[action];
+      if (step === undefined || !getVideo()) return false;
+      const target = playheadStepTarget("playback", current, step, duration);
+      if (typeof target !== "number" || target === current) return false;
+      seek(target);
+      return true;
+    },
+  });
   const close = () => {
     flushResumePosition();
     onClose();
@@ -323,7 +342,7 @@ export function DanmakuPlayerModal({
       footer={false}
       onCancel={close}
     >
-      <div className="lr-danmaku-player__video">
+      <div className="lr-danmaku-player__video" ref={shortcutAnchor}>
         {playbackError === "missing" || playbackError === "generic" ? (
           <div className="lr-danmaku-player__error" role="alert">
             {playbackError === "missing"
@@ -453,6 +472,7 @@ export function DanmakuPlayerModal({
           quickAddDisabled={failed || positionUnavailable || duration <= 0}
           getMarkerPosition={getPosition}
           seekDisabled={seekDisabled}
+          externalPlayheadKeyboard
           toolbar={
             <>
               <span className="lr-danmaku-player__section-title">播放进度</span>

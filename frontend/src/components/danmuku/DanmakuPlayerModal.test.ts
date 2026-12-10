@@ -16,6 +16,7 @@ vi.mock('react', async original => ({
     return [h.slots[i], (next: unknown) => { h.slots[i] = typeof next === 'function' ? next(h.slots[i]) : next; }];
   },
   useRef: (value: unknown) => h.slots[h.cursor++] ??= { current: value },
+  useLayoutEffect: (fn: () => void) => fn(),
   useCallback: (fn: unknown, deps: unknown[]) => {
     const i = h.cursor++;
     const old = h.slots[i] as { fn: unknown; deps: unknown[] } | undefined;
@@ -80,6 +81,7 @@ import { readRecordingResumePosition, removeRecordingResumePosition } from '../.
 import { fetchDanmakuWindow } from '../../api/danmakuWindow';
 import { exportDanmaku } from '../../api/danmaku';
 import { ApiError } from '../../types/error';
+import { usePreviewShortcutStore } from '../../stores/previewShortcutStore';
 import type { RecordingMarker } from '../../types/recording';
 
 function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
@@ -99,6 +101,7 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
   h.effects.splice(0).forEach(effect => effect());
   return {
     video: tree.find(el => el.type === 'video')!,
+    shortcutAnchor: tree.find(el => el.props.className === 'lr-danmaku-player__video')!.props.ref as { current: HTMLElement },
     close: header.find(el => el.props['aria-label'] === '关闭录像回放')!.props.onClick as () => void,
     mute: tree.find(el => el.type === 'button' && typeof el.props['aria-pressed'] === 'boolean' &&
       (el.props['aria-label'] === '静音' || el.props['aria-label'] === '取消静音'))!.props as unknown as {
@@ -345,8 +348,8 @@ it('dispatches both fixed replay shortcuts with Shift through one listener', asy
     id: 'mark', recordingId: 'rec', positionSeconds: 1, text: '标记 1', createdAt: '', updatedAt: '',
   });
 
-  const listeners = vi.mocked(window.addEventListener).mock.calls.filter(([type]) => type === 'keydown');
-  const removedListeners = vi.mocked(window.removeEventListener).mock.calls.filter(([type]) => type === 'keydown');
+  const listeners = vi.mocked(window.addEventListener).mock.calls.filter(([type, , capture]) => type === 'keydown' && !capture);
+  const removedListeners = vi.mocked(window.removeEventListener).mock.calls.filter(([type, , capture]) => type === 'keydown' && !capture);
   expect(listeners.length - removedListeners.length).toBe(1);
   const keydown = listeners.at(-1)?.[1] as (event: KeyboardEvent) => void;
   const press = (code: string, isComposing = false) => keydown({
@@ -361,6 +364,58 @@ it('dispatches both fixed replay shortcuts with Shift through one listener', asy
   await Promise.resolve();
   expect(h.markSegment).toHaveBeenCalledOnce();
   expect(createRecordingMarker).toHaveBeenCalledExactlyOnceWith('rec', '标记 1', 1);
+});
+
+it('seeks the replay playhead with the default and customized bindings', () => {
+  class Target {
+    closest() { return null; }
+  }
+  const dialog = { closest: () => null, getClientRects: () => [{}], contains: () => true };
+  vi.stubGlobal('Element', Target);
+  vi.stubGlobal('document', {
+    visibilityState: 'visible',
+    hasFocus: () => true,
+    querySelectorAll: (selector: string) => selector.includes('aria-modal') ? [dialog] : [],
+  });
+  const overrides = { platform: 'bilibili', filePath: 'recording.mp4', durationSeconds: 20 };
+  const element = video();
+  element.currentTime = 10;
+  const initial = render(overrides);
+  initial.shortcutAnchor.current = { closest: () => dialog } as unknown as HTMLElement;
+  (initial.video.props.ref as (element: HTMLVideoElement) => void)(element);
+  event(render(overrides), 'onTimeUpdate', element);
+  render(overrides);
+
+  const keydown = vi.mocked(window.addEventListener).mock.calls
+    .find(([type, , capture]) => type === 'keydown' && capture)?.[1] as EventListener;
+  const press = (code: string, shiftKey = false) => {
+    const event = {
+      code, shiftKey, target: new Target(), getModifierState: () => false,
+      preventDefault: vi.fn(), stopPropagation: vi.fn(),
+    };
+    keydown(event as unknown as KeyboardEvent);
+    element.dispatchEvent(new Event('seeked'));
+    render(overrides);
+    return event.preventDefault.mock.calls.length > 0;
+  };
+  expect(press('ArrowRight')).toBe(true);
+  expect(element.currentTime).toBe(11);
+  expect(press('ArrowLeft')).toBe(true);
+  expect(element.currentTime).toBe(10);
+  expect(press('ArrowRight', true)).toBe(true);
+  expect(element.currentTime).toBe(15);
+  expect(press('ArrowLeft', true)).toBe(true);
+  expect(element.currentTime).toBe(10);
+
+  const store = usePreviewShortcutStore.getState();
+  try {
+    expect(store.setBinding('seekForward', { code: 'KeyK' })).toBeUndefined();
+    expect(press('ArrowRight')).toBe(false);
+    expect(press('KeyK')).toBe(true);
+    expect(element.currentTime).toBe(11);
+  } finally {
+    store.resetAll();
+  }
 });
 
 it.each([true, false])('preselects the recording folder and filename and handles replacement choice %s', async (replace) => {
