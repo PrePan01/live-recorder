@@ -20,10 +20,17 @@ import { failurePrimaryText } from "../error/failureReason";
 import { describeError } from "../error/errorMap";
 import { formatBytes, formatDurationChineseMs, formatTime } from "../format";
 import { IntegrityTag } from "../../components/StatusTags";
-import { RecordingActions, RecordingStatusCell } from "../../pages/History/components/RecordingTableCells";
+import {
+  RecordingActions,
+  RecordingStatusCell,
+} from "../../pages/History/components/RecordingTableCells";
 import { PlatformLogoTag } from "../../components/PlatformLogo";
 import { describeEndReason, isInterruptedEnd } from "./recordingEndReason";
-import { phaseOfUpload, uploadPhaseLabel, uploadPhaseText } from "../upload/uploadProgress";
+import {
+  phaseOfUpload,
+  uploadPhaseLabel,
+  uploadPhaseText,
+} from "../upload/uploadProgress";
 import {
   describeUploadError,
   classifyUploadError,
@@ -147,7 +154,7 @@ export function buildRecordingColumns(
     {
       title: "完整性",
       dataIndex: "integrity",
-      width: 160,
+      width: 70,
       render: (v: Recording["integrity"], r) => {
         const outcome = recordingOutcome(r);
         const label = recordingIntegrityLabel(r);
@@ -213,7 +220,7 @@ export function buildRecordingColumns(
     {
       title: "状态",
       dataIndex: "state",
-      width: 130,
+      width: 70,
       render: (s, r) => {
         const reason = describeEndReason(r.endReason);
         const exporting = s === "processing" && r.progressPercent != null;
@@ -431,16 +438,26 @@ export function buildRecordingColumns(
         <RecordingActions
           playDisabled={r.state !== "completed" || !r.filePath}
           directoryDisabled={!r.filePath}
-          deleteDisabled={!r.filePath || r.state === "recording" || r.state === "reconnecting"}
+          deleteDisabled={
+            !r.filePath || r.state === "recording" || r.state === "reconnecting"
+          }
           onPlay={() => deps.openDanmakuPlayer(r)}
           onOpenDirectory={() =>
             void openDirectory(r.id).catch((e) =>
-              message.error(e instanceof ApiError ? describeError(e.code, e.message, r.platform) : "无法打开目录"),
+              message.error(
+                e instanceof ApiError
+                  ? describeError(e.code, e.message, r.platform)
+                  : "无法打开目录",
+              ),
             )
           }
           onDelete={() =>
             void removeRecording(r.id).catch((e) =>
-              message.error(e instanceof ApiError ? describeError(e.code, e.message, r.platform) : "删除失败"),
+              message.error(
+                e instanceof ApiError
+                  ? describeError(e.code, e.message, r.platform)
+                  : "删除失败",
+              ),
             )
           }
         >
