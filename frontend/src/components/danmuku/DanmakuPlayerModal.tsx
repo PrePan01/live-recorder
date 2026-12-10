@@ -529,6 +529,7 @@ export function DanmakuPlayerModal({
             onPreview={(marker) =>
               playRange(marker.positionSeconds, marker.endPositionSeconds)
             }
+            onExport={(marker) => exports.submit([marker.id])}
             selectingSegments={exports.selecting}
             selectedSegmentIds={exports.selectedSet}
             onSelectSegment={exports.select}

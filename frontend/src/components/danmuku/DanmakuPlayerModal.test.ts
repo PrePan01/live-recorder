@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   message: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
   confirm: vi.fn(),
   markSegment: vi.fn(),
+  submitSegments: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
@@ -59,7 +60,7 @@ vi.mock('../../utils/player/captureVideoFrame', async original => ({
 vi.mock('../DirectoryPicker', () => ({ default: 'directory-picker' }));
 vi.mock('../../utils/timeline/promptRangeExport', () => ({ promptRangeExport: vi.fn() }));
 vi.mock('../../hooks/useSegmentMarking', () => ({ useSegmentMarking: () => ({ start: null, mark: h.markSegment }) }));
-vi.mock('../../hooks/useSegmentExport', () => ({ useSegmentExport: () => ({}) }));
+vi.mock('../../hooks/useSegmentExport', () => ({ useSegmentExport: () => ({ submit: h.submitSegments }) }));
 vi.mock('../../stores/danmakuPrefsStore', () => ({ useDanmakuPrefsStore: () => ({ visible: true, opacity: 1, density: 100, fontScale: 1, speedMultiplier: 1 }) }));
 vi.mock('../SegmentExportActions', () => ({ SegmentExportActions: 'export-actions' }));
 vi.mock('../SegmentMarkActions', () => ({ SegmentMarkActions: 'mark-actions' }));
@@ -127,6 +128,7 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
     markers: tree.find(el => el.type === 'markers')!.props as unknown as {
       onPreview: (marker: { positionSeconds: number; endPositionSeconds: number }) => void;
       onAdjustRange: (marker: RecordingMarker) => void;
+      onExport: (marker: RecordingMarker) => Promise<void>;
     },
     failed: tree.some(el => el.props.role === 'alert'),
     errorText: tree.find(el => el.props.role === 'alert')?.props.children,
@@ -276,6 +278,17 @@ it.each([35, 0])('restores %i%% volume when opening another recording', (percent
   (nextPlayer.video.props.ref as (element: HTMLVideoElement) => void)(nextVideo);
   expect(nextPlayer.volume.value).toBe(percent);
   expect(nextVideo.volume).toBe(percent / 100);
+});
+
+it('submits only the segment exported from the recording history list', async () => {
+  const marker: RecordingMarker = {
+    id: 'segment', recordingId: props.recordingId, text: '片段 1',
+    positionSeconds: 10, endPositionSeconds: 20, createdAt: '', updatedAt: '',
+  };
+
+  await render().markers.onExport(marker);
+
+  expect(h.submitSegments).toHaveBeenCalledExactlyOnceWith([marker.id]);
 });
 
 it('keeps the range open after a failed save and closes it after a successful retry', async () => {
