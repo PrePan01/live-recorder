@@ -12,7 +12,13 @@ import {
 import { fetchRecordingPosition, recordingFileUrl } from "../api/recordings";
 import { FilePlaybackClock } from "../utils/player/filePlaybackClock";
 import { NativePlaybackSeek } from "../utils/player/nativePlaybackSeek";
+import {
+  onRecordingResumePositionRemoved,
+  saveRecordingResumePosition,
+} from "../utils/player/recordingResumePosition";
 import { readPref, writePref } from "../utils/prefStorage";
+
+const RESUME_SAVE_INTERVAL_MS = 5000;
 
 function isVolume(value: unknown): value is number {
   return typeof value === "number" && value >= 0 && value <= 1;
@@ -20,11 +26,20 @@ function isVolume(value: unknown): value is number {
 
 function readRecordingAudio(): { volume: number; muted: boolean } {
   const saved = readPref<unknown>(LOCAL_STORAGE_KEYS.recordingAudio, null);
-  if (saved && typeof saved === "object" && "volume" in saved && "muted" in saved &&
-      isVolume(saved.volume) && typeof saved.muted === "boolean") {
+  if (
+    saved &&
+    typeof saved === "object" &&
+    "volume" in saved &&
+    "muted" in saved &&
+    isVolume(saved.volume) &&
+    typeof saved.muted === "boolean"
+  ) {
     return { volume: saved.volume, muted: saved.muted };
   }
-  const legacyVolume = readPref<unknown>(LOCAL_STORAGE_KEYS.legacyRecordingVolume, 1);
+  const legacyVolume = readPref<unknown>(
+    LOCAL_STORAGE_KEYS.legacyRecordingVolume,
+    1,
+  );
   const volume = isVolume(legacyVolume) ? legacyVolume : 1;
   return { volume, muted: volume === 0 };
 }
@@ -55,7 +70,12 @@ export function useRecordingPlayback({
   const initialSeekApplied = useRef(false);
   const autoplayAttempted = useRef(false);
   const previewEnd = useRef<number | null>(null);
-  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const pendingResumePosition = useRef<number | undefined>(undefined);
+  const resumePositionRemoved = useRef(false);
+  const lastResumeSaveAt = useRef(0);
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(
+    null,
+  );
   const [nativeSeeking, setNativeSeeking] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(initialSecond);
@@ -104,6 +124,29 @@ export function useRecordingPlayback({
   }, []);
   const getVideo = useCallback(() => videoRef.current, []);
   const hasInitialPosition = useCallback(() => initialSeekApplied.current, []);
+  const flushResumePosition = useCallback(() => {
+    const second = pendingResumePosition.current;
+    if (second === undefined || resumePositionRemoved.current) return;
+    saveRecordingResumePosition(recordingId, second);
+    pendingResumePosition.current = undefined;
+    lastResumeSaveAt.current = Date.now();
+  }, [recordingId]);
+
+  useEffect(() => {
+    resumePositionRemoved.current = false;
+    const unsubscribe = onRecordingResumePositionRemoved((removedId) => {
+      if (removedId === undefined || removedId === recordingId) {
+        resumePositionRemoved.current = true;
+        pendingResumePosition.current = undefined;
+      }
+    });
+    window.addEventListener("pagehide", flushResumePosition);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("pagehide", flushResumePosition);
+      flushResumePosition();
+    };
+  }, [flushResumePosition, recordingId]);
 
   useEffect(() => {
     playbackPrefs.current.rate = rate;
@@ -128,7 +171,9 @@ export function useRecordingPlayback({
     const controller = new AbortController();
     const finish = (error: "missing" | "generic") => {
       if (!controller.signal.aborted) {
-        setPlaybackError((current) => current === "checking" ? error : current);
+        setPlaybackError((current) =>
+          current === "checking" ? error : current,
+        );
       }
     };
     void fetch(fileUrl, {
@@ -136,7 +181,9 @@ export function useRecordingPlayback({
       cache: "no-store",
       signal: controller.signal,
     })
-      .then((response) => finish(response.status === 404 ? "missing" : "generic"))
+      .then((response) =>
+        finish(response.status === 404 ? "missing" : "generic"),
+      )
       .catch(() => finish("generic"));
     return () => controller.abort();
   }, [fileUrl, playbackError]);
@@ -155,7 +202,8 @@ export function useRecordingPlayback({
   const acceptsMediaEvent = useCallback(
     (video: HTMLVideoElement) =>
       video === videoRef.current &&
-      (!compatiblePlayback || fileClock.current.isCurrent(video, playbackGeneration)),
+      (!compatiblePlayback ||
+        fileClock.current.isCurrent(video, playbackGeneration)),
     [compatiblePlayback, playbackGeneration],
   );
 
@@ -164,7 +212,11 @@ export function useRecordingPlayback({
     const controller = new AbortController();
     void fetchRecordingPosition(recordingId, 0, controller.signal)
       .then(({ durationSeconds }) => {
-        if (!controller.signal.aborted && Number.isFinite(durationSeconds) && durationSeconds > 0)
+        if (
+          !controller.signal.aborted &&
+          Number.isFinite(durationSeconds) &&
+          durationSeconds > 0
+        )
           setDuration(durationSeconds);
       })
       .catch(() => {
@@ -176,11 +228,18 @@ export function useRecordingPlayback({
 
   useEffect(() => {
     if (isNative || !videoElement || videoElement !== videoRef.current) return;
-    if (compatiblePlayback && !fileClock.current.attach(videoElement, playbackGeneration))
+    if (
+      compatiblePlayback &&
+      !fileClock.current.attach(videoElement, playbackGeneration)
+    )
       return;
     let disposed = false;
     const player = mpegts.createPlayer(
-      { type: extension?.endsWith(".ts") ? "mpegts" : "flv", url: fileUrl, isLive: false },
+      {
+        type: extension?.endsWith(".ts") ? "mpegts" : "flv",
+        url: fileUrl,
+        isLive: false,
+      },
       { enableStashBuffer: false, accurateSeek: true },
     );
     player.attachMediaElement(videoElement);
@@ -203,12 +262,35 @@ export function useRecordingPlayback({
     reportPlaybackError,
   ]);
 
-  const seekTo = (second: number, mediaDuration = duration, play?: boolean) => {
+  const seekTo = (
+    second: number,
+    {
+      mediaDuration = duration,
+      play,
+      remember = true,
+    }: {
+      mediaDuration?: number;
+      play?: boolean;
+      remember?: boolean;
+    } = {},
+  ) => {
     const video = videoRef.current;
-    if (!video || failed || !Number.isFinite(second) ||
-        !Number.isFinite(mediaDuration) || mediaDuration <= 0) return;
+    if (
+      !video ||
+      failed ||
+      !Number.isFinite(second) ||
+      !Number.isFinite(mediaDuration) ||
+      mediaDuration <= 0
+    )
+      return;
 
     const target = Math.max(0, Math.min(mediaDuration, second));
+    if (remember) {
+      // A queued seek may never reach the media element if the window closes.
+      initialSeekApplied.current = true;
+      pendingResumePosition.current = target;
+      flushResumePosition();
+    }
     setCurrent(target);
     if (isNative) {
       // Reset consumers once per burst and publish the actual final position.
@@ -243,9 +325,10 @@ export function useRecordingPlayback({
     seekTo(second);
   };
   const playRange = (start: number, end?: number | null) => {
-    seekTo(start, duration, true);
+    seekTo(start, { play: true });
     previewEnd.current = end ?? null;
-    if (!compatiblePlayback) void videoRef.current?.play().catch(() => undefined);
+    if (!compatiblePlayback)
+      void videoRef.current?.play().catch(() => undefined);
   };
   const togglePlay = () => {
     const video = videoRef.current;
@@ -255,7 +338,7 @@ export function useRecordingPlayback({
       return;
     }
     if (video.ended || (duration > 0 && (readPosition() ?? 0) >= duration)) {
-      seekTo(0, duration, true);
+      seekTo(0, { play: true });
       if (compatiblePlayback) return;
     }
     void video.play().catch(() => undefined);
@@ -270,10 +353,12 @@ export function useRecordingPlayback({
     setDuration(video.duration);
     if (!initialSeekApplied.current) {
       initialSeekApplied.current = true;
-      seekTo(initialSecond, video.duration);
+      seekTo(initialSecond, { mediaDuration: video.duration, remember: false });
     }
   };
-  const onDurationChange: ReactEventHandler<HTMLVideoElement> = ({ currentTarget }) => {
+  const onDurationChange: ReactEventHandler<HTMLVideoElement> = ({
+    currentTarget,
+  }) => {
     if (acceptsMediaEvent(currentTarget)) updateDuration(currentTarget);
   };
   const presentFrame = (video: HTMLVideoElement) => {
@@ -313,13 +398,17 @@ export function useRecordingPlayback({
       const second = readPosition();
       if (second == null) return;
       const end = previewEnd.current;
+      const position = end == null ? second : Math.min(second, end);
       if (end != null && second >= end) {
         video.pause();
         video.currentTime = Math.max(0, video.currentTime - (second - end));
-        setCurrent(end);
         previewEnd.current = null;
-      } else {
-        setCurrent(second);
+      }
+      setCurrent(position);
+      if (initialSeekApplied.current && !failed) {
+        pendingResumePosition.current = position;
+        if (Date.now() - lastResumeSaveAt.current >= RESUME_SAVE_INTERVAL_MS)
+          flushResumePosition();
       }
     },
     onLoadedData: ({ currentTarget }) => {
@@ -375,6 +464,7 @@ export function useRecordingPlayback({
     getVideo,
     hasInitialPosition,
     readPosition,
+    flushResumePosition,
     seek,
     playRange,
     togglePlay,

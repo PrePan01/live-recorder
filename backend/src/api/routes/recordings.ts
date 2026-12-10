@@ -296,6 +296,16 @@ export function registerRecordingRoutes(
     return reply.send(services.recordings.listGroups(q.groupBy, query));
   });
 
+  app.get("/api/v1/recordings/check-missing", async (req, reply) => {
+    const { id } = req.query as { id?: string | string[] };
+    const ids = id === undefined ? [] : Array.isArray(id) ? id : [id];
+    if (ids.length > 100 || ids.some((value) => !value)) {
+      throw new AppError("CONFIG_INVALID", "id 必须为不超过 100 项的录像 ID 列表");
+    }
+    reply.header("Cache-Control", "no-store");
+    return reply.send({ missingIds: services.recordings.missingIds([...new Set(ids)]) });
+  });
+
   app.get("/api/v1/recordings", async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
     const query = parseRecordingListQuery(q, reply);

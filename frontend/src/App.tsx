@@ -18,6 +18,7 @@ import {
 } from "./stores/bootStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { recordRecentErrorAction } from "./utils/error/errorDiagnostics";
+import { reconcileRecordingResumePositions } from "./utils/player/reconcileRecordingResumePositions";
 import RecordingCompleteNotice from "./components/RecordingCompleteNotice";
 import OpenList2faModal from "./components/OpenList2faModal";
 import GlobalErrorNotice from "./components/GlobalErrorNotice";
@@ -96,7 +97,7 @@ export default function App() {
             .closest(".ant-form-item")
             ?.querySelector(".ant-form-item-label label")
             ?.textContent?.trim();
-          const name = own || (fiLabel || null);
+          const name = own || fiLabel || null;
           if (name) el.setAttribute("aria-label", name);
         });
     };
@@ -116,6 +117,18 @@ export default function App() {
     if (bootState !== "ready" || settings) return;
     void loadSettings();
   }, [bootState, loadSettings, settings]);
+
+  useEffect(() => {
+    if (bootState !== "ready") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void reconcileRecordingResumePositions(controller.signal).catch(() => {});
+    }, 10_000);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [bootState]);
 
   useEffect(() => {
     if (bootState !== "ready" || !bridge.isDesktop || !settings) return;

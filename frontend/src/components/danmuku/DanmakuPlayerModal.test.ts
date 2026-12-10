@@ -76,6 +76,7 @@ import { DanmakuExportButton } from './DanmakuExportButton';
 import { createRecordingMarker, fetchRecordingMarkers, fetchRecordingPosition, updateRecordingMarker } from '../../api/recordings';
 import { saveRecordingScreenshot } from '../../api/screenshots';
 import { captureVideoFrame } from '../../utils/player/captureVideoFrame';
+import { readRecordingResumePosition, removeRecordingResumePosition } from '../../utils/player/recordingResumePosition';
 import { fetchDanmakuWindow } from '../../api/danmakuWindow';
 import { exportDanmaku } from '../../api/danmaku';
 import { ApiError } from '../../types/error';
@@ -98,6 +99,7 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
   h.effects.splice(0).forEach(effect => effect());
   return {
     video: tree.find(el => el.type === 'video')!,
+    close: header.find(el => el.props['aria-label'] === '关闭录像回放')!.props.onClick as () => void,
     mute: tree.find(el => el.type === 'button' && typeof el.props['aria-pressed'] === 'boolean' &&
       (el.props['aria-label'] === '静音' || el.props['aria-label'] === '取消静音'))!.props as unknown as {
       'aria-pressed': boolean;
@@ -156,6 +158,82 @@ function unmount() {
   for (const slot of h.slots) (slot as { cleanup?: () => void } | undefined)?.cleanup?.();
   h.slots = [];
 }
+
+describe('recording resume', () => {
+  beforeEach(() => {
+    const storage = new Map<string, string>();
+    Object.assign(window, { localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    } });
+  });
+
+  it('restores the last committed native seek even if it was queued when the player closed', () => {
+    const overrides = { platform: 'bilibili', filePath: 'recording.mp4' };
+    const element = video();
+    const tree = render(overrides);
+    (tree.video.props.ref as (element: HTMLVideoElement) => void)(element);
+    const attached = render(overrides);
+    event(attached, 'onLoadedMetadata', element);
+    element.dispatchEvent(new Event('seeked'));
+    render(overrides).track.onSeekCommit(4);
+    render(overrides).track.onSeekCommit(16);
+    expect(element.currentTime).toBe(4);
+    event(attached, 'onTimeUpdate', element);
+    tree.close();
+    (tree.video.props.ref as (element: null) => void)(null);
+    unmount();
+
+    const reopenedVideo = video();
+    const reopened = render(overrides);
+    (reopened.video.props.ref as (element: HTMLVideoElement) => void)(reopenedVideo);
+    event(render(overrides), 'onLoadedMetadata', reopenedVideo);
+    expect(reopenedVideo.currentTime).toBe(16);
+  });
+
+  it('saves subsequent playback on close and gives explicit markers precedence over it', () => {
+    const element = video();
+    const tree = mount(render(), element);
+    event(tree, 'onCanPlay', element);
+    event(tree, 'onTimeUpdate', element);
+    element.currentTime = 14.5;
+    event(tree, 'onTimeUpdate', element);
+    tree.close();
+    expect(props.onClose).toHaveBeenCalledOnce();
+    unmount();
+
+    expect(render().track.previewSecond).toBe(13.5);
+    unmount();
+    expect(render({ recordingId: 'other' }).track.previewSecond).toBe(0);
+    for (const initialSecond of [0, 5]) {
+      unmount();
+      expect(render({ initialSecond }).track.previewSecond).toBe(initialSecond);
+    }
+    unmount();
+    expect(render().track.previewSecond).toBe(13.5);
+  });
+
+  it('does not recreate deleted progress while the player is still open', () => {
+    const element = video();
+    const tree = mount(render(), element);
+    event(tree, 'onCanPlay', element);
+    element.currentTime = 12;
+    event(tree, 'onTimeUpdate', element);
+    expect(readRecordingResumePosition(props.recordingId)).toBe(11);
+    element.currentTime = 14;
+    event(tree, 'onTimeUpdate', element);
+
+    removeRecordingResumePosition(props.recordingId);
+    element.currentTime = 16;
+    event(tree, 'onTimeUpdate', element);
+    tree.track.onSeekCommit(70);
+    tree.close();
+    unmount();
+
+    expect(readRecordingResumePosition(props.recordingId)).toBe(0);
+  });
+});
 
 it('persists mute button clicks across reopen and keeps the previous volume', () => {
   const storage = new Map([['live-recorder.recording-volume', '0.35']]);

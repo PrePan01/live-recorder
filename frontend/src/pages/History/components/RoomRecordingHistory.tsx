@@ -84,7 +84,7 @@ export default function RoomRecordingHistory({
   const danmakuRoom = danmakuRec
     ? rooms.find((room) => room.id === danmakuRec.roomId)
     : undefined;
-  const [danmakuAt, setDanmakuAt] = useState(0);
+  const [danmakuAt, setDanmakuAt] = useState<number>();
   const [renameValue, setRenameValue] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
   const [pipelineRec, setPipelineRec] = useState<Recording | null>();
@@ -269,7 +269,7 @@ export default function RoomRecordingHistory({
         retryUploadFor,
         openDanmakuPlayer: (r, at) => {
           setDanmakuRec(r);
-          setDanmakuAt(at ?? 0);
+          setDanmakuAt(at);
         },
       }),
     [

@@ -1677,6 +1677,31 @@ describe("REST contract v1.1 (fake stack)", () => {
     await app.close();
   });
 
+  it("reports only missing recording rows when checking resume positions", async () => {
+    const services = newServices();
+    const { app } = buildApp(services);
+    try {
+      const room = services.rooms.create({
+        platform: "bilibili", url: "https://live.bilibili.com/1", displayName: "resume",
+      });
+      const recording = services.recordings.create({
+        roomId: room.id, roomName: room.displayName, platform: "bilibili",
+        streamSessionId: null, streamTitle: "resume",
+      });
+      services.recordings.update(recording.id, { state: "completed", filePath: "/missing.flv" });
+      const resp = await app.inject({
+        method: "GET",
+        url: `/api/v1/recordings/check-missing?id=${recording.id}&id=rec_none&id=rec_none`,
+        headers: { host: "127.0.0.1:43120" },
+      });
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers["cache-control"]).toBe("no-store");
+      expect(resp.json()).toEqual({ missingIds: ["rec_none"] });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("batch-delete recordings with partial success, CSV export, room stats (#67/#69/#70)", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "lr-v4-"));
     const services = newServices();

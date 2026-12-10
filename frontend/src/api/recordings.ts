@@ -169,6 +169,19 @@ export interface BatchDeleteResult {
   failed: Array<{ id: string; reason: string }>;
 }
 
+export async function checkMissingRecordings(
+  ids: string[],
+  signal: AbortSignal,
+): Promise<string[]> {
+  const params = new URLSearchParams();
+  for (const id of ids) params.append("id", id);
+  const { data } = await http.get<{ missingIds: string[] }>(
+    "/recordings/check-missing", { params, signal },
+  );
+  if (!Array.isArray(data?.missingIds)) throw new Error("录像核对响应格式无效");
+  return data.missingIds;
+}
+
 export async function batchDeleteRecordings(
   ids: string[],
 ): Promise<BatchDeleteResult> {

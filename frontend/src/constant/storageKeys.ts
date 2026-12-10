@@ -7,6 +7,8 @@ export const LOCAL_STORAGE_KEYS = {
   wall: "lr-wall-store",
   wallMirrorDebug: "lr-wall-mirror-debug",
   recordingAudio: "live-recorder.recording-audio",
+  recordingResumePosition: "live-recorder.recording-resume-position",
+  recordingResumeCheckedAt: "live-recorder.recording-resume-checked-at",
   legacyRecordingVolume: "live-recorder.recording-volume",
   previewAudio: "live-recorder.preview-audio",
   previewLandscapeWidth: "lr-preview-landscape-width",

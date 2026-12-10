@@ -37,6 +37,7 @@ import { fetchRecordingGaps } from "../../api/recordings";
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
 import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
+import { readRecordingResumePosition } from "../../utils/player/recordingResumePosition";
 
 const replayKeyboardActive = () =>
   topModalDialog()?.classList.contains("lr-danmaku-player-modal") ?? false;
@@ -68,10 +69,13 @@ export function DanmakuPlayerModal({
   filePath,
   hasDanmaku = false,
   savesDanmaku = false,
-  initialSecond = 0,
+  initialSecond: requestedSecond,
   onClose,
 }: DanmakuPlayerModalProps) {
   const { message } = App.useApp();
+  const [initialSecond] = useState(
+    () => requestedSecond ?? readRecordingResumePosition(recordingId),
+  );
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadedWindowRef = useRef({ from: -1, to: -1 });
@@ -157,6 +161,7 @@ export function DanmakuPlayerModal({
     getVideo,
     hasInitialPosition,
     readPosition,
+    flushResumePosition,
     seek,
     playRange,
     togglePlay,
@@ -276,6 +281,10 @@ export function DanmakuPlayerModal({
     return () => window.removeEventListener("keydown", keydown);
   }, [quickAddLabel, markSegment, failed, duration]);
   const seekDisabled = failed || duration <= 0;
+  const close = () => {
+    flushResumePosition();
+    onClose();
+  };
   const danmakuListVisibility = useDanmakuListVisibility(
     hasDanmaku || savesDanmaku ? recordingId : undefined,
   );
@@ -306,13 +315,13 @@ export function DanmakuPlayerModal({
               size="small"
               icon={<CloseOutlined />}
               aria-label="关闭录像回放"
-              onClick={onClose}
+              onClick={close}
             />
           </div>
         </div>
       }
       footer={false}
-      onCancel={onClose}
+      onCancel={close}
     >
       <div className="lr-danmaku-player__video">
         {playbackError === "missing" || playbackError === "generic" ? (

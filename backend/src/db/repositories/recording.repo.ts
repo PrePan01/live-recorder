@@ -200,6 +200,14 @@ export class RecordingRepository {
     return row ? rowToRecording(row) : null;
   }
 
+  missingIds(ids: readonly string[]): string[] {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = this.db.prepare(`SELECT id FROM recordings WHERE id IN (${placeholders})`).all(...ids) as { id: string }[];
+    const existing = new Set(rows.map(({ id }) => id));
+    return ids.filter((id) => !existing.has(id));
+  }
+
   list(query: RecordingListQuery = {}): { items: Recording[]; total: number; page: number; pageSize: number } {
     const page = Math.max(1, query.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 20));

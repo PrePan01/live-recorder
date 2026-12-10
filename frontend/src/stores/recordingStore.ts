@@ -11,6 +11,7 @@ import type {
   RecordingQuery,
   UploadSnapshot,
 } from "../types/recording";
+import { removeRecordingResumePosition } from "../utils/player/recordingResumePosition";
 import { recordingHistoryPages } from "./historyPages";
 
 function normalizeRecording(rec: Recording): Recording {
@@ -48,6 +49,7 @@ function removeHistoryRows(
 }
 
 function removeCachedRecordings(ids: Set<string>) {
+  for (const id of ids) removeRecordingResumePosition(id);
   recordingHistoryPages.patch((page) => {
     const next = removeHistoryRows(page, ids);
     return next.items.length === page.items.length ? page : { ...page, ...next };
