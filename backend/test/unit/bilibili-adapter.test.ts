@@ -124,6 +124,9 @@ describe("BilibiliAdapter", () => {
     expect(first.url).toBe(
       "https://primary.example.com/live-bvc/123.flv?token=fresh-primary",
     );
+    expect(first.alternateUrls).toEqual([
+      "https://backup.example.com/live-bvc/123.flv?token=fresh-backup",
+    ]);
     const recovered = await adapter.resolveRecordingSource(
       room,
       "original",
@@ -170,6 +173,7 @@ describe("BilibiliAdapter", () => {
       status: "live",
       stream: { url: primary + "/live-bvc/123.flv?token=new-primary" },
     });
+    if (result.status === "live") expect(result.stream.alternateUrls).toBeUndefined();
   });
 
   it("requests the lower native tier for 540p and reports the actual fallback", async () => {

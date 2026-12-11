@@ -1,41 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker, useLocation, useNavigate } from "react-router-dom";
-import {
-  App,
-  Alert,
-  Button,
-  Input,
-  Popconfirm,
-  Popover,
-  Space,
-  Typography,
-} from "antd";
-import {
-  DownloadOutlined,
-  UploadOutlined,
-  SearchOutlined,
-  GlobalOutlined,
-  BugOutlined,
-} from "@ant-design/icons";
+import { App, Alert, Button, Input, Typography } from "antd";
+import { SearchOutlined } from "@ant-design/icons";
 import { useAlertStore } from "../../stores/alertStore";
 import { useRoomStore } from "../../stores/roomStore";
 import { useServiceStore } from "../../stores/serviceStore";
-import { useTagStore } from "../../stores/tagStore";
-import { bridge } from "../../stores/bootStore";
-import {
-  exportConfig,
-  exportConfigToFile,
-  importConfig,
-} from "../../api/config";
-import {
-  downloadDiagnostics,
-  exportDiagnosticsToFile,
-} from "../../api/diagnostics";
 import { fetchSelfCheck, type SelfCheckItem } from "../../api/service";
 import { describeError } from "../../utils/error/errorMap";
 import { ApiError } from "../../types/error";
 import { formatBytes } from "../../utils/format";
-import { recentErrorDiagnostics } from "../../utils/error/errorDiagnostics";
 import { useSettingsModelContext } from "./model/SettingsContext";
 import { SettingsProvider } from "./model/SettingsProvider";
 import {
@@ -65,15 +38,11 @@ import SelfDiagnosticsCard from "./components/SelfDiagnosticsCard";
 import AlertsCard from "./components/AlertsCard";
 import { RecordingCachePanel } from "./components/RecordingCachePanel";
 import { ShortcutsPanel } from "./components/ShortcutsPanel";
+import SettingsFooter from "./components/SettingsFooter";
+import SettingsConfigImportExport from "./components/SettingsConfigImportExport";
+import { useConfigExport } from "./hooks/useConfigExport";
 import { previewShortcutDefinitions } from "../../constant/previewShortcutConstants";
 
-function openExternalUrl(url: string) {
-  if (bridge.isDesktop)
-    void bridge
-      .openPath(url)
-      .catch(() => window.open(url, "_blank", "noopener,noreferrer"));
-  else window.open(url, "_blank", "noopener,noreferrer");
-}
 export default function SettingsPage() {
   return (
     <SettingsProvider>
@@ -92,13 +61,8 @@ function SettingsContent() {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<string>("appearance");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
-  const [diagnosticsPopoverOpen, setDiagnosticsPopoverOpen] = useState(false);
   const [checks, setChecks] = useState<SelfCheckItem[] | null>(null);
   const [checking, setChecking] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const prepareLeave = async (): Promise<boolean> => {
     if (await model.flush()) return true;
@@ -117,10 +81,10 @@ function SettingsContent() {
       }),
     );
   };
+  const { exporting, onExport } = useConfigExport(prepareLeave);
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      currentLocation.pathname !== nextLocation.pathname &&
-      hasUnsaved(),
+      currentLocation.pathname !== nextLocation.pathname && hasUnsaved(),
   );
   const resolvingBlock = useRef(false);
   useEffect(() => {
@@ -232,121 +196,37 @@ function SettingsContent() {
     }
   };
 
-  /** 无系统“另存为”窗口可用时的兜底：走浏览器下载。 */
-  const downloadConfig = async () => {
-    const config = await exportConfig();
-    const blob = new Blob([JSON.stringify({ config }, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `live-recorder-config-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    message.success("配置已导出");
-  };
-
-  const onExport = async () => {
-    if (!(await prepareLeave())) return;
-    setExporting(true);
-    try {
-      const result = await exportConfigToFile();
-      if (result.saved) {
-        message.success(`配置已导出到 ${result.path}`);
-      } else if (result.reason === "no-dialog") {
-        await downloadConfig();
-      }
-    } catch (e) {
-      message.error(
-        e instanceof ApiError ? describeError(e.code, e.message) : "导出失败",
-      );
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const onExportDiagnostics = async (includeRooms: boolean) => {
-    setDiagnosticsPopoverOpen(false);
-    setExportingDiagnostics(true);
-    try {
-      const frontendDiagnostics = recentErrorDiagnostics();
-      const result = await exportDiagnosticsToFile(
-        frontendDiagnostics,
-        includeRooms,
-      );
-      if (result.saved) {
-        message.success(`诊断日志已导出到 ${result.path}`);
-      } else if (result.reason === "no-dialog") {
-        await downloadDiagnostics(frontendDiagnostics, includeRooms);
-        message.success("诊断日志已下载");
-      }
-    } catch (e) {
-      message.error(
-        e instanceof ApiError
-          ? describeError(e.code, e.message)
-          : "诊断日志导出失败",
-      );
-    } finally {
-      setExportingDiagnostics(false);
-    }
-  };
-
-  const onImportFile = async (file: File) => {
-    if (!(await prepareLeave())) {
-      if (fileRef.current) fileRef.current.value = "";
-      return;
-    }
-    setImporting(true);
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as { config?: unknown };
-      if (!parsed.config) throw new Error("bad format");
-      const result = await importConfig(parsed.config as never);
-      const parts = [
-        `设置${result.appliedSettings ? "已应用" : "未变更"}`,
-        `房间新增 ${result.importedRooms} 个、跳过 ${result.skippedRooms} 个`,
-        `告警 ${result.importedAlerts} 条`,
-      ];
-      if (result.prediction) {
-        const { matchedRooms, skippedRooms, events, forecasts } =
-          result.prediction;
-        parts.push(
-          `开播预测：${matchedRooms} 个直播间、开播记录 ${events} 条、预测记录 ${forecasts} 条` +
-            (skippedRooms > 0
-              ? `（${skippedRooms} 个直播间未匹配已跳过）`
-              : ""),
-        );
-      }
-      if (result.recordings) {
-        parts.push(`录制历史 ${result.recordings.recordings} 条`);
-      }
-      message.success(`导入完成：${parts.join("，")}`);
-      await Promise.all([
-        model.reload(),
-        useRoomStore.getState().fetchRooms(true),
-        useTagStore.getState().load(),
-      ]);
-    } catch (e) {
-      message.error(
-        e instanceof ApiError
-          ? describeError(e.code, e.message)
-          : "导入失败：文件格式或内容非法",
-      );
-    } finally {
-      setImporting(false);
-      if (fileRef.current) fileRef.current.value = "";
-    }
-  };
-
   const shortcutQuery = query.trim().toLowerCase();
-  const shortcutResults = shortcutQuery ? previewShortcutDefinitions
-    .filter(({ label }) => `${label} 快捷键 直播预览`.includes(shortcutQuery))
-    .map(({ id, label }) => ({ id: `shortcut-${id}`, label, section: "shortcuts" })) : [];
-  const cacheResults = shortcutQuery && "缓存管理 录像数据文件 录制文件 清理 磁盘空间".includes(shortcutQuery)
-    ? [{ id: "cache-management", label: "缓存管理", section: "cache-management" }] : [];
-  const results = [...searchSettings(query, false, () => false), ...shortcutResults, ...cacheResults];
-  const cacheDirectory = String(model.models.settings?.recordingDirectory ?? "");
+  const shortcutResults = shortcutQuery
+    ? previewShortcutDefinitions
+        .filter(({ label }) =>
+          `${label} 快捷键 直播预览`.includes(shortcutQuery),
+        )
+        .map(({ id, label }) => ({
+          id: `shortcut-${id}`,
+          label,
+          section: "shortcuts",
+        }))
+    : [];
+  const cacheResults =
+    shortcutQuery &&
+    "缓存管理 录像数据文件 录制文件 清理 磁盘空间".includes(shortcutQuery)
+      ? [
+          {
+            id: "cache-management",
+            label: "缓存管理",
+            section: "cache-management",
+          },
+        ]
+      : [];
+  const results = [
+    ...searchSettings(query, false, () => false),
+    ...shortcutResults,
+    ...cacheResults,
+  ];
+  const cacheDirectory = String(
+    model.models.settings?.recordingDirectory ?? "",
+  );
   const panels = {
     appearance: <AppearancePanel />,
     shortcuts: <ShortcutsPanel />,
@@ -355,6 +235,8 @@ function SettingsContent() {
     files: (
       <>
         <DirectoryRow id="recording-directory" />
+        <OrdinaryRow id="recording-platform-subfolder" />
+        <OrdinaryRow id="recording-room-subfolder" />
         <NamingPanel />
       </>
     ),
@@ -389,26 +271,11 @@ function SettingsContent() {
             设置
           </Typography.Title>
         </div>
-        <Space className="lr-page-actions" wrap>
-          <Button
-            size="small"
-            icon={<DownloadOutlined />}
-            loading={exporting}
-            onClick={() => void onExport()}
-          >
-            导出配置
-          </Button>
-          <Popconfirm
-            title="导入将应用备份中的设置并合并数据，当前设置可能被覆盖"
-            okText="选择文件"
-            cancelText="取消"
-            onConfirm={() => fileRef.current?.click()}
-          >
-            <Button size="small" icon={<UploadOutlined />} loading={importing}>
-              导入配置
-            </Button>
-          </Popconfirm>
-        </Space>
+        <SettingsConfigImportExport
+          prepareLeave={prepareLeave}
+          onExport={onExport}
+          exporting={exporting}
+        />
       </div>
       <div className="lr-settings-toolbar">
         <Input
@@ -426,7 +293,9 @@ function SettingsContent() {
         .map(([domain, error]) => (
           <Alert
             key={domain}
-            className={domain === "openlist" ? "lr-upload-warning-alert" : undefined}
+            className={
+              domain === "openlist" ? "lr-upload-warning-alert" : undefined
+            }
             type="error"
             showIcon
             title={error}
@@ -512,77 +381,7 @@ function SettingsContent() {
           ))}
         </div>
       </div>
-      <footer className="lr-settings-footer" aria-label="相关链接">
-        <Space size={16} wrap>
-          <Typography.Link
-            onClick={() => openExternalUrl("https://live-rec.bspartner.top/")}
-          >
-            <GlobalOutlined /> 官网
-          </Typography.Link>
-          <Space className="lr-settings-support-links" size={4}>
-            <BugOutlined />
-            <Typography.Link
-              onClick={() =>
-                openExternalUrl(
-                  "https://github.com/PrePan01/live-recorder/issues",
-                )
-              }
-            >
-              提交 Issue
-            </Typography.Link>
-            <Typography.Text>|</Typography.Text>
-            <Popover
-              open={diagnosticsPopoverOpen}
-              onOpenChange={(open) => {
-                if (!exportingDiagnostics) setDiagnosticsPopoverOpen(open);
-              }}
-              title="是否导出包含直播间信息的日志？"
-              content={
-                <div style={{ width: 240 }}>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                      gap: 8,
-                    }}
-                  >
-                    <Button
-                      block
-                      size="small"
-                      type="primary"
-                      onClick={() => void onExportDiagnostics(true)}
-                    >
-                      是
-                    </Button>
-                    <Button
-                      block
-                      size="small"
-                      onClick={() => void onExportDiagnostics(false)}
-                    >
-                      否
-                    </Button>
-                  </div>
-                </div>
-              }
-              trigger="click"
-            >
-              <Typography.Link disabled={exportingDiagnostics}>
-                {exportingDiagnostics ? "正在导出…" : "导出诊断日志"}
-              </Typography.Link>
-            </Popover>
-          </Space>
-        </Space>
-      </footer>
-      <input
-        ref={fileRef}
-        type="file"
-        accept="application/json,.json"
-        hidden
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void onImportFile(file);
-        }}
-      />
+      <SettingsFooter />
     </div>
   );
 }

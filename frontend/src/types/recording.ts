@@ -121,21 +121,39 @@ export interface Recording {
   highlightConfirmationFileName?: string | null;
 }
 
-export interface RecordingQuery {
+export interface RecordingFilters {
   title?: string;
-  page?: number;
-  pageSize?: number;
   roomId?: string;
   sessionId?: string;
   state?: RecordingState;
-  groupBy?: string;
   dateFrom?: string;
   dateTo?: string;
 }
 
-export interface PagedRecordings {
-  items: Recording[];
+export interface RecordingQuery extends RecordingFilters {
+  page?: number;
+  pageSize?: number;
+  groupBy?: string;
+  recordingId?: string;
+}
+
+export type RecordingGroupBy = "room" | "session";
+
+export interface RecordingGroup {
+  roomId: string;
+  roomName: string;
+  sessionId: string | null;
+  recordingId: string | null;
+  streamTitle: string;
+  startedAt: string;
+  count: number;
+}
+
+export interface RecordingPage<T = Recording> {
+  items: T[];
   total: number;
   page: number;
   pageSize: number;
 }
+
+export type PagedRecordings = RecordingPage;

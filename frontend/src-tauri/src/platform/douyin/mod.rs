@@ -133,13 +133,7 @@ fn request(
     let script = format!(
         r#"(() => {{
         if (location.origin !== 'https://live.douyin.com' || location.pathname !== {path} || !window.__lrDouyinPage) return null;
-        if (window.__lrDouyinPage.response) return window.__lrDouyinPage.response;
-        if (document.readyState === 'loading') return null;
-        const html = Array.from(document.scripts)
-            .map(script => script.text)
-            .filter(text => text.includes('self.__pace_f.push') && text.includes('roomStore'))
-            .map(text => '<script>' + text + '</script>').join('');
-        return html && new TextEncoder().encode(html).length <= 1048576 ? html : null;
+        return window.__lrDouyinPage.snapshot();
     }})()"#
     );
     let result = read_room(&view, script, task);

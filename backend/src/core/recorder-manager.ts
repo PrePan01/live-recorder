@@ -1,6 +1,6 @@
 // 协调录制启动和停止，对外提供统一入口，具体工作交给各录制模块。
 import { statSync } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, open, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   resolveRoomPolicy,
@@ -40,6 +40,7 @@ import { RecordingSessions } from "./recorder/session-controller.js";
 import type {
   ActiveSession,
   PreviewSink,
+  RecordingStartupSettings,
   SharedPreviewRecording,
 } from "./recorder/types.js";
 import { fileCreateError, writeFailure } from "./recording-failure.js";
@@ -311,12 +312,13 @@ export class RecorderManager {
   private settingsForRecording(
     room: Room,
     session?: ActiveSession,
-  ): AppSettings {
+  ): RecordingStartupSettings {
     const settings = this.settings();
     const currentRoom = this.services.rooms.get(room.id) ?? room;
     return {
       ...settings,
       quality: session?.expectedQuality ?? roomQuality(currentRoom, settings),
+      roomRecordingDirectory: currentRoom.recordingDirectory ?? null,
     };
   }
   isRoomActive(roomId: string): boolean {
@@ -592,7 +594,7 @@ export class RecorderManager {
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
     actualQuality: string,
-    settings: AppSettings,
+    settings: RecordingStartupSettings,
     origin: import("../types/index.js").RecordingOrigin,
     startupTrace?: PerformanceTrace,
   ): Promise<boolean> {
@@ -608,7 +610,7 @@ export class RecorderManager {
   private startRecordingFromExistingPreview(
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
-    settings: AppSettings,
+    settings: RecordingStartupSettings,
     origin: import("../types/index.js").RecordingOrigin,
     startupTrace?: PerformanceTrace,
   ): Promise<boolean> {
@@ -622,10 +624,56 @@ export class RecorderManager {
   }
 
   private async createRecordingFile(
-    filePath: string,
-    roomId: string,
-    unique = false,
+    room: Room,
+    settings: RecordingStartupSettings,
+    quality: string,
+    streamTitle: string | null | undefined,
   ): Promise<string> {
+    const startedAt = this.services.clock.iso();
+    const defaultDirectory = settings.recordingDirectory;
+    const customDirectory = settings.roomRecordingDirectory;
+    const unique = room.platform === "youtube" ||
+      settings.namingRule?.includes(ROOM_TITLE_VARIABLE) ||
+      settings.recordingPlatformSubfolder === false ||
+      settings.recordingRoomSubfolder === false;
+    const targetFor = (directory: string) => recordingFilePath(
+      directory,
+      room.platform,
+      room.displayName || room.id,
+      startedAt,
+      settings.recordingFormat,
+      settings.namingRule,
+      quality,
+      room.id,
+      streamTitle,
+      settings,
+    );
+
+    if (customDirectory && customDirectory !== defaultDirectory) {
+      try {
+        // A detached volume must not be recreated as a folder on the system disk.
+        if ((await stat(customDirectory)).isDirectory()) {
+          return await reserveRecordingPath(targetFor(customDirectory));
+        }
+      } catch {
+        // The actual file reservation also catches permission and space errors.
+      }
+      let fallback: string;
+      await this.inspectRecordingDisk(settings, defaultDirectory, room);
+      try {
+        fallback = await reserveRecordingPath(targetFor(defaultDirectory));
+      } catch (error) {
+        throw fileCreateError(error, room.id);
+      }
+      this.raiseAlert("error", "disk", new AppError(
+        "ROOM_RECORDING_DIRECTORY_FALLBACK",
+        `${room.displayName || "该直播间"}的自定义录像目录无法写入，本次录制已切换到默认路径`,
+        { roomId: room.id },
+      ));
+      return fallback;
+    }
+
+    const filePath = targetFor(defaultDirectory);
     try {
       if (unique) return await reserveRecordingPath(filePath);
       await mkdir(path.dirname(filePath), { recursive: true });
@@ -633,58 +681,56 @@ export class RecorderManager {
       await file.close();
       return filePath;
     } catch (error) {
-      throw fileCreateError(error, roomId);
+      throw fileCreateError(error, room.id);
     }
   }
 
   /** 启动期磁盘检查：发 disk:space 事件，低空间只告警不拦截。与取流并行，建文件前必须 await。 */
   private async inspectDiskForStartup(
-    settings: AppSettings,
+    settings: RecordingStartupSettings,
     room: Room,
     startupTrace: PerformanceTrace,
   ): Promise<void> {
     try {
-      if (settings.recordingDirectory.length > 0) {
-        const space = await this.services.diskGuard.inspect(
-          settings.recordingDirectory,
-        );
-        const total = space.totalBytes || 1;
-        const low =
-          space.freeBytes < settings.diskGuard.minFreeBytes ||
-          (space.freeBytes / total) * 100 < settings.diskGuard.minFreePercent;
-        this.services.events.emit({
-          type: "disk:space",
-          data: {
-            directory: settings.recordingDirectory,
-            freeBytes: space.freeBytes,
-            totalBytes: space.totalBytes,
-            low,
-          },
-        });
-        // 空间不足只提醒、不拦下录制：能不能录由实际写入决定。用户宁可先录下来再清理，
-        // 也不要在开播那一刻被挡在门外——录制本身是核心能力，等清理完直播可能已经结束了。
-        // 真的写不进去时，写入失败会给出明确原因（磁盘满/权限等）。
-        if (low) {
-          const err = new AppError("DISK_SPACE_INSUFFICIENT", "磁盘空间不足", {
-            roomId: room.id,
-            details: {
-              freeBytes: space.freeBytes,
-              minFreeBytes: settings.diskGuard.minFreeBytes,
-            },
-          });
-          this.raiseAlert("error", "disk", err);
-          await this.notifier.notify("disk_space_low", room.id, {
-            title: room.displayName,
-          });
-        }
-      }
-      // 归档盘守卫（best-effort）：归档目录在另一块盘时，满盘会让分片搬运/归档写入失败，
-      // 此前只查录像目录、归档盘无人看。与录像目录同卷时上面的检查已覆盖，跳过。
-      await this.inspectArchiveDiskGuard(settings, room);
+      const directory = settings.roomRecordingDirectory ?? settings.recordingDirectory;
+      await this.inspectRecordingDisk(settings, directory, room);
+      // 归档盘守卫（best-effort）：归档目录在另一块盘时，满盘会让分片搬运/归档写入失败。
+      await this.inspectArchiveDiskGuard(settings, room, directory);
+    } finally {
       startupTrace.mark("storage_checks_ready");
-    } catch (error) {
-      startupTrace.mark("storage_checks_ready");
-      throw error;
+    }
+  }
+
+  private async inspectRecordingDisk(
+    settings: AppSettings,
+    directory: string,
+    room: Room,
+  ): Promise<void> {
+    if (!directory) return;
+    const space = await this.services.diskGuard.inspect(directory);
+    const total = space.totalBytes || 1;
+    const low =
+      space.freeBytes < settings.diskGuard.minFreeBytes ||
+      (space.freeBytes / total) * 100 < settings.diskGuard.minFreePercent;
+    if (directory === settings.recordingDirectory) {
+      this.services.events.emit({
+        type: "disk:space",
+        data: { directory, ...space, low },
+      });
+    }
+    // 空间不足只提醒，是否能录制仍由实际文件写入决定。
+    if (low) {
+      const err = new AppError("DISK_SPACE_INSUFFICIENT", "磁盘空间不足", {
+        roomId: room.id,
+        details: {
+          freeBytes: space.freeBytes,
+          minFreeBytes: settings.diskGuard.minFreeBytes,
+        },
+      });
+      this.raiseAlert("error", "disk", err);
+      await this.notifier.notify("disk_space_low", room.id, {
+        title: room.displayName,
+      });
     }
   }
 
@@ -692,13 +738,14 @@ export class RecorderManager {
   private async inspectArchiveDiskGuard(
     settings: AppSettings,
     room: Room,
+    recordingDirectory: string,
   ): Promise<void> {
     try {
       const dir = settings.pipeline?.archiveDirectory?.trim();
       if (!dir || dir.length === 0) return;
-      if (settings.recordingDirectory) {
+      if (recordingDirectory) {
         try {
-          if (statSync(dir).dev === statSync(settings.recordingDirectory).dev)
+          if (statSync(dir).dev === statSync(recordingDirectory).dev)
             return;
         } catch {
           // 归档目录尚未创建：仍按路径检查（diskGuard 自行容错）。
@@ -940,21 +987,11 @@ export class RecorderManager {
         startupTrace.finish("skipped");
         return false;
       }
-      const preferredPath = recordingFilePath(
-        settings.recordingDirectory,
-        room.platform,
-        room.displayName || room.id,
-        this.services.clock.iso(),
-        settings.recordingFormat,
-        settings.namingRule,
-        stream.actualQuality,
-        room.id,
-        status.streamTitle?.trim() || room.currentStreamTitle,
-      );
       const filePath = await this.createRecordingFile(
-        preferredPath,
-        room.id,
-        room.platform === "youtube" || settings.namingRule?.includes(ROOM_TITLE_VARIABLE),
+        room,
+        settings,
+        stream.actualQuality,
+        status.streamTitle?.trim() || room.currentStreamTitle,
       );
       startupTrace.mark("recording_file_ready");
       // 悬浮录制的历史标题使用最终文件基名，确保它和设置里的命名规则完全一致。

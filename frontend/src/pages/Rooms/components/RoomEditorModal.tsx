@@ -9,6 +9,7 @@ import { PLATFORM_LABEL, PLATFORM_OPTIONS } from "../../../constant/platformDisp
 import { guessPlatform } from "../../../utils/room/roomPlatform";
 import { promptDouyinAuthorization } from "../utils/douyinAuthorization";
 import TagSelect from "./TagSelect";
+import "../rooms.css";
 
 // Form.Item supplies the controlled props after mounting the field.
 function RoomTagField({

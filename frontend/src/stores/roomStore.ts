@@ -1,12 +1,14 @@
 import { create } from "./createStore";
 import * as roomsApi from "../api/rooms";
 import { setRoomTags } from "../api/tags";
+import { createSharedRequest } from "../api/sharedRequest";
 import type { Room, RoomCreateInput, RoomUpdateInput } from "../types/room";
 
-let roomsRequest: Promise<Room[]> | null = null;
-let roomsRequestEpoch = -1;
+const requestRooms = createSharedRequest<number, void>();
+const roomUpdatesDuringSnapshot = new Set<Map<string, Room>>();
+let loadingRooms: AbortSignal | undefined;
 let roomsEpoch = 0;
-let roomsFetchedAt = 0;
+let roomsFetchedAt = -Infinity;
 const ROOMS_CACHE_MS = 30_000;
 
 // A room mutation must not share a list request that started before the
@@ -37,6 +39,7 @@ function normalizeRoom(room: Room): Room {
     danmakuEnabled: room.danmakuEnabled ?? null,
     checkIntervalSec: room.checkIntervalSec ?? null,
     quality: room.quality ?? null,
+    recordingDirectory: room.recordingDirectory ?? null,
     liveNotificationEnabled: room.liveNotificationEnabled ?? false,
     liveEmailNotificationEnabled: room.liveEmailNotificationEnabled ?? false,
     lastLiveStatus: room.lastLiveStatus ?? null,
@@ -53,11 +56,33 @@ function normalizeRoom(room: Room): Room {
   };
 }
 
-/** Preserve unchanged records so a room-level SSE update does not re-render every card. */
-function mergeRooms(current: Room[], incoming: Room[]): Room[] {
+async function loadRoomSnapshot(
+  load: () => Promise<Room[]>,
+  apply: (rooms: Room[], updates: ReadonlyMap<string, Room>) => void,
+) {
+  const updates = new Map<string, Room>();
+  roomUpdatesDuringSnapshot.add(updates);
+  try {
+    apply(await load(), updates);
+  } finally {
+    roomUpdatesDuringSnapshot.delete(updates);
+  }
+}
+
+/** Use the snapshot's membership and order while retaining fresher room updates. */
+function mergeRooms(
+  current: Room[],
+  incoming: Room[],
+  updates: ReadonlyMap<string, Room>,
+): Room[] {
   const previous = new Map(current.map((room) => [room.id, room]));
   return incoming.map((room) => {
-    const normalized = normalizeRoom(room);
+    const update = updates.get(room.id);
+    // Enriched runtime fields can change even when the persisted updatedAt is unchanged.
+    const latest = update && !(room.updatedAt > update.updatedAt)
+      ? { ...update, sortOrder: room.sortOrder }
+      : room;
+    const normalized = normalizeRoom(latest);
     const old = previous.get(normalized.id);
     return old && JSON.stringify(old) === JSON.stringify(normalized)
       ? old
@@ -72,7 +97,7 @@ interface RoomState {
   actingRoomId: string | null;
   actingAction: "check" | "record" | "stop" | null;
   reorderBusy: boolean;
-  fetchRooms: (force?: boolean) => Promise<void>;
+  fetchRooms: (force?: boolean, signal?: AbortSignal) => Promise<void>;
   addRoom: (input: RoomCreateInput) => Promise<Room>;
   batchAddRooms: (urls: string[]) => Promise<roomsApi.BatchRoomResult>;
   editRoom: (id: string, input: RoomUpdateInput) => Promise<void>;
@@ -96,36 +121,31 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   actingRoomId: null,
   actingAction: null,
   reorderBusy: false,
-  async fetchRooms(force = false) {
-    if (
-      !force &&
-      get().rooms.length > 0 &&
-      Date.now() - roomsFetchedAt < ROOMS_CACHE_MS
-    )
-      return;
-    set({ loading: true });
+  async fetchRooms(force = false, signal) {
+    if (!force && Date.now() - roomsFetchedAt < ROOMS_CACHE_MS) return;
     const epoch = roomsEpoch;
     try {
-      if (!roomsRequest || roomsRequestEpoch !== roomsEpoch) {
-        const request = roomsApi.fetchRooms();
-        const wrapped = request.finally(() => {
-          if (roomsRequest === wrapped) roomsRequest = null;
-        });
-        roomsRequest = wrapped;
-        roomsRequestEpoch = roomsEpoch;
-      }
-      const rooms = await roomsRequest;
-      // A mutation made while this response was in flight already updated the
-      // precise room locally. Never overwrite it with an older list response.
-      if (epoch === roomsEpoch) {
-        roomsFetchedAt = Date.now();
-        set((state) => ({
-          rooms: mergeRooms(state.rooms, rooms),
-          loading: false,
-        }));
-      } else set({ loading: false });
+      await requestRooms(epoch, async (requestSignal) => {
+        loadingRooms = requestSignal;
+        set({ loading: true });
+        try {
+          await loadRoomSnapshot(() => roomsApi.fetchRooms(requestSignal), (rooms, updates) => {
+            requestSignal.throwIfAborted();
+            // Mutations may already have updated the authoritative room or order.
+            if (epoch === roomsEpoch) {
+              roomsFetchedAt = Date.now();
+              set((state) => ({ rooms: mergeRooms(state.rooms, rooms, updates) }));
+            }
+          });
+        } finally {
+          if (loadingRooms === requestSignal) {
+            loadingRooms = undefined;
+            set({ loading: false });
+          }
+        }
+      }, signal);
     } catch {
-      set({ loading: false });
+      if (signal?.aborted) return;
       throw new Error("fetchRooms failed");
     }
   },
@@ -250,15 +270,15 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       })),
       reorderBusy: true,
     });
-    try {
-      const authoritative = await roomsApi.reorderRooms(roomIds);
+    const applySnapshot = (rooms: Room[], updates: ReadonlyMap<string, Room>) => {
       roomsFetchedAt = Date.now();
-      set((state) => ({ rooms: mergeRooms(state.rooms, authoritative) }));
+      set((state) => ({ rooms: mergeRooms(state.rooms, rooms, updates) }));
+    };
+    try {
+      await loadRoomSnapshot(() => roomsApi.reorderRooms(roomIds), applySnapshot);
     } catch (error) {
       try {
-        const authoritative = await roomsApi.fetchRooms();
-        roomsFetchedAt = Date.now();
-        set((state) => ({ rooms: mergeRooms(state.rooms, authoritative) }));
+        await loadRoomSnapshot(roomsApi.fetchRooms, applySnapshot);
       } catch {
         // Keep the optimistic order when recovery itself cannot reach the service.
       }
@@ -268,6 +288,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     }
   },
   upsertRoom(room) {
+    for (const updates of roomUpdatesDuringSnapshot) updates.set(room.id, room);
     set((s) => {
       let norm = normalizeRoom(room);
       const idx = s.rooms.findIndex((r) => r.id === norm.id);

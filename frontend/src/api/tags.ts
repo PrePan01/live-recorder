@@ -2,8 +2,8 @@ import { http } from './client';
 import type { Tag } from '../types/tag';
 import type { Room } from '../types/room';
 
-export async function fetchTags(): Promise<Tag[]> {
-  const { data } = await http.get<{ tags: Tag[] }>('/tags');
+export async function fetchTags(signal?: AbortSignal): Promise<Tag[]> {
+  const { data } = await http.get<{ tags: Tag[] }>('/tags', { signal });
   return data.tags;
 }
 

@@ -116,6 +116,10 @@
   align-items: center;
   gap: 10px;
 }
+.lr-settings-page .lr-pipeline-step__head > .ant-switch {
+  align-self: center;
+  margin-inline-start: auto;
+}
 .lr-pipeline-step__num {
   display: grid;
   place-items: center;
@@ -271,10 +275,6 @@
 
 .lr-settings-page .lr-pipeline-step__ctrl .lr-settings-row {
   padding: 8px 0 0;
-}
-
-#pipeline-delete-control {
-  align-self: flex-end;
 }
 
 .lr-pipeline-danmaku-formats.ant-checkbox-group {

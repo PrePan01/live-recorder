@@ -156,6 +156,45 @@ describe("StreamRecordingEngine (HTTP)", () => {
     expect(events).toEqual(["error"]);
   });
 
+  it("cancels a stalled alternate before opening a writer when recording stops", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "lr-stop-alternate-"));
+    const output = path.join(directory, "recording.flv");
+    let cancelled = false;
+    let backupConnected!: () => void;
+    const connected = new Promise<void>(resolve => { backupConnected = resolve; });
+    const fetcher = (async url => String(url).includes("primary")
+      ? new Response(null, { status: 404 })
+      : new Response(new ReadableStream<Uint8Array>({
+        cancel() { cancelled = true; },
+      }))) as typeof fetch;
+    const engine = new StreamRecordingEngine(fetcher);
+    try {
+      const run = (async () => {
+        const events = [];
+        for await (const event of engine.start({
+          url: "https://primary.test/live.flv",
+          alternateUrls: ["https://backup.test/live.flv"],
+          format: "flv",
+        }, output, {
+          append: false, timestampOffsetMs: 0,
+          flvJoin: {
+            sameBroadcast: true, state: { keyframes: [] },
+            attempt(event) { if (event.stage === "connected") backupConnected(); },
+            async rotate() { throw new Error("no file should be opened"); },
+          },
+        })) events.push(event);
+        return events;
+      })();
+      await connected;
+      await engine.stop();
+      expect(await run).toEqual([]);
+      expect(cancelled).toBe(true);
+      await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("honors stop() mid-stream and keeps the file", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "lr-engine-"));
     const out = path.join(dir, "c.flv");

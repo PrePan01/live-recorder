@@ -203,6 +203,9 @@
   min-width: 0;
   min-height: 36px;
 }
+.lr-settings-page .lr-settings-row__control > .ant-switch {
+  align-self: end;
+}
 .lr-settings-row__control > .ant-input-number {
   width: 100%;
 }
@@ -487,6 +490,16 @@
   .lr-settings-row > * {
     grid-column: 1;
     grid-row: auto;
+  }
+  .lr-settings-row:has(> .lr-settings-row__control > .ant-switch) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .lr-settings-row__control:has(> .ant-switch) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .lr-settings-row:has(> .lr-settings-row__control > .ant-switch) > .lr-settings-row__status {
+    grid-column: 1 / -1;
   }
   .lr-settings-row.is-wide > .lr-settings-row__copy {
     min-height: 0;

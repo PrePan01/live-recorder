@@ -53,6 +53,7 @@ export default function RoomPolicyFields({
   onValidityChange,
   hideEnabled = false,
   status,
+  directoryControl,
   presentation = "form",
 }: {
   value: RoomPolicy;
@@ -66,6 +67,7 @@ export default function RoomPolicyFields({
   onValidityChange?: (valid: boolean) => void;
   hideEnabled?: boolean;
   status?: ReactNode;
+  directoryControl?: ReactNode;
   presentation?: "form" | "console";
 }) {
   const consoleMode = presentation === "console";
@@ -400,7 +402,7 @@ export default function RoomPolicyFields({
           className={`lr-room-policy-field${consoleMode ? " lr-policy-sentence" : ""}`}
           htmlFor={`${id}-quality`}
         >
-          <span>{consoleMode ? "录制文件保存为" : "录制清晰度"}</span>
+          <span>{consoleMode ? "清晰度保存为" : "录制清晰度"}</span>
           <Select
             id={`${id}-quality`}
             aria-label="录制清晰度"
@@ -442,6 +444,11 @@ export default function RoomPolicyFields({
           />
         </label>
       </div>
+      {consoleMode && directoryControl && (
+        <div className="lr-room-policy-group-fields lr-room-policy-directory-row">
+          {directoryControl}
+        </div>
+      )}
     </section>
   );
   return consoleMode ? (

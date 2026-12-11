@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   message: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
   confirm: vi.fn(),
   markSegment: vi.fn(),
+  submitSegments: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
@@ -16,6 +17,7 @@ vi.mock('react', async original => ({
     return [h.slots[i], (next: unknown) => { h.slots[i] = typeof next === 'function' ? next(h.slots[i]) : next; }];
   },
   useRef: (value: unknown) => h.slots[h.cursor++] ??= { current: value },
+  useLayoutEffect: (fn: () => void) => fn(),
   useCallback: (fn: unknown, deps: unknown[]) => {
     const i = h.cursor++;
     const old = h.slots[i] as { fn: unknown; deps: unknown[] } | undefined;
@@ -58,7 +60,7 @@ vi.mock('../../utils/player/captureVideoFrame', async original => ({
 vi.mock('../DirectoryPicker', () => ({ default: 'directory-picker' }));
 vi.mock('../../utils/timeline/promptRangeExport', () => ({ promptRangeExport: vi.fn() }));
 vi.mock('../../hooks/useSegmentMarking', () => ({ useSegmentMarking: () => ({ start: null, mark: h.markSegment }) }));
-vi.mock('../../hooks/useSegmentExport', () => ({ useSegmentExport: () => ({}) }));
+vi.mock('../../hooks/useSegmentExport', () => ({ useSegmentExport: () => ({ submit: h.submitSegments }) }));
 vi.mock('../../stores/danmakuPrefsStore', () => ({ useDanmakuPrefsStore: () => ({ visible: true, opacity: 1, density: 100, fontScale: 1, speedMultiplier: 1 }) }));
 vi.mock('../SegmentExportActions', () => ({ SegmentExportActions: 'export-actions' }));
 vi.mock('../SegmentMarkActions', () => ({ SegmentMarkActions: 'mark-actions' }));
@@ -76,9 +78,11 @@ import { DanmakuExportButton } from './DanmakuExportButton';
 import { createRecordingMarker, fetchRecordingMarkers, fetchRecordingPosition, updateRecordingMarker } from '../../api/recordings';
 import { saveRecordingScreenshot } from '../../api/screenshots';
 import { captureVideoFrame } from '../../utils/player/captureVideoFrame';
+import { readRecordingResumePosition, removeRecordingResumePosition } from '../../utils/player/recordingResumePosition';
 import { fetchDanmakuWindow } from '../../api/danmakuWindow';
 import { exportDanmaku } from '../../api/danmaku';
 import { ApiError } from '../../types/error';
+import { usePreviewShortcutStore } from '../../stores/previewShortcutStore';
 import type { RecordingMarker } from '../../types/recording';
 
 function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
@@ -98,6 +102,8 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
   h.effects.splice(0).forEach(effect => effect());
   return {
     video: tree.find(el => el.type === 'video')!,
+    shortcutAnchor: tree.find(el => el.props.className === 'lr-danmaku-player__video')!.props.ref as { current: HTMLElement },
+    close: header.find(el => el.props['aria-label'] === '关闭录像回放')!.props.onClick as () => void,
     mute: tree.find(el => el.type === 'button' && typeof el.props['aria-pressed'] === 'boolean' &&
       (el.props['aria-label'] === '静音' || el.props['aria-label'] === '取消静音'))!.props as unknown as {
       'aria-pressed': boolean;
@@ -122,6 +128,7 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
     markers: tree.find(el => el.type === 'markers')!.props as unknown as {
       onPreview: (marker: { positionSeconds: number; endPositionSeconds: number }) => void;
       onAdjustRange: (marker: RecordingMarker) => void;
+      onExport: (marker: RecordingMarker) => Promise<void>;
     },
     failed: tree.some(el => el.props.role === 'alert'),
     errorText: tree.find(el => el.props.role === 'alert')?.props.children,
@@ -156,6 +163,82 @@ function unmount() {
   for (const slot of h.slots) (slot as { cleanup?: () => void } | undefined)?.cleanup?.();
   h.slots = [];
 }
+
+describe('recording resume', () => {
+  beforeEach(() => {
+    const storage = new Map<string, string>();
+    Object.assign(window, { localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    } });
+  });
+
+  it('restores the last committed native seek even if it was queued when the player closed', () => {
+    const overrides = { platform: 'bilibili', filePath: 'recording.mp4' };
+    const element = video();
+    const tree = render(overrides);
+    (tree.video.props.ref as (element: HTMLVideoElement) => void)(element);
+    const attached = render(overrides);
+    event(attached, 'onLoadedMetadata', element);
+    element.dispatchEvent(new Event('seeked'));
+    render(overrides).track.onSeekCommit(4);
+    render(overrides).track.onSeekCommit(16);
+    expect(element.currentTime).toBe(4);
+    event(attached, 'onTimeUpdate', element);
+    tree.close();
+    (tree.video.props.ref as (element: null) => void)(null);
+    unmount();
+
+    const reopenedVideo = video();
+    const reopened = render(overrides);
+    (reopened.video.props.ref as (element: HTMLVideoElement) => void)(reopenedVideo);
+    event(render(overrides), 'onLoadedMetadata', reopenedVideo);
+    expect(reopenedVideo.currentTime).toBe(16);
+  });
+
+  it('saves subsequent playback on close and gives explicit markers precedence over it', () => {
+    const element = video();
+    const tree = mount(render(), element);
+    event(tree, 'onCanPlay', element);
+    event(tree, 'onTimeUpdate', element);
+    element.currentTime = 14.5;
+    event(tree, 'onTimeUpdate', element);
+    tree.close();
+    expect(props.onClose).toHaveBeenCalledOnce();
+    unmount();
+
+    expect(render().track.previewSecond).toBe(13.5);
+    unmount();
+    expect(render({ recordingId: 'other' }).track.previewSecond).toBe(0);
+    for (const initialSecond of [0, 5]) {
+      unmount();
+      expect(render({ initialSecond }).track.previewSecond).toBe(initialSecond);
+    }
+    unmount();
+    expect(render().track.previewSecond).toBe(13.5);
+  });
+
+  it('does not recreate deleted progress while the player is still open', () => {
+    const element = video();
+    const tree = mount(render(), element);
+    event(tree, 'onCanPlay', element);
+    element.currentTime = 12;
+    event(tree, 'onTimeUpdate', element);
+    expect(readRecordingResumePosition(props.recordingId)).toBe(11);
+    element.currentTime = 14;
+    event(tree, 'onTimeUpdate', element);
+
+    removeRecordingResumePosition(props.recordingId);
+    element.currentTime = 16;
+    event(tree, 'onTimeUpdate', element);
+    tree.track.onSeekCommit(70);
+    tree.close();
+    unmount();
+
+    expect(readRecordingResumePosition(props.recordingId)).toBe(0);
+  });
+});
 
 it('persists mute button clicks across reopen and keeps the previous volume', () => {
   const storage = new Map([['live-recorder.recording-volume', '0.35']]);
@@ -195,6 +278,17 @@ it.each([35, 0])('restores %i%% volume when opening another recording', (percent
   (nextPlayer.video.props.ref as (element: HTMLVideoElement) => void)(nextVideo);
   expect(nextPlayer.volume.value).toBe(percent);
   expect(nextVideo.volume).toBe(percent / 100);
+});
+
+it('submits only the segment exported from the recording history list', async () => {
+  const marker: RecordingMarker = {
+    id: 'segment', recordingId: props.recordingId, text: '片段 1',
+    positionSeconds: 10, endPositionSeconds: 20, createdAt: '', updatedAt: '',
+  };
+
+  await render().markers.onExport(marker);
+
+  expect(h.submitSegments).toHaveBeenCalledExactlyOnceWith([marker.id]);
 });
 
 it('keeps the range open after a failed save and closes it after a successful retry', async () => {
@@ -267,8 +361,8 @@ it('dispatches both fixed replay shortcuts with Shift through one listener', asy
     id: 'mark', recordingId: 'rec', positionSeconds: 1, text: '标记 1', createdAt: '', updatedAt: '',
   });
 
-  const listeners = vi.mocked(window.addEventListener).mock.calls.filter(([type]) => type === 'keydown');
-  const removedListeners = vi.mocked(window.removeEventListener).mock.calls.filter(([type]) => type === 'keydown');
+  const listeners = vi.mocked(window.addEventListener).mock.calls.filter(([type, , capture]) => type === 'keydown' && !capture);
+  const removedListeners = vi.mocked(window.removeEventListener).mock.calls.filter(([type, , capture]) => type === 'keydown' && !capture);
   expect(listeners.length - removedListeners.length).toBe(1);
   const keydown = listeners.at(-1)?.[1] as (event: KeyboardEvent) => void;
   const press = (code: string, isComposing = false) => keydown({
@@ -283,6 +377,58 @@ it('dispatches both fixed replay shortcuts with Shift through one listener', asy
   await Promise.resolve();
   expect(h.markSegment).toHaveBeenCalledOnce();
   expect(createRecordingMarker).toHaveBeenCalledExactlyOnceWith('rec', '标记 1', 1);
+});
+
+it('seeks the replay playhead with the default and customized bindings', () => {
+  class Target {
+    closest() { return null; }
+  }
+  const dialog = { closest: () => null, getClientRects: () => [{}], contains: () => true };
+  vi.stubGlobal('Element', Target);
+  vi.stubGlobal('document', {
+    visibilityState: 'visible',
+    hasFocus: () => true,
+    querySelectorAll: (selector: string) => selector.includes('aria-modal') ? [dialog] : [],
+  });
+  const overrides = { platform: 'bilibili', filePath: 'recording.mp4', durationSeconds: 20 };
+  const element = video();
+  element.currentTime = 10;
+  const initial = render(overrides);
+  initial.shortcutAnchor.current = { closest: () => dialog } as unknown as HTMLElement;
+  (initial.video.props.ref as (element: HTMLVideoElement) => void)(element);
+  event(render(overrides), 'onTimeUpdate', element);
+  render(overrides);
+
+  const keydown = vi.mocked(window.addEventListener).mock.calls
+    .find(([type, , capture]) => type === 'keydown' && capture)?.[1] as EventListener;
+  const press = (code: string, shiftKey = false) => {
+    const event = {
+      code, shiftKey, target: new Target(), getModifierState: () => false,
+      preventDefault: vi.fn(), stopPropagation: vi.fn(),
+    };
+    keydown(event as unknown as KeyboardEvent);
+    element.dispatchEvent(new Event('seeked'));
+    render(overrides);
+    return event.preventDefault.mock.calls.length > 0;
+  };
+  expect(press('ArrowRight')).toBe(true);
+  expect(element.currentTime).toBe(11);
+  expect(press('ArrowLeft')).toBe(true);
+  expect(element.currentTime).toBe(10);
+  expect(press('ArrowRight', true)).toBe(true);
+  expect(element.currentTime).toBe(15);
+  expect(press('ArrowLeft', true)).toBe(true);
+  expect(element.currentTime).toBe(10);
+
+  const store = usePreviewShortcutStore.getState();
+  try {
+    expect(store.setBinding('seekForward', { code: 'KeyK' })).toBeUndefined();
+    expect(press('ArrowRight')).toBe(false);
+    expect(press('KeyK')).toBe(true);
+    expect(element.currentTime).toBe(11);
+  } finally {
+    store.resetAll();
+  }
 });
 
 it.each([true, false])('preselects the recording folder and filename and handles replacement choice %s', async (replace) => {

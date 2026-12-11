@@ -37,9 +37,15 @@ import { fetchRecordingGaps } from "../../api/recordings";
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
 import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
+import { readRecordingResumePosition } from "../../utils/player/recordingResumePosition";
+import { usePreviewShortcuts } from "../preview/usePreviewShortcuts";
+import { playheadShortcutSteps } from "../../constant/previewShortcutConstants";
+import type { PreviewAction } from "../../utils/previewShortcuts";
+import { playheadStepTarget } from "../../utils/timeline/recordingTimeline";
 
 const replayKeyboardActive = () =>
   topModalDialog()?.classList.contains("lr-danmaku-player-modal") ?? false;
+const seekSteps: Partial<Record<PreviewAction, number>> = playheadShortcutSteps;
 
 const PLAYBACK_RATES = Array.from({ length: 11 }, (_, index) => {
   const value = 0.5 + index * 0.25;
@@ -68,10 +74,13 @@ export function DanmakuPlayerModal({
   filePath,
   hasDanmaku = false,
   savesDanmaku = false,
-  initialSecond = 0,
+  initialSecond: requestedSecond,
   onClose,
 }: DanmakuPlayerModalProps) {
   const { message } = App.useApp();
+  const [initialSecond] = useState(
+    () => requestedSecond ?? readRecordingResumePosition(recordingId),
+  );
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadedWindowRef = useRef({ from: -1, to: -1 });
@@ -157,6 +166,7 @@ export function DanmakuPlayerModal({
     getVideo,
     hasInitialPosition,
     readPosition,
+    flushResumePosition,
     seek,
     playRange,
     togglePlay,
@@ -276,6 +286,24 @@ export function DanmakuPlayerModal({
     return () => window.removeEventListener("keydown", keydown);
   }, [quickAddLabel, markSegment, failed, duration]);
   const seekDisabled = failed || duration <= 0;
+  const shortcutAnchor = useRef<HTMLDivElement | null>(null);
+  usePreviewShortcuts({
+    enabled: !seekDisabled,
+    anchor: shortcutAnchor,
+    selectionActive: () => selectingRange || editingRange,
+    run: (action) => {
+      const step = seekSteps[action];
+      if (step === undefined || !getVideo()) return false;
+      const target = playheadStepTarget("playback", current, step, duration);
+      if (typeof target !== "number" || target === current) return false;
+      seek(target);
+      return true;
+    },
+  });
+  const close = () => {
+    flushResumePosition();
+    onClose();
+  };
   const danmakuListVisibility = useDanmakuListVisibility(
     hasDanmaku || savesDanmaku ? recordingId : undefined,
   );
@@ -306,15 +334,15 @@ export function DanmakuPlayerModal({
               size="small"
               icon={<CloseOutlined />}
               aria-label="关闭录像回放"
-              onClick={onClose}
+              onClick={close}
             />
           </div>
         </div>
       }
       footer={false}
-      onCancel={onClose}
+      onCancel={close}
     >
-      <div className="lr-danmaku-player__video">
+      <div className="lr-danmaku-player__video" ref={shortcutAnchor}>
         {playbackError === "missing" || playbackError === "generic" ? (
           <div className="lr-danmaku-player__error" role="alert">
             {playbackError === "missing"
@@ -444,6 +472,7 @@ export function DanmakuPlayerModal({
           quickAddDisabled={failed || positionUnavailable || duration <= 0}
           getMarkerPosition={getPosition}
           seekDisabled={seekDisabled}
+          externalPlayheadKeyboard
           toolbar={
             <>
               <span className="lr-danmaku-player__section-title">播放进度</span>
@@ -500,6 +529,7 @@ export function DanmakuPlayerModal({
             onPreview={(marker) =>
               playRange(marker.positionSeconds, marker.endPositionSeconds)
             }
+            onExport={(marker) => exports.submit([marker.id])}
             selectingSegments={exports.selecting}
             selectedSegmentIds={exports.selectedSet}
             onSelectSegment={exports.select}

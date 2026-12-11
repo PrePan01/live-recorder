@@ -2,6 +2,7 @@
 import { type RoomPolicySettings } from "../../config/room-policy.js";
 import type { RecordingSourceResult } from "../../platform/adapter.js";
 import type { StreamInput } from "../../recorder/engine.js";
+import { canTryAlternate, mediaHost } from "../../recorder/flv-handoff.js";
 import { AppError } from "../../types/error.js";
 import type {
   AppSettings,
@@ -111,13 +112,14 @@ export class RecordingRecovery {
     if (session.gapStartAt === null)
       session.gapStartAt = session.lastDataAt || this.services.clock.now();
     session.gapCause = error;
+    const firstCause = (session.firstRecoveryCause ??= error);
     if (session.lastSource && error.retryable &&
         (error.code === "NETWORK_UNAVAILABLE" || error.code === "PLATFORM_SERVER_ERROR") &&
         error.details?.httpStatus !== 429) {
       this.services.adapterFor(room.platform).noteMediaSourceFailure?.(room.url, session.lastSource.url);
     }
     console.log(
-      `[recording-recovery] id=${recordingId} generation=${session.generation} cause=${error.code} trigger=${error.details?.trigger ?? "source_error"} lastDataAgeMs=${Math.max(0, this.services.clock.now() - session.lastDataAt)}`,
+      `[recording-recovery] id=${recordingId} platform=${room.platform} generation=${session.generation} host=${mediaHost(session.lastSource?.url ?? "")} cause=${error.code} trigger=${error.details?.trigger ?? "source_error"} status=${error.details?.httpStatus ?? "-"} firstCause=${firstCause.code} firstTrigger=${firstCause.details?.trigger ?? "source_error"} lastDataAgeMs=${Math.max(0, this.services.clock.now() - session.lastDataAt)}`,
     );
 
     // 写盘类失败与网络无关，网络重试没有意义；但磁盘瞬时故障（USB 抖动/休眠唤醒）值得
@@ -225,6 +227,13 @@ export class RecordingRecovery {
         }
       }
       this.services.events.emit({ type: "recording:updated", data: recording });
+
+      const cached = session.cachedFlvAlternates;
+      if (cached && canTryAlternate(error) && cached.streamSessionId === session.lastSource?.streamSessionId) {
+        delete session.cachedFlvAlternates;
+        await this.resumeSession(room, recordingId, session, cached, effective, true);
+        return;
+      }
 
       // Network recovery keeps retrying until confirmed offline or explicitly stopped.
       const delay =
@@ -474,6 +483,40 @@ export class RecordingRecovery {
     quality: import("../../types/index.js").Quality,
     cookie?: string,
   ): Promise<RecordingSourceResult> {
+    const session = this.host.active.get(room.id);
+    const startedAt = this.services.clock.now();
+    let status: string = "error";
+    let cause: string | undefined;
+    let host: string | undefined;
+    let httpStatus: number | undefined;
+    try {
+      const result = await this.lookupRecordingSource(room, quality, cookie);
+      status = result.status;
+      if (result.status === "live") host = mediaHost(result.stream.url);
+      else {
+        cause = result.error?.code;
+        const status = result.error?.details?.httpStatus;
+        if (typeof status === "number") httpStatus = status;
+      }
+      return result;
+    } catch (error) {
+      if (error instanceof AppError) {
+        cause = error.code;
+        const status = error.details?.httpStatus;
+        if (typeof status === "number") httpStatus = status;
+      }
+      throw error;
+    } finally {
+      if (session)
+        console.log(`[recording-recovery-source] id=${session.recordingId} platform=${room.platform} generation=${session.generation} elapsedMs=${Math.max(0, this.services.clock.now() - startedAt)} status=${status} httpStatus=${httpStatus ?? "-"} cause=${cause ?? "-"} host=${host ?? "-"}`);
+    }
+  }
+
+  private async lookupRecordingSource(
+    room: Room,
+    quality: import("../../types/index.js").Quality,
+    cookie?: string,
+  ): Promise<RecordingSourceResult> {
     const adapter = this.services.adapterFor(room.platform);
     if (adapter.resolveRecordingSource) {
       const session = this.host.active.get(room.id);
@@ -531,6 +574,7 @@ export class RecordingRecovery {
     session: ActiveSession,
     stream: StreamInput,
     attempt: number,
+    fast = false,
   ): Promise<boolean> {
     // 先推进代次让旧会话失效，否则它收到错误事件后会再走一遍重连、重复处理。
     session.generation += 1;
@@ -549,6 +593,7 @@ export class RecordingRecovery {
       return false;
     }
     session.segments += 1;
+    session.fastFlvHandoff = fast;
     session.lastRecoveryAt = this.services.clock.now();
     const run = this.host.runSession(
       room,
@@ -662,11 +707,22 @@ export class RecordingRecovery {
       await this.host.completeRecording(room, recordingId, size, "ended");
       return;
     }
+    if (session.cachedFlvAlternates) {
+      await this.handleDisconnectInner(room, recordingId, session, new AppError(
+        "NETWORK_UNAVAILABLE", "直播连接已结束，正在尝试备用线路",
+        { retryable: true, details: { trigger: "source_eof" } },
+      ).toObject(), attempt, endTimestampMs);
+      return;
+    }
     if (endTimestampMs > session.timestampOffsetMs)
       session.timestampOffsetMs = endTimestampMs;
     if (endTimestampMs > 0) session.mediaPositionMs = endTimestampMs;
     if (session.gapStartAt === null)
       session.gapStartAt = session.lastDataAt || this.services.clock.now();
+    session.firstRecoveryCause ??= new AppError("NETWORK_UNAVAILABLE", "直播连接已结束", {
+      retryable: true, details: { trigger: "source_eof" },
+    }).toObject();
+    console.log(`[recording-recovery] id=${recordingId} platform=${room.platform} generation=${session.generation} host=${mediaHost(session.lastSource?.url ?? "")} trigger=source_eof lastDataAgeMs=${Math.max(0, this.services.clock.now() - session.lastDataAt)}`);
     const effective =
       this.services.clock.now() - session.lastRecoveryAt >= STABLE_RESET_MS
         ? 0

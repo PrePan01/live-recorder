@@ -1,9 +1,20 @@
 .lr-history-header,
-.lr-history-header__title {
+.lr-history-header__title,
+.lr-history-header__groups {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
+}
+
+.lr-history-header__groups {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+
+.lr-history-group-pagination {
+  margin-block: 16px;
+  justify-content: flex-end;
 }
 
 .lr-history-header__title h4,

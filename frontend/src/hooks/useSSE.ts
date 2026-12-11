@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { App } from 'antd';
 import { EndpointResolver } from '../api/endpoint';
 import { SSE_EVENT_NAMES } from '../types/events';
 import type { ServerEvent } from '../types/events';
@@ -74,6 +75,7 @@ function toServerEvent(type: ServerEvent['type'], payload: Record<string, unknow
 /** 契约 v1.3：SSE 标准帧（event: 名称 + data: JSON），data 不内嵌 type。 */
 export function useSSE() {
   const ready = useBootStore((state) => state.state === 'ready');
+  const { message } = App.useApp();
   useEffect(() => {
     if (!ready) return;
     let disposed = false;
@@ -97,6 +99,9 @@ export function useSSE() {
           void bridge.notify(event.notification.title, event.notification.body).catch(() => undefined);
         } else {
           applyServerEvent(event);
+          if (event.type === 'alert:created' && event.alert.errorCode === 'ROOM_RECORDING_DIRECTORY_FALLBACK') {
+            void message.error(event.alert.message);
+          }
         }
       } catch {
         /* 忽略坏帧 */
@@ -161,5 +166,5 @@ export function useSSE() {
       es?.close();
       setConnected(false);
     };
-  }, [ready]);
+  }, [ready, message]);
 }

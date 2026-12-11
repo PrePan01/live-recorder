@@ -218,6 +218,8 @@ export function SettingControl({
       "danmaku",
       "prevent-sleep",
       "confirm-complete",
+      "recording-platform-subfolder",
+      "recording-room-subfolder",
       "highlight-enabled",
       "pipeline-verify",
       "pipeline-cover",

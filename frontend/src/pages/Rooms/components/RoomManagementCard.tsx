@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button, Checkbox, Input, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, Input, Select, Tag, Tooltip, Typography } from "antd";
 import {
   DeleteOutlined,
   EditOutlined,
@@ -13,6 +13,7 @@ import type { Room } from "../../../types/room";
 import { useRoomStore } from "../../../stores/roomStore";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { useRoomSortableItem } from "../../../components/RoomSortable";
+import DirectoryPicker from "../../../components/DirectoryPicker";
 import { PlatformLogoTag } from "../../../components/PlatformLogo";
 import { MonitorStateTag } from "../../../components/StatusTags";
 import { renderRoomPlanTags } from "../../../components/RoomPlanTags";
@@ -32,6 +33,11 @@ const errorText = (error: unknown) =>
     ? describeError(error.code, error.message)
     : "保存失败，请重试";
 
+const DIRECTORY_OPTIONS = [
+  { value: "default", label: "默认路径" },
+  { value: "custom", label: "自定义路径" },
+];
+
 export default memo(function RoomManagementCard({
   room,
   selected,
@@ -48,6 +54,7 @@ export default memo(function RoomManagementCard({
   onDelete: (rooms: Room[]) => void;
 }) {
   const settings = useSettingsStore((s) => s.settings);
+  const { message } = App.useApp();
   const editRoom = useRoomStore((s) => s.editRoom);
   const favoriteRoom = useRoomStore((s) => s.favoriteRoom);
   const [draft, setDraft] = useState<RoomPolicy>({});
@@ -60,6 +67,12 @@ export default memo(function RoomManagementCard({
   const [nameError, setNameError] = useState("");
   const [favoriteError, setFavoriteError] = useState("");
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [directoryPickerOpen, setDirectoryPickerOpen] = useState(false);
+  const [directorySaving, setDirectorySaving] = useState(false);
+  const recordingDirectory = room.recordingDirectory ?? null;
+  const directoryPath = recordingDirectory ?? settings?.recordingDirectory;
+  const directoryLocked = Boolean(room.activeRecording) ||
+    room.monitorState === "recording" || room.monitorState === "reconnecting";
   const { setNodeRef, style, attributes, listeners } = useRoomSortableItem(
     room.id,
     "management",
@@ -145,6 +158,51 @@ export default memo(function RoomManagementCard({
       setNameSaving(false);
     }
   };
+  const saveDirectory = async (directory: string | null) => {
+    if (directory === recordingDirectory || directorySaving) return;
+    if (directoryLocked) {
+      void message.error("录制期间无法更改录像保存目录");
+      return;
+    }
+    setDirectorySaving(true);
+    try {
+      await editRoom(room.id, { recordingDirectory: directory });
+    } catch (error) {
+      void message.error(errorText(error));
+    } finally {
+      setDirectorySaving(false);
+    }
+  };
+  const directorySelect = (
+    <Select
+      className="lr-room-directory-select"
+      aria-label="录像保存目录"
+      value={recordingDirectory ? "custom" : "default"}
+      options={DIRECTORY_OPTIONS}
+      disabled={directoryLocked || directorySaving}
+      popupMatchSelectWidth={false}
+      onSelect={(next) => {
+        if (next === "custom") setDirectoryPickerOpen(true);
+        else void saveDirectory(null);
+      }}
+    />
+  );
+  const directoryControl = (
+    <div className="lr-room-policy-field lr-policy-sentence">
+      <span>录像保存至</span>
+      <Tooltip
+        title={directoryPath ? <span className="lr-room-directory-path">{directoryPath}</span> : undefined}
+        trigger={["hover", "focus"]}
+      >
+        <span
+          className="lr-room-directory-trigger"
+          tabIndex={directoryPath && (directoryLocked || directorySaving) ? 0 : undefined}
+        >
+          {directorySelect}
+        </span>
+      </Tooltip>
+    </div>
+  );
   return (
     <article
       ref={setNodeRef}
@@ -307,6 +365,7 @@ export default memo(function RoomManagementCard({
           onChange={(patch) => void save(patch)}
           hideEnabled
           presentation="console"
+          directoryControl={directoryControl}
           status={
             error ? (
               <span className="lr-room-policy-error" role="alert">
@@ -323,23 +382,36 @@ export default memo(function RoomManagementCard({
             ) : undefined
           }
         />
-        {!isDefaultPolicy(policy) && (
+        {(!isDefaultPolicy(policy) || (recordingDirectory && !directoryLocked)) && (
           <div className="lr-room-policy-reset">
             <Button
               type="text"
               size="small"
               className="lr-room-policy-url"
               icon={<UndoOutlined />}
-              disabled={saving}
+              disabled={saving || directorySaving}
               aria-label={`恢复 ${room.displayName || "直播间"} 的默认设置`}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => void save(DEFAULT_ROOM_POLICY)}
+              onClick={() => {
+                if (recordingDirectory && !directoryLocked) void saveDirectory(null);
+                if (!isDefaultPolicy({ ...roomPolicy(room), ...pendingDraft.current })) {
+                  void save(DEFAULT_ROOM_POLICY);
+                }
+              }}
             >
               恢复默认
             </Button>
           </div>
         )}
       </div>
+      {directoryPickerOpen && (
+        <DirectoryPicker
+          open
+          initialPath={settings?.recordingDirectory || undefined}
+          onClose={() => setDirectoryPickerOpen(false)}
+          onPick={(directory) => void saveDirectory(directory)}
+        />
+      )}
       <nav
         className="lr-room-management-actions"
         aria-label={`${room.displayName} 的操作`}

@@ -202,6 +202,22 @@ export const DEFINITIONS: SettingDefinition[] = [
     { restorable: false, keywords: "存储 路径" },
   ),
   field(
+    "recording-platform-subfolder",
+    "files",
+    "settings",
+    "recordingPlatformSubfolder",
+    "保存文件至对应平台文件夹下",
+    "按直播平台建立子文件夹，影响新保存的文件。",
+  ),
+  field(
+    "recording-room-subfolder",
+    "files",
+    "settings",
+    "recordingRoomSubfolder",
+    "保存文件至对应直播间文件夹下",
+    "按直播间建立子文件夹，影响新保存的文件。",
+  ),
+  field(
     "naming-rule",
     "files",
     "naming",

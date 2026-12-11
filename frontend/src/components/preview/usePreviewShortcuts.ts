@@ -41,7 +41,7 @@ export function usePreviewShortcuts({
 }: {
   enabled: boolean;
   anchor: RefObject<HTMLElement | null>;
-  playerPortalId: string;
+  playerPortalId?: string;
   run: RunPreviewAction;
   selectionActive: () => boolean;
   dismissConfirmation?: () => void;
@@ -65,7 +65,8 @@ export function usePreviewShortcuts({
       const dialog = activeDialog();
       if (!dialog) return false;
       if (target && target !== document.body && target !== document.documentElement &&
-        !dialog.contains(target) && !document.getElementById(playerPortalId)?.contains(target)) return false;
+        !dialog.contains(target) &&
+        !(playerPortalId && document.getElementById(playerPortalId)?.contains(target))) return false;
       for (const popup of document.querySelectorAll(
         ".ant-popover:not(.ant-popover-hidden), .ant-dropdown:not(.ant-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)",
       )) {
