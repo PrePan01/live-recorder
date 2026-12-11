@@ -1,7 +1,8 @@
 import type { ErrorObject } from "../types/index.js";
 import type { StreamUrlResult } from "../platform/adapter.js";
+import type { FlvJoinState } from "./flv-handoff.js";
 
-export type StreamInput = Pick<StreamUrlResult, "url" | "format" | "youtube" | "headers" | "streamSessionId">;
+export type StreamInput = Pick<StreamUrlResult, "url" | "format" | "youtube" | "headers" | "streamSessionId" | "alternateUrls">;
 
 /**
  * 续录选项：中断恢复后接着写同一个文件，而不是另开一个文件。
@@ -16,6 +17,25 @@ export interface RecordingResumeOptions {
   timestampOffsetMs: number;
   hlsCursor?: HlsCursor;
   recordingId?: string;
+  flvJoin?: {
+    state: FlvJoinState;
+    sameBroadcast: boolean;
+    sameUrlWithoutId?: string;
+    /** All candidates in this invocation have already been issued for this broadcast. */
+    fast?: boolean;
+    rotate(): Promise<{ filePath: string; recordingId: string }>;
+    attempt(event: FlvSourceAttempt): void;
+  };
+}
+
+export interface FlvSourceAttempt {
+  url: string;
+  remaining: readonly string[];
+  stage: "connecting" | "connected" | "failed";
+  elapsedMs: number;
+  httpStatus?: number;
+  error?: ErrorObject;
+  willTryNext?: boolean;
 }
 
 export type RecordingEvent =

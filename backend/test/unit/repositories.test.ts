@@ -19,12 +19,27 @@ function freshDb() {
 describe('migrations', () => {
   it('is idempotent and records schema_version', () => {
     const db = openDatabase(':memory:');
-    expect(runMigrations(db)).toBe(61);
+    expect(runMigrations(db)).toBe(62);
     expect(runMigrations(db)).toBe(0);
-    expect(currentSchemaVersion(db)).toBe(61);
+    expect(currentSchemaVersion(db)).toBe(62);
     db.prepare(`INSERT INTO rooms (id, platform, url) VALUES ('r1', 'bilibili', 'https://live.bilibili.com/1')`).run();
     runMigrations(db);
     expect((db.prepare('SELECT COUNT(*) AS c FROM rooms').get() as { c: number }).c).toBe(1);
+  });
+
+  it('upgrades existing rooms to inherit the recording directory', () => {
+    const db = freshDb();
+    try {
+      const repo = new RoomRepository(db);
+      const room = repo.create({ platform: 'bilibili', url: 'https://live.bilibili.com/1', displayName: '旧房间', quality: '720p' });
+      db.exec('ALTER TABLE rooms DROP COLUMN recording_directory; DELETE FROM schema_version WHERE version = 62');
+
+      expect(runMigrations(db)).toBe(1);
+      expect(repo.get(room.id)).toMatchObject({ recordingDirectory: null, quality: '720p' });
+      expect(runMigrations(db)).toBe(0);
+    } finally {
+      db.close();
+    }
   });
 
   it('preserves pipeline progress from v57 without inventing a step percentage', () => {
@@ -90,11 +105,11 @@ describe('migrations', () => {
     expect(colsBefore).not.toContain('favorited');
 
     // 跑完整迁移：v2 被跳过（已记录），v3 幂等补列、v4 加 integrity 列、v8 重建 recordings（去外键+room_name），v9-v11 新增 V5 表列，v12 管线表
-    expect(runMigrations(db)).toBe(59);
+    expect(runMigrations(db)).toBe(60);
     const colsAfter = (db.prepare(`SELECT name FROM pragma_table_info('rooms')`).all() as { name: string }[]).map((c) => c.name);
     expect(colsAfter).toContain('favorited');
     expect(colsAfter).toContain('upload_enabled');
-    expect(currentSchemaVersion(db)).toBe(61);
+    expect(currentSchemaVersion(db)).toBe(62);
 
     // 再次运行不再补列也不报错（幂等）
     expect(runMigrations(db)).toBe(0);
@@ -124,7 +139,7 @@ describe('migrations', () => {
     expect(roomsCols).not.toContain('upload_enabled');
 
     // 仅 v16 及之后未应用：补齐缺失列和追加索引并可用 repo 正常读写。
-    expect(runMigrations(db)).toBe(46);
+    expect(runMigrations(db)).toBe(47);
     const after = (db.prepare(`SELECT name FROM pragma_table_info('rooms')`).all() as { name: string }[]).map((c) => c.name);
     expect(after).toContain('title_source');
     expect(after).toContain('title_updated_at');
@@ -138,7 +153,7 @@ describe('migrations', () => {
     repo.setTitleInfo(room.id, { titleSource: 'adapter', titleFallbackUsed: false });
     expect(repo.get(room.id)!.titleSource).toBe('adapter');
 
-    expect(currentSchemaVersion(db)).toBe(61);
+    expect(currentSchemaVersion(db)).toBe(62);
     expect(runMigrations(db)).toBe(0);
   });
 
@@ -160,7 +175,7 @@ describe('migrations', () => {
     expect(colsBefore).not.toContain('expected_quality');
 
     // v19 补列，v20 追加索引，v21 增加直播间顺序，v22 增加上传清理资格列。
-    expect(runMigrations(db)).toBe(43);
+    expect(runMigrations(db)).toBe(44);
     const colsAfter = (db.prepare(`SELECT name FROM pragma_table_info('recordings')`).all() as { name: string }[]).map((c) => c.name);
     expect(colsAfter).toContain('expected_quality');
 
@@ -172,7 +187,7 @@ describe('migrations', () => {
     expect(recs.get(rec.id)!.quality).toBe('720p');
     expect(recs.get(rec.id)!.expectedQuality).toBe('360p');
 
-    expect(currentSchemaVersion(db)).toBe(61);
+    expect(currentSchemaVersion(db)).toBe(62);
     expect(runMigrations(db)).toBe(0);
   });
 
@@ -216,6 +231,7 @@ describe('migrations', () => {
     MIGRATIONS.find((item) => item.version === 46)!.up!(db);
     MIGRATIONS.find((item) => item.version === 53)!.up!(db);
     MIGRATIONS.find((item) => item.version === 54)!.up!(db);
+    MIGRATIONS.find((item) => item.version === 62)!.up!(db);
     const rooms = new RoomRepository(db);
     expect(rooms.get('room-old')!.liveNotificationEnabled).toBe(false);
     expect(rooms.create({ platform: 'bilibili', url: 'https://live.bilibili.com/100', displayName: '新房间' }).liveNotificationEnabled).toBe(false);

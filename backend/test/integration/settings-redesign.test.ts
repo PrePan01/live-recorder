@@ -17,6 +17,38 @@ function setup() {
   return { services, app };
 }
 describe("settings redesign API", () => {
+  it("defaults old recording folder preferences to on and saves both switches independently", async () => {
+    const { services, app } = setup();
+    try {
+      const settings = services.settings.load()!;
+      delete settings.recordingPlatformSubfolder;
+      delete settings.recordingRoomSubfolder;
+      services.settings.save(settings);
+      const url = "/api/v1/settings";
+      const change = (payload: Record<string, unknown>) => app.inject({ method: "PUT", url, headers, payload });
+
+      expect((await app.inject({ url, headers })).json().settings).toMatchObject({
+        recordingPlatformSubfolder: true,
+        recordingRoomSubfolder: true,
+      });
+      expect((await change({ recordingPlatformSubfolder: false })).json().settings).toMatchObject({
+        recordingPlatformSubfolder: false,
+        recordingRoomSubfolder: true,
+      });
+      expect((await change({ recordingRoomSubfolder: false })).json().settings).toMatchObject({
+        recordingPlatformSubfolder: false,
+        recordingRoomSubfolder: false,
+      });
+      expect((await change({ recordingRoomSubfolder: "false" })).statusCode).toBe(422);
+      expect(services.settings.load()).toMatchObject({
+        recordingPlatformSubfolder: false,
+        recordingRoomSubfolder: false,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("defaults older settings to 1080p and persists each wall recording quality independently", async () => {
     const { services, app } = setup();
     try {
@@ -107,6 +139,7 @@ describe("settings redesign API", () => {
     const { defaults } = res.json();
     expect(defaults.settings.theme).toBe(DEFAULT_SETTINGS.theme);
     expect(defaults.settings.wallRecordingQuality).toBe("1080p");
+    expect(defaults.settings).toMatchObject({ recordingPlatformSubfolder: true, recordingRoomSubfolder: true });
     expect(defaults.settings.checkIntervalSec).toEqual(
       DEFAULT_SETTINGS.checkIntervalSec,
     );

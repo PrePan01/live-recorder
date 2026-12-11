@@ -10,6 +10,7 @@ import { StreamHealth, STREAM_IDLE_MS, MEDIA_IDLE_MS } from "./stream-health.js"
 import { trackFfmpeg } from "./ffmpeg-registry.js";
 import { resolveBin } from "../utils/ffmpeg.js";
 import { isFlvSequenceHeader, isFlvVideoKeyframe } from "./flv-tags.js";
+import { canTryAlternate, compatibleFlv, flvTagTimestamp, inspectFlv, rememberFlvTag, type FlvAlignment, type FlvJoinState } from "./flv-handoff.js";
 import { AppError } from "../types/error.js";
 import type { ErrorObject } from "../types/index.js";
 import { SeekIndexWriter, endSeekWriter, removeSeekIndexSidecar } from "../storage/seek-index.js";
@@ -47,6 +48,8 @@ export interface FlvNormalizerOptions {
   appendBaseBytes?: number;
   /** 关键帧/序列头回调（跳播定位索引）。 */
   onTag?: (info: FlvTagInfo) => void;
+  joinState?: FlvJoinState;
+  alignment?: FlvAlignment;
 }
 
 /**
@@ -75,8 +78,15 @@ export class FlvTimestampNormalizer {
   /** 本段已产出的字节数（含 FLV 头），配合 appendBaseBytes 得到标签落盘偏移。 */
   private emittedBytes = 0;
   private awaitingKeyframe: boolean;
+  private joinRawStart: number | undefined;
 
-  constructor(private readonly options: FlvNormalizerOptions = {}) { this.awaitingKeyframe = options.requireKeyframe ?? false; }
+  constructor(private readonly options: FlvNormalizerOptions = {}) {
+    this.awaitingKeyframe = !options.alignment && Boolean(options.requireKeyframe);
+    if (options.alignment) {
+      this.base = (options.offsetMs ?? 0) - options.alignment.offsetMs;
+      this.maxTs = options.offsetMs ?? 0;
+    }
+  }
 
   /** 本段最后一个媒体时间戳（毫秒，含续录偏移）。 */
   get hasMedia(): boolean { return this.rawByTrack.size > 0; }
@@ -130,7 +140,7 @@ export class FlvTimestampNormalizer {
     }
     if (previousRaw === undefined) this.epochByTrack.set(tagType, this.epochShift);
     this.rawByTrack.set(tagType, rawTs);
-    const ts = Math.max(this.lastByTrack.get(tagType) ?? shift, rawTs - this.base + shift + (this.epochByTrack.get(tagType) ?? 0));
+    const ts = Math.max(this.lastByTrack.get(tagType) ?? (this.options.alignment ? 0 : shift), rawTs - this.base + shift + (this.epochByTrack.get(tagType) ?? 0));
     this.lastByTrack.set(tagType, ts);
     FlvTimestampNormalizer.writeTs(this.buffer, offset, ts);
     if (ts > this.maxTs) this.maxTs = ts;
@@ -166,6 +176,7 @@ export class FlvTimestampNormalizer {
     // FLV 头（9）+ PreviousTagSize0（4）= 13 字节，之后才是标签流。
     // 续录时文件里已有文件头，只消费这 13 字节、不再写入，避免文件中途多出一个头。
     if (!this.headerEmitted && this.buffer.length >= 13) {
+      if (this.options.joinState) this.options.joinState.flags = this.buffer[4]! & 5;
       if (!this.options.skipHeader) {
         out.push(this.buffer.subarray(0, 13));
         this.emittedBytes += 13;
@@ -180,12 +191,33 @@ export class FlvTimestampNormalizer {
       const dataSize = this.buffer.readUIntBE(offset + 1, 3);
       const tagLen = 11 + dataSize + 4; // 标签头 + 数据 + PreviousTagSize
       if (offset + tagLen > this.buffer.length) break;
-      if (this.awaitingKeyframe && (tagType === 8 || tagType === 9) && !isFlvSequenceHeader(this.buffer, offset)) {
-        if (isFlvVideoKeyframe(this.buffer, offset)) this.awaitingKeyframe = false;
-        else { offset += tagLen; continue; }
+      const alignment = this.options.alignment;
+      if (alignment && (tagType === 8 || tagType === 9) && !this.rawByTrack.has(tagType)) {
+        const end = tagType === 8 ? alignment.audioThroughMs : alignment.videoThroughMs;
+        if (isFlvSequenceHeader(this.buffer, offset) ||
+            (end !== undefined && flvTagTimestamp(this.buffer, offset) + alignment.offsetMs <= end)) {
+          offset += tagLen;
+          continue;
+        }
       }
-      if (tagType === 8 || tagType === 9)
-        this.notifyTag(tagType, offset, tagLen, this.mediaTag(tagType, offset));
+      if (this.awaitingKeyframe && (tagType === 8 || tagType === 9) && !isFlvSequenceHeader(this.buffer, offset)) {
+        if (isFlvVideoKeyframe(this.buffer, offset)) {
+          this.awaitingKeyframe = false;
+          if (this.options.joinState) this.joinRawStart = flvTagTimestamp(this.buffer, offset);
+        } else { offset += tagLen; continue; }
+      } else if (this.joinRawStart !== undefined) {
+        if (isFlvVideoKeyframe(this.buffer, offset)) this.joinRawStart = undefined;
+        else if ((tagType === 8 || tagType === 9) && !isFlvSequenceHeader(this.buffer, offset) &&
+            flvTagTimestamp(this.buffer, offset) < this.joinRawStart) {
+          offset += tagLen;
+          continue;
+        }
+      }
+      if (tagType === 8 || tagType === 9) {
+        const timestamp = this.mediaTag(tagType, offset);
+        if (this.options.joinState) rememberFlvTag(this.options.joinState, this.buffer, offset, timestamp);
+        this.notifyTag(tagType, offset, tagLen, timestamp);
+      }
       out.push(this.buffer.subarray(offset, offset + tagLen));
       this.emittedBytes += tagLen;
       offset += tagLen;
@@ -270,8 +302,7 @@ export class StreamRecordingEngine implements RecordingEngine {
       } else if (input.format === "hls-fmp4") {
         yield* this.runFragmentedHls(input, outputPath ?? null, resume);
       } else {
-        const response = await this.fetchResponse(input.url, input.headers, "拉流");
-        yield* this.runFlv(response.body!, outputPath ?? null, resume);
+        yield* this.runDirectFlv(input, outputPath ?? null, resume);
       }
     } catch (err) {
       this.controller?.abort();
@@ -289,6 +320,84 @@ export class StreamRecordingEngine implements RecordingEngine {
         endTimestampMs: this.lastTimestampMs,
         ...(this.hlsCursor ? { hlsCursor: this.hlsCursor } : {}),
       };
+    }
+  }
+
+  private async *runDirectFlv(
+    input: StreamInput, outputPath: string | null, resume?: RecordingResumeOptions,
+  ): AsyncIterable<RecordingEvent> {
+    const join = resume?.flvJoin;
+    if (!join || !outputPath) {
+      const response = await this.fetchResponse(input.url, input.headers, "拉流");
+      yield* this.runFlv(response.body!, outputPath, resume);
+      return;
+    }
+    const parent = this.controller!.signal;
+    const urls = [...new Set([input.url, ...(input.alternateUrls ?? [])])].slice(0, 3);
+    let deadline = join.fast ? performance.now() + 6_000 : undefined;
+    for (const [index, url] of urls.entries()) {
+      const started = performance.now();
+      const remaining = urls.slice(index + 1);
+      if (deadline !== undefined && started >= deadline)
+        throw new AppError("NETWORK_UNAVAILABLE", "直播备线尝试超时", { retryable: true, details: { trigger: "alternate_timeout" } });
+      const request = new AbortController();
+      const abort = () => request.abort(parent.reason);
+      parent.throwIfAborted();
+      parent.addEventListener("abort", abort, { once: true });
+      join.attempt({ url, remaining, stage: "connecting", elapsedMs: 0 });
+      const budget = Math.min(this.stallTimeoutMs,
+        deadline === undefined ? this.stallTimeoutMs : (deadline - started) / (remaining.length + 1));
+      const timer = setTimeout(() => request.abort(new AppError("NETWORK_UNAVAILABLE", "等待直播线路媒体超时", {
+        retryable: true, details: { trigger: "request_timeout" },
+      })), Math.max(1, budget));
+      timer.unref();
+      let body: ReadableStream<Uint8Array> | undefined;
+      let inspected: Awaited<ReturnType<typeof inspectFlv>> | undefined;
+      let admitted = false;
+      try {
+        const response = await this.fetchResponse(url, input.headers, "拉流", request, budget);
+        body = response.body!;
+        join.attempt({ url, remaining, stage: "connected", elapsedMs: Math.round(performance.now() - started), httpStatus: response.status });
+        const append = resume.append && (join.state.keyframes.length > 0 ||
+          Boolean((await stat(outputPath).catch(() => null))?.size));
+        const sameBroadcast = join.sameBroadcast || join.sameUrlWithoutId === url;
+        if (append || index > 0 || join.fast) {
+          inspected = await inspectFlv(body, request.signal, append && sameBroadcast
+            ? { state: join.state, endTimestampMs: this.lastTimestampMs } : undefined, this.downloadObserver);
+          body = inspected.replay;
+        }
+        clearTimeout(timer);
+        parent.throwIfAborted();
+        let target = outputPath;
+        let options = resume;
+        let alignment: FlvAlignment | undefined;
+        if (append && inspected) {
+          if (sameBroadcast && compatibleFlv(join.state, inspected.state)) {
+            alignment = inspected.alignment;
+            if (!alignment) this.lastTimestampMs += 1;
+          } else {
+            const rotated = await join.rotate();
+            target = rotated.filePath;
+            options = { ...resume, recordingId: rotated.recordingId, append: false, timestampOffsetMs: 0 };
+            this.lastTimestampMs = 0;
+          }
+        }
+        admitted = true;
+        yield* this.runFlv(body, target, options, undefined, inspected !== undefined, alignment);
+        return;
+      } catch (error) {
+        const cause = this.toErrorObject(request.signal.reason instanceof AppError ? request.signal.reason : error);
+        const willTryNext = !admitted && !parent.aborted && remaining.length > 0 && canTryAlternate(cause);
+        join.attempt({ url, remaining, stage: "failed", elapsedMs: Math.round(performance.now() - started), error: cause, willTryNext });
+        if (!willTryNext)
+          throw request.signal.reason instanceof AppError ? request.signal.reason : error;
+        deadline ??= performance.now() + 6_000;
+      } finally {
+        clearTimeout(timer);
+        parent.removeEventListener("abort", abort);
+        request.abort();
+        if (body && !body.locked) await body.cancel().catch(() => undefined);
+      }
     }
   }
 
@@ -354,6 +463,8 @@ export class StreamRecordingEngine implements RecordingEngine {
     outputPath: string | null,
     resume?: RecordingResumeOptions,
     checkEnd?: (hasMedia: boolean) => Promise<void>,
+    probed = false,
+    alignment?: FlvAlignment,
   ): AsyncIterable<RecordingEvent> {
     // 续录：追加写入已有文件；文件里已有 FLV 头时不再重复写入（首段 0 字节时仍需补头）。
     const append = Boolean(resume?.append);
@@ -385,7 +496,9 @@ export class StreamRecordingEngine implements RecordingEngine {
     const normalizer = new FlvTimestampNormalizer({
       rebaseFromFirstMedia: true,
       skipHeader: Boolean(existing && existing.size > 0),
-      requireKeyframe: Boolean(existing && existing.size > 0),
+      requireKeyframe: probed || Boolean(existing && existing.size > 0),
+      ...(resume?.flvJoin ? { joinState: resume.flvJoin.state } : {}),
+      ...(alignment ? { alignment } : {}),
       offsetMs: this.lastTimestampMs,
       appendBaseBytes: existing?.size ?? 0,
       ...(seekWriter
@@ -395,7 +508,7 @@ export class StreamRecordingEngine implements RecordingEngine {
         : {}),
     });
     const previewNormalizer = outputPath
-      ? new FlvTimestampNormalizer({ rebaseFromFirstMedia: true })
+      ? new FlvTimestampNormalizer({ rebaseFromFirstMedia: true, ...(alignment ? { requireKeyframe: true } : {}) })
       : null;
     let size = existing?.size ?? 0;
     const reader = body.getReader();
@@ -419,7 +532,7 @@ export class StreamRecordingEngine implements RecordingEngine {
         const receivedAt = Date.now();
         const previousTs = normalizer.lastTimestampMs;
         const chunk = Buffer.from(value);
-        this.downloadObserver?.(chunk.length);
+        if (!probed) this.downloadObserver?.(chunk.length);
         // 写盘归一器会原地修改时间戳，观看支路须先处理自己的副本。
         // 每个新上游都发送 FLV 头并从本段起播，绝不沿用文件的续录偏移。
         const previewParts = previewNormalizer?.push(Buffer.from(chunk));
@@ -777,11 +890,13 @@ function httpStreamError(status: number, what: string): AppError {
   if (status === 401 || status === 403 || status === 410) {
     return new AppError("STREAM_URL_EXPIRED", `${what}失败 HTTP ${status}`, {
       retryable: true,
+      details: { httpStatus: status },
     });
   }
   if (status >= 500) {
     return new AppError("PLATFORM_SERVER_ERROR", `${what}失败 HTTP ${status}`, {
       retryable: true,
+      details: { httpStatus: status },
     });
   }
   return new AppError("NETWORK_UNAVAILABLE", `${what}失败 HTTP ${status}`, {

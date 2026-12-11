@@ -43,8 +43,8 @@ export async function stopWallRecording(id: string): Promise<WallTask> {
   return (await http.post<{ task: WallTask }>(`${BASE}/${id}/stop`)).data.task;
 }
 
-export async function listWallRecordings(page: number, pageSize: number) {
-  return (await http.get<{ items: WallRecording[]; total: number }>(BASE, { params: { page, pageSize } })).data;
+export async function listWallRecordings(page: number, pageSize: number, signal?: AbortSignal) {
+  return (await http.get<{ items: WallRecording[]; total: number }>(BASE, { params: { page, pageSize }, signal })).data;
 }
 
 export async function openWallRecording(id: string, target: 'open' | 'play'): Promise<void> {

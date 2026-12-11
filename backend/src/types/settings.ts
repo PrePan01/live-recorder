@@ -63,6 +63,8 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface AppSettings {
   recordingDirectory: string;
+  recordingPlatformSubfolder?: boolean;
+  recordingRoomSubfolder?: boolean;
   maxConcurrentRecordings: number;
   /** 录制默认清晰度（阶段 C 生效）；recordings.quality 内部列记录实际使用值。 */
   quality: Quality;
@@ -185,6 +187,8 @@ export const DEFAULT_PIPELINE_CONFIG: PipelineConfig = {
 
 export interface SettingsView {
   recordingDirectory: string;
+  recordingPlatformSubfolder: boolean;
+  recordingRoomSubfolder: boolean;
   maxConcurrentRecordings: number;
   quality: Quality;
   wallRecordingQuality: WallRecordingQuality;

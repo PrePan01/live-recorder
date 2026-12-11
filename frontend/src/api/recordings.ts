@@ -4,6 +4,9 @@ import type { StreamHealth } from "../types/streamHealth";
 import type {
   PagedRecordings,
   Recording,
+  RecordingGroup,
+  RecordingGroupBy,
+  RecordingPage,
   RecordingQuery,
   RecordingMarker,
 } from "../types/recording";
@@ -141,9 +144,22 @@ export async function verifyRecordings(
 
 export async function fetchRecordings(
   query: RecordingQuery,
+  signal?: AbortSignal,
 ): Promise<PagedRecordings> {
   const { data } = await http.get<PagedRecordings>("/recordings", {
     params: query,
+    signal,
+  });
+  return data;
+}
+
+export async function fetchRecordingGroups(
+  query: Omit<RecordingQuery, "groupBy" | "recordingId"> & { groupBy: RecordingGroupBy },
+  signal?: AbortSignal,
+): Promise<RecordingPage<RecordingGroup>> {
+  const { data } = await http.get<RecordingPage<RecordingGroup>>("/recordings/groups", {
+    params: query,
+    signal,
   });
   return data;
 }
@@ -151,6 +167,19 @@ export async function fetchRecordings(
 export interface BatchDeleteResult {
   deleted: string[];
   failed: Array<{ id: string; reason: string }>;
+}
+
+export async function checkMissingRecordings(
+  ids: string[],
+  signal: AbortSignal,
+): Promise<string[]> {
+  const params = new URLSearchParams();
+  for (const id of ids) params.append("id", id);
+  const { data } = await http.get<{ missingIds: string[] }>(
+    "/recordings/check-missing", { params, signal },
+  );
+  if (!Array.isArray(data?.missingIds)) throw new Error("录像核对响应格式无效");
+  return data.missingIds;
 }
 
 export async function batchDeleteRecordings(

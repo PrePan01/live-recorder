@@ -1,5 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { DouyinAdapter } from "../../src/platform/douyin/index.js";
+
+it("preserves Douyin roomStore when optional webpage backup data exceeds the native payload limit", () => {
+  const source = readFileSync(new URL(
+    "../../../frontend/src-tauri/src/platform/douyin/douyin_room.js", import.meta.url,
+  ), "utf8");
+  const flight = (data: unknown) => `self.__pace_f.push([1,${JSON.stringify(JSON.stringify(data))}])`;
+  const main = flight({ roomStore: { padding: "主".repeat(330_000) } });
+  const large = flight({ backup_push_id: 1, backup: { padding: "备".repeat(25_000) } });
+  const small = flight({ backup_push_id: 2, backup: { flv: "https://backup.douyincdn.com/live.flv" } });
+  const window = {} as { __lrDouyinPage: { snapshot(): string } };
+  runInNewContext(source, {
+    window,
+    location: { origin: "https://live.douyin.com", pathname: "/123456" },
+    document: { readyState: "complete", scripts: [large, main, small].map(text => ({ text })), addEventListener() {} },
+    XMLHttpRequest: class { send() {} },
+    TextEncoder,
+  });
+  expect(window.__lrDouyinPage.snapshot()).toBe(`<script>${main}</script><script>${small}</script>`);
+});
 
 function mockFetcher(resolver: (url: string) => unknown): typeof fetch {
   return async (url) =>
@@ -40,6 +61,47 @@ function livePayload(overrides: Record<string, unknown> = {}): unknown {
 }
 
 describe("DouyinAdapter", () => {
+  it.each(["compatible", "different codec", "different main", "no backup"] as const)(
+    "collects only an explicit same-quality FLV backup from separate webpage data: %s",
+    async scenario => {
+      const room = "https://live.douyin.com/123456";
+      const cookie = "sessionid=valid; ttwid=visitor";
+      const primary = "https://pull-flv-f11.douyinliving.com/stage/live.flv?legacy=1";
+      const backup = "http://pull-flv-f6.douyinliving.com/stage/live.flv?signature=backup";
+      const params = { VCodec: "h264", resolution: "1080x1920", vbitrate: 8_851_456 };
+      const streamData = {
+        common: { main_push_id: 819, backup_push_id: 819 },
+        data: { origin: {
+          main: {
+            flv: scenario === "different main" ? primary.replace("/live.flv", "/other.flv") : primary.replace("legacy=1", "sdk=1"),
+            sdk_params: JSON.stringify(params),
+          },
+          ...(scenario === "no backup" ? {} : { backup: {
+            flv: backup,
+            sdk_params: JSON.stringify({ ...params, VCodec: scenario === "different codec" ? "h265" : "h264" }),
+          } }),
+        } },
+      };
+      const entry = {
+        id_str: "7707304016658909967", title: "直播标题", status: 2, owner: { nickname: "主播" },
+        stream_url: { flv_pull_url: { FULL_HD1: primary } },
+      };
+      const state = [{ state: { roomStore: { roomInfo: { room: entry } } } }];
+      const flight = (value: string) => `<script>self.__pace_f.push([1,${JSON.stringify(value)}])</script>`;
+      const html = flight(JSON.stringify(streamData)) + flight(`0:${JSON.stringify(state)}`);
+      const adapter = new DouyinAdapter(async url => String(url) === room
+        ? new Response(html, { headers: { "Content-Type": "text/html" } }) : new Response(""));
+      const live = await adapter.resolveRecordingSource(room, "original", cookie);
+      expect(live.status).toBe("live");
+      if (live.status !== "live") throw new Error("expected live");
+      expect(live.stream.url).toBe(primary);
+      const expected = scenario === "compatible" ? [backup] : undefined;
+      expect(live.stream.alternateUrls).toEqual(expected);
+      const detection = await adapter.checkLiveStatus(room, cookie);
+      expect(adapter.getStreamUrlFromStatus(room, "original", cookie, detection)?.alternateUrls).toEqual(expected);
+    },
+  );
+
   it.each([
     'https://www.douyin.com/root/live/123456',
     ' https://www.douyin.com/root/live/123456/?from=web#live ',

@@ -1,9 +1,10 @@
 // 图表卡片组件
-import { useEffect, useRef } from "react";
+import { lazy, Suspense } from "react";
 import type { ReactNode } from "react";
 import { Card, Empty, Spin } from "antd";
 import type { EChartsOption } from "echarts";
-import { echarts, type ChartInstance } from "../../../utils/echarts";
+
+const EChartCanvas = lazy(() => import("./EChartCanvas"));
 
 interface Props {
   title: ReactNode;
@@ -27,33 +28,6 @@ export function EChartCard({
   height = 300,
   chartName,
 }: Props) {
-  const elRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<ChartInstance | null>(null);
-
-  useEffect(() => {
-    const el = elRef.current;
-    if (!el) return undefined;
-    const chart = echarts.init(el);
-    chartRef.current = chart;
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      chart.dispose();
-      chartRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    if (empty || !option) {
-      chart.clear();
-      return;
-    }
-    chart.setOption(option, { notMerge: true });
-  }, [option, empty]);
-
   return (
     <Card
       title={title}
@@ -62,20 +36,32 @@ export function EChartCard({
       data-chart={chartName}
     >
       <div className="lr-chart" style={{ height }}>
-        <div ref={elRef} className="lr-chart__canvas" />
-        {empty ? (
-          <div className="lr-chart__overlay">
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={emptyText}
-            />
-          </div>
-        ) : null}
-        {loading ? (
-          <div className="lr-chart__overlay lr-chart__overlay--loading">
-            <Spin />
-          </div>
-        ) : null}
+        <Suspense
+          fallback={
+            <div
+              className="lr-chart__overlay lr-chart__overlay--loading"
+              role="status"
+              aria-label="正在加载统计图表"
+            >
+              <Spin />
+            </div>
+          }
+        >
+          <EChartCanvas option={option} empty={empty} />
+          {empty ? (
+            <div className="lr-chart__overlay">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={emptyText}
+              />
+            </div>
+          ) : null}
+          {loading ? (
+            <div className="lr-chart__overlay lr-chart__overlay--loading">
+              <Spin />
+            </div>
+          ) : null}
+        </Suspense>
       </div>
     </Card>
   );

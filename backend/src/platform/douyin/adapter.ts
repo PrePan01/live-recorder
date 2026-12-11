@@ -4,6 +4,7 @@ import {
 } from "../status-fallback.js";
 import { DouyinEnterLog } from "./enter-log.js";
 import { normalizeDouyinUrl, parseDouyinRoomId } from "./url.js";
+import { explicitFlvBackup, pageStreamData } from "./backup.js";
 import { AppError } from "../../types/error.js";
 import { checkDouyinCookieStatus } from "../../security/douyin-authorization.js";
 import type { NativeBrowserResponse } from "../native-browser.js";
@@ -66,6 +67,7 @@ interface DouyinEnterData {
     stream_url?: {
       flv_pull_url?: Record<string, string>;
       default_resolution?: string;
+      live_core_sdk_data?: { pull_data?: { stream_data?: unknown } };
     };
   }>;
 }
@@ -78,6 +80,7 @@ interface DouyinEnterResponse {
   status_code?: number;
   data?: DouyinEnterData;
   roomPageHtml?: string;
+  pagePlaybackSources?: unknown[];
 }
 
 type DouyinRoom = NonNullable<DouyinEnterData["data"]>[number];
@@ -146,7 +149,7 @@ function roomFromPage(
           title: candidate.title,
           user: candidate.owner ?? candidate.user,
           cover: candidate.cover,
-          stream_url: { flv_pull_url: flv },
+          stream_url: { ...candidate.stream_url, flv_pull_url: flv },
         };
       }
     } catch {
@@ -356,7 +359,7 @@ export class DouyinAdapter implements PlatformAdapter {
   private readonly enterLog = new DouyinEnterLog();
   private readonly detectedStreams = new WeakMap<
     Pick<LiveStatusResult, "streamSessionId" | "streamTitle">,
-    { roomId: string; cookie: string; entry: DouyinRoom }
+    { roomId: string; cookie: string; entry: DouyinRoom; pagePlaybackSources?: unknown[] }
   >();
   private readonly previewDetections = new Map<string, PreviewDetection>();
   private nickCache = new Map<
@@ -1068,10 +1071,11 @@ export class DouyinAdapter implements PlatformAdapter {
     this.detectedStreams.set(result, {
       roomId,
       cookie,
+      ...(data.roomPageHtml ? { pagePlaybackSources: pageStreamData(data.roomPageHtml) } : {}),
       entry: {
         ...(entry.id_str !== undefined ? { id_str: entry.id_str } : {}),
         ...(entry.id !== undefined ? { id: entry.id } : {}),
-        stream_url: { flv_pull_url: flv },
+        stream_url: { ...entry.stream_url, flv_pull_url: flv },
       },
     });
     // Reuse only a known broadcast and the most recent check for this room.
@@ -1140,7 +1144,10 @@ export class DouyinAdapter implements PlatformAdapter {
     )
       return;
     return this.streamFromRoomInfo(
-      { status_code: 0, data: { data: [detected.entry] } },
+      {
+        status_code: 0, data: { data: [detected.entry] },
+        ...(detected.pagePlaybackSources ? { pagePlaybackSources: detected.pagePlaybackSources } : {}),
+      },
       detected.roomId,
       quality,
       cookie,
@@ -1283,10 +1290,16 @@ export class DouyinAdapter implements PlatformAdapter {
       );
     }
     const picked = pickResolution(flv, quality);
+    const broadcastId = entry.id_str ?? entry.id;
+    const backup = broadcastId && explicitFlvBackup(picked.url, [
+      entry.stream_url?.live_core_sdk_data?.pull_data?.stream_data,
+      ...(data.pagePlaybackSources ?? (data.roomPageHtml ? pageStreamData(data.roomPageHtml) : [])),
+    ]);
     return {
       url: picked.url,
       format: "flv",
       actualQuality: picked.quality,
+      ...(backup ? { alternateUrls: [backup] } : {}),
       ...(entry.id_str || entry.id
         ? { streamSessionId: entry.id_str ?? entry.id }
         : {}),

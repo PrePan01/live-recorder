@@ -295,13 +295,12 @@ export class BilibiliAdapter implements PlatformAdapter {
     targetQn: number,
     roomId: number,
     previousHost?: string,
-  ): { url: string; format: StreamUrlResult["format"]; actualQn: number } | null {
+  ): { url: string; format: StreamUrlResult["format"]; actualQn: number; alternateUrls: string[] } | null {
     const streams = data.data?.playurl_info?.playurl?.stream ?? [];
     const ordered = [...streams].sort(
       (a, b) => rankProtocol(a.protocol_name) - rankProtocol(b.protocol_name),
     );
-    let best: { url: string; format: StreamUrlResult["format"]; actualQn: number } | null =
-      null;
+    let best: ReturnType<BilibiliAdapter["pickStream"]> = null;
     for (const stream of ordered) {
       const formats = [...(stream.format ?? [])].sort(
         (a, b) => rankFormat(a.format_name) - rankFormat(b.format_name),
@@ -331,10 +330,13 @@ export class BilibiliAdapter implements PlatformAdapter {
             url: string;
             format: StreamUrlResult["format"];
             actualQn: number;
+            alternateUrls: string[];
           } = {
             url: `${info.host}${codec.base_url}${info.extra ?? ""}`,
             format: isFlv ? "flv" : fmt.format_name === "fmp4" ? "hls-fmp4" : "hls",
             actualQn: granted,
+            alternateUrls: isFlv ? eligible.filter(source => source.host !== streamHost(info.host))
+              .map(({ info: backup }) => `${backup.host}${codec.base_url}${backup.extra ?? ""}`) : [],
           };
           // 多个 codec 的 current_qn 通常相同（画质由请求参数协商），此处仅作稳健的择优。
           if (
@@ -581,6 +583,9 @@ export class BilibiliAdapter implements PlatformAdapter {
       url: picked.url,
       format: picked.format,
       actualQuality: qnToQuality(picked.actualQn),
+      ...(picked.format === "flv" && picked.alternateUrls.length > 0
+        ? { alternateUrls: [...new Set(picked.alternateUrls)].filter(url => url !== picked.url).slice(0, 2) }
+        : {}),
       ...(data.data.live_time && data.data.live_time > 0
         ? { streamSessionId: `${roomId}:${data.data.live_time}` }
         : {}),

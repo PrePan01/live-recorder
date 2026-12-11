@@ -17,10 +17,10 @@ try {
   // 显式列出测试文件，避免不同系统的通配符行为不一致。
   run(process.execPath, ['--test', ...readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.test.mjs')).sort().map((name) => `scripts/${name}`)]);
   run(npm, ['--prefix', 'backend', 'run', 'build']);
-  run(npm, ['--prefix', 'backend', 'test']);
   run(npm, ['--prefix', 'frontend', 'run', 'lint']);
   // 本地完整验证会在打包时构建前端，此处跳过重复构建。
   if (!process.argv.includes('--build-in-installer')) run(npm, ['--prefix', 'frontend', 'run', 'build']);
+  run(npm, ['--prefix', 'backend', 'test']);
   run(npm, ['--prefix', 'frontend', 'test']);
 } catch (error) {
   console.error(error.message);

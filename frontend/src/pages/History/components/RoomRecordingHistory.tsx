@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   App,
   Button,
-  Collapse,
-  DatePicker,
   Input,
   Modal,
   Popconfirm,
@@ -12,32 +10,55 @@ import {
   Table,
   Typography,
 } from "antd";
-import dayjs from "dayjs";
+import type { Dayjs } from "dayjs";
+import { useLocation, useNavigate } from "react-router-dom";
 import { fetchUploads, uploadRecording } from "../../../api/openlist";
 import { verifyRecordings } from "../../../api/recordings";
-import { DanmakuPlayerModal } from "../../../components/danmuku/DanmakuPlayerModal";
+import RouteLoading from "../../../components/RouteLoading";
 import { useResizableColumns } from "../../../hooks/useResizableColumns";
 import { useRecordingStore } from "../../../stores/recordingStore";
 import { useRoomStore } from "../../../stores/roomStore";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { retryUploadAndSync } from "../../../stores/uploadStore";
 import { ApiError } from "../../../types/error";
-import type { Recording } from "../../../types/recording";
+import type {
+  Recording,
+  RecordingFilters,
+  RecordingGroupBy,
+} from "../../../types/recording";
 import { describeError } from "../../../utils/error/errorMap";
 import { buildRecordingColumns } from "../../../utils/recording/recordingColumns";
 import { roomSavesDanmaku } from "../../../utils/room/roomDanmaku";
-import PipelineDrawer from "./PipelineDrawer";
 import RecordingBackupExport from "./RecordingBackupExport";
-import UploadErrorDetailsModal from "./UploadErrorDetailsModal";
+
+const GroupedRecordingHistory = lazy(() => import("./GroupedRecordingHistory"));
+const RecordingDateFilter = lazy(() => import("./RecordingDateFilter"));
+const PipelineDrawer = lazy(() => import("./PipelineDrawer"));
+const UploadErrorDetailsModal = lazy(() => import("./UploadErrorDetailsModal"));
+const DanmakuPlayerModal = lazy(() =>
+  import("../../../components/danmuku/DanmakuPlayerModal").then((module) => ({
+    default: module.DanmakuPlayerModal,
+  })),
+);
+
+export type RecordingGrouping = "none" | RecordingGroupBy;
 
 export default function RoomRecordingHistory({
-  grouped,
+  grouping,
   hidden,
+  filters,
+  onFilterChange,
+  onPageChange,
 }: {
-  grouped: boolean;
+  grouping: RecordingGrouping;
   hidden: boolean;
+  filters: RecordingFilters;
+  onFilterChange: (patch: RecordingFilters) => void;
+  onPageChange: (page: number, pageSize: number) => void;
 }) {
   const { message } = App.useApp();
+  const location = useLocation();
+  const navigate = useNavigate();
   const {
     items,
     total,
@@ -45,6 +66,7 @@ export default function RoomRecordingHistory({
     pageSize,
     loading,
     fetchHistory,
+    invalidateRecordingGroups,
     openDirectory,
     renameRecording,
     removeRecording,
@@ -55,93 +77,69 @@ export default function RoomRecordingHistory({
   const globalDanmakuEnabled = useSettingsStore(
     (state) => state.settings?.danmaku?.enabled ?? false,
   );
-  const fetchRooms = useRoomStore((s) => s.fetchRooms);
   const [titleInput, setTitleInput] = useState("");
-  const [titleSearch, setTitleSearch] = useState("");
-  // 支持 /history?roomId= 深链（设置页告警「查看」入口落点，仅初始化读取一次）。
-  const [roomId, setRoomId] = useState<string | undefined>(
-    () =>
-      new URLSearchParams(window.location.search).get("roomId") ?? undefined,
-  );
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(
-    null,
-  );
+  const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [renaming, setRenaming] = useState<Recording | null>(null);
   const [danmakuRec, setDanmakuRec] = useState<Recording | null>(null);
   const danmakuRoom = danmakuRec
     ? rooms.find((room) => room.id === danmakuRec.roomId)
     : undefined;
-  const [danmakuAt, setDanmakuAt] = useState(0);
+  const [danmakuAt, setDanmakuAt] = useState<number>();
   const [renameValue, setRenameValue] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
-  const [pipelineRec, setPipelineRec] = useState<Recording | null>(null);
+  const [pipelineRec, setPipelineRec] = useState<Recording | null>();
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [, setTick] = useState(0);
   const [uploadErrorRecording, setUploadErrorRecording] =
-    useState<Recording | null>(null);
+    useState<Recording | null>();
 
-  // 录制中记录时长本地走时：每秒重渲染一次，不再依赖后端每秒 SSE（QA 性能建议③）。
   useEffect(() => {
+    if (hidden || grouping !== "none") return;
     const hasRecording = items.some(
       (r) => r.state === "recording" || r.state === "reconnecting",
     );
     if (!hasRecording) return;
     const timer = setInterval(() => {
-      // 后台不刷相对时间（表格无人观看）；回前台下一次心跳即更新。
       if (document.visibilityState !== "visible") return;
       setTick((t) => t + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [items]);
+  }, [grouping, hidden, items]);
 
   useEffect(() => {
-    const q: {
-      page: number;
-      title?: string;
-      roomId?: string;
-      dateFrom?: string;
-      dateTo?: string;
-    } = {
-      page: 1,
-      title: titleSearch || undefined,
-      roomId,
-      dateFrom: dateRange
-        ? dateRange[0].startOf("day").toISOString()
-        : undefined,
-      dateTo: dateRange ? dateRange[1].endOf("day").toISOString() : undefined,
-    };
-    void fetchHistory(q).catch(() =>
-      message.error("历史列表加载失败，请稍后重试"),
-    );
-    if (rooms.length === 0) void fetchRooms();
-  }, [fetchHistory, titleSearch, roomId, dateRange]);
+    setSelectedKeys([]);
+  }, [grouping]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    if (hidden || grouping !== "none") return;
+    const params = new URLSearchParams(location.search);
     const focusId = params.get("focus");
-    if (!focusId || items.length === 0) return;
-    const el = document.querySelector(
-      `[data-rec-id="${focusId}"]`,
-    ) as HTMLElement | null;
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.style.transition = "background 1s ease";
-      el.style.background = "var(--lr-hover-bg)";
-      setTimeout(() => {
-        el.style.background = "";
-      }, 2000);
-    }
-    window.history.replaceState({}, "", "/history");
-  }, [items]);
+    if (!focusId) return;
+    const el = document.querySelector<HTMLElement>(
+      `[data-rec-id="${CSS.escape(focusId)}"]`,
+    );
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.animate(
+      [{ backgroundColor: "var(--lr-hover-bg)" }, { backgroundColor: "transparent" }],
+      { duration: 2000 },
+    );
+    params.delete("focus");
+    void navigate(
+      { pathname: location.pathname, search: params.toString(), hash: location.hash },
+      { replace: true, state: location.state },
+    );
+  }, [grouping, hidden, items, location, navigate]);
 
   const roomName = useMemo(
     () => new Map(rooms.map((r) => [r.id, r.displayName])),
     [rooms],
   );
   const roomLabel = useCallback(
-    (r: Recording) => r.roomName || roomName.get(r.roomId) || r.roomId,
+    (r: Pick<Recording, "roomId" | "roomName">) =>
+      r.roomName || roomName.get(r.roomId) || r.roomId,
     [roomName],
   );
 
@@ -204,14 +202,19 @@ export default function RoomRecordingHistory({
       );
     }
   }, [selectedKeys, message, fetchHistory]);
+
   const handleManualUpload = useCallback(
     async (recordingId: string) => {
       try {
         await uploadRecording(recordingId);
         message.success("已触发上传");
-        void fetchHistory().catch(() =>
-          message.error("历史列表刷新失败，请稍后重试"),
-        );
+        if (grouping === "none") {
+          void fetchHistory().catch(() =>
+            message.error("历史列表刷新失败，请稍后重试"),
+          );
+        } else {
+          invalidateRecordingGroups();
+        }
       } catch (e) {
         const msg = e instanceof ApiError ? e.message : "上传失败";
         message.error(msg);
@@ -226,7 +229,7 @@ export default function RoomRecordingHistory({
         }
       }
     },
-    [message, fetchHistory],
+    [message, fetchHistory, grouping, invalidateRecordingGroups],
   );
 
   const handleExportCsv = async () => {
@@ -266,7 +269,7 @@ export default function RoomRecordingHistory({
         retryUploadFor,
         openDanmakuPlayer: (r, at) => {
           setDanmakuRec(r);
-          setDanmakuAt(at ?? 0);
+          setDanmakuAt(at);
         },
       }),
     [
@@ -286,17 +289,16 @@ export default function RoomRecordingHistory({
     ],
   );
 
-  const groups = useMemo(() => {
-    const map = new Map<string, Recording[]>();
-    items.forEach((r) => {
-      const key = r.streamSessionId ?? r.id;
-      map.set(key, [...(map.get(key) ?? []), r]);
-    });
-    return [...map.entries()].map(([sessionId, recs]) => ({ sessionId, recs }));
-  }, [items]);
-
   const { columns: resizedColumns, components: resizableComponents } =
     useResizableColumns<Recording>(columns);
+
+  const pagination = {
+    current: page,
+    pageSize,
+    total,
+    showSizeChanger: true,
+    onChange: onPageChange,
+  };
 
   return (
     <div hidden={hidden}>
@@ -309,25 +311,33 @@ export default function RoomRecordingHistory({
           value={titleInput}
           onChange={(event) => {
             setTitleInput(event.target.value);
-            if (!event.target.value) setTitleSearch("");
+            if (!event.target.value) onFilterChange({ title: undefined });
           }}
-          onSearch={(value) => setTitleSearch(value.trim())}
+          onSearch={(value) => onFilterChange({ title: value.trim() || undefined })}
         />
         <Select
           allowClear
           aria-label="按直播间筛选"
           placeholder="按直播间筛选"
           style={{ width: 200 }}
-          value={roomId}
-          onChange={setRoomId}
+          value={filters.roomId}
+          onChange={(roomId) => onFilterChange({ roomId })}
           options={rooms.map((r) => ({ value: r.id, label: r.displayName }))}
         />
-        <DatePicker.RangePicker
-          aria-label="录制日期范围"
-          style={{ width: 220 }}
-          value={dateRange}
-          onChange={(v) => setDateRange(v as [dayjs.Dayjs, dayjs.Dayjs] | null)}
-        />
+        <Suspense
+          fallback={<Input disabled style={{ width: 220 }} placeholder="录制日期范围" />}
+        >
+          <RecordingDateFilter
+            value={dateRange}
+            onChange={(range) => {
+              setDateRange(range);
+              onFilterChange({
+                dateFrom: range?.[0].startOf("day").toISOString(),
+                dateTo: range?.[1].endOf("day").toISOString(),
+              });
+            }}
+          />
+        </Suspense>
         <Button loading={exporting} onClick={() => void handleExportCsv()}>
           导出 CSV
         </Button>
@@ -352,35 +362,18 @@ export default function RoomRecordingHistory({
           </Button>
         </Popconfirm>
       </Space>
-      {grouped ? (
-        <Collapse
-          items={groups.map(({ sessionId, recs }) => ({
-            key: sessionId,
-            label: (
-              <Space>
-                <Typography.Text strong>
-                  {recs[0].streamTitle || "未命名场次"}
-                </Typography.Text>
-                <Typography.Text type="secondary">
-                  {dayjs(recs[0].startedAt).format("MM-DD HH:mm")} ·{" "}
-                  {recs.length} 段 · {roomLabel(recs[0])}
-                </Typography.Text>
-              </Space>
-            ),
-            children: (
-              <Table
-                rowKey="id"
-                size="small"
-                columns={resizedColumns}
-                components={resizableComponents}
-                dataSource={recs}
-                pagination={false}
-                sticky={{ offsetScroll: 8 }}
-                scroll={{ x: 1400 }}
-              />
-            ),
-          }))}
-        />
+      {grouping !== "none" ? (
+        <Suspense fallback={<RouteLoading />}>
+          <GroupedRecordingHistory
+            key={JSON.stringify([grouping, filters])}
+            grouping={grouping}
+            filters={filters}
+            roomLabel={roomLabel}
+            columns={resizedColumns}
+            components={resizableComponents}
+            hidden={hidden}
+          />
+        </Suspense>
       ) : (
         <Table
           rowKey="id"
@@ -397,38 +390,32 @@ export default function RoomRecordingHistory({
             onChange: setSelectedKeys,
           }}
           scroll={{ x: 1400 }}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            onChange: (p, ps) =>
-              void fetchHistory({ page: p, pageSize: ps, roomId }).catch(() =>
-                message.error("历史列表加载失败，请稍后重试"),
-              ),
-          }}
+          pagination={pagination}
         />
       )}
-      <PipelineDrawer
-        pipelineRec={pipelineRec}
-        onClose={() => setPipelineRec(null)}
-      />
+      {pipelineRec !== undefined && (
+        <Suspense fallback={<RouteLoading label="正在加载管线详情" />}>
+          <PipelineDrawer pipelineRec={pipelineRec} onClose={() => setPipelineRec(null)} />
+        </Suspense>
+      )}
       {danmakuRec ? (
-        <DanmakuPlayerModal
-          key={`${danmakuRec.id}:${danmakuAt}`}
-          recordingId={danmakuRec.id}
-          platform={danmakuRec.platform}
-          durationSeconds={(danmakuRec.metadata?.durationMs ?? 0) / 1000}
-          roomId={danmakuRec.roomId}
-          title={danmakuRec.streamTitle || danmakuRec.roomName}
-          filePath={danmakuRec.filePath ?? undefined}
-          hasDanmaku={
-            danmakuRec.hasDanmaku ?? (danmakuRec.danmakuCount ?? 0) > 0
-          }
-          savesDanmaku={roomSavesDanmaku(danmakuRoom, globalDanmakuEnabled)}
-          initialSecond={danmakuAt}
-          onClose={() => setDanmakuRec(null)}
-        />
+        <Suspense fallback={<RouteLoading label="正在加载弹幕播放器" />}>
+          <DanmakuPlayerModal
+            key={`${danmakuRec.id}:${danmakuAt}`}
+            recordingId={danmakuRec.id}
+            platform={danmakuRec.platform}
+            durationSeconds={(danmakuRec.metadata?.durationMs ?? 0) / 1000}
+            roomId={danmakuRec.roomId}
+            title={danmakuRec.streamTitle || danmakuRec.roomName}
+            filePath={danmakuRec.filePath ?? undefined}
+            hasDanmaku={
+              danmakuRec.hasDanmaku ?? (danmakuRec.danmakuCount ?? 0) > 0
+            }
+            savesDanmaku={roomSavesDanmaku(danmakuRoom, globalDanmakuEnabled)}
+            initialSecond={danmakuAt}
+            onClose={() => setDanmakuRec(null)}
+          />
+        </Suspense>
       ) : null}
       <Modal
         title="重命名录制"
@@ -465,10 +452,14 @@ export default function RoomRecordingHistory({
           />
         </Space>
       </Modal>
-      <UploadErrorDetailsModal
-        recording={uploadErrorRecording}
-        onClose={() => setUploadErrorRecording(null)}
-      />
+      {uploadErrorRecording !== undefined && (
+        <Suspense fallback={<RouteLoading label="正在加载上传错误详情" />}>
+          <UploadErrorDetailsModal
+            recording={uploadErrorRecording}
+            onClose={() => setUploadErrorRecording(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

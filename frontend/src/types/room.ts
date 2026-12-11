@@ -41,6 +41,7 @@ export interface Room {
   displayName: string;
   checkIntervalSec?: number | null;
   quality?: Quality | null;
+  recordingDirectory?: string | null;
   danmakuEnabled?: boolean | null;
   enabled: boolean;
   monitorState: MonitorState;
@@ -94,6 +95,7 @@ export interface RoomCreateInput {
 
 export interface RoomUpdateInput {
   enabled?: boolean;
+  recordingDirectory?: string | null;
   checkIntervalSec?: number | null;
   quality?: Quality | null;
   url?: string;

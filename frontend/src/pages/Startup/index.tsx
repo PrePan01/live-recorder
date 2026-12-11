@@ -5,7 +5,7 @@ import { useBootStore } from '../../stores/bootStore';
 
 const STEPS = ['获取实例锁', '启动本地服务', '检查健康与目录', '准备工作台'];
 
-export default function Startup() {
+export default function Startup({ redirectOnReady = true }: { redirectOnReady?: boolean }) {
   const {
     state,
     boot,
@@ -39,9 +39,9 @@ export default function Startup() {
   useEffect(() => {
     if (state === 'ready') {
       void refreshDiagnostics();
-      navigate('/monitor', { replace: true });
+      if (redirectOnReady) navigate('/monitor', { replace: true });
     }
-  }, [state, navigate, refreshDiagnostics]);
+  }, [state, navigate, refreshDiagnostics, redirectOnReady]);
 
   if (state === 'degraded') {
     return (

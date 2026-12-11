@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import {
   DEFAULT_WALL_AUDIO,
   applyAddRooms,
@@ -8,8 +8,23 @@ import {
   useWallStore,
 } from './wallStore';
 
+vi.hoisted(() => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
+  });
+});
+
+afterEach(() => {
+  useWallStore.setState(useWallStore.getInitialState());
+  useWallStore.persist.clearStorage();
+});
+
+afterAll(() => vi.unstubAllGlobals());
+
 it('moves between slots, preserves holes on removal and fills them on add', () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: ['a', 'b'], grid: '2x2' });
   useWallStore.getState().swapSlots(0, 3);
   expect(useWallStore.getState().roomIds).toEqual([null, 'b', null, 'a']);
@@ -24,7 +39,6 @@ it('moves between slots, preserves holes on removal and fills them on add', () =
 });
 
 it('swaps only the requested slots and ignores out-of-range or self targets', () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: ['a', 'b', 'c', 'd'], grid: '2x2' });
   useWallStore.getState().swapSlots(0, 3);
   expect(useWallStore.getState().roomIds).toEqual(['d', 'b', 'c', 'a']);
@@ -43,13 +57,7 @@ it('adds a room directly into the selected empty slot', () => {
   expect(useWallStore.getState().addRoomToSlot('c', 4)).toBe(false);
 });
 
-afterEach(() => {
-  useWallStore.setState({ roomIds: [], roomAudio: {}, grid: '2x2' });
-  vi.restoreAllMocks();
-});
-
 it('defaults to audible and keeps audio settings until the last mirror is removed', () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: ['a', 'a'], grid: '3x1' });
   expect(useWallStore.getState().roomAudio.a ?? DEFAULT_WALL_AUDIO).toEqual({ muted: false, volume: 1 });
   useWallStore.getState().setRoomAudio('a', { muted: true, volume: 0.4 });
@@ -60,7 +68,6 @@ it('defaults to audible and keeps audio settings until the last mirror is remove
 });
 
 it('uses the selected grid capacity and removes off-grid rooms when reducing the layout', () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: ['1', '2', '3', '4'], grid: '2x2' });
   expect(useWallStore.getState().addRooms(['5']).added).toEqual([]);
 
@@ -85,7 +92,6 @@ it('describes each layout, with only the portrait one filling height and allowin
 });
 
 it('keeps only the first row when switching to the portrait layout', () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: ['1', '2', '3', '4', '5'], grid: '3x3' });
 
   expect(getWallCapacity('3x1')).toBe(3);
@@ -106,7 +112,6 @@ it('keeps only the first row when switching to the portrait layout', () => {
 });
 
 it('lets the portrait layout hold one room in several slots', () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: [], grid: '3x1' });
   useWallStore.getState().addRooms(['a']);
   useWallStore.getState().addRooms(['a']);
@@ -121,7 +126,6 @@ it('lets the portrait layout hold one room in several slots', () => {
 });
 
 it('refuses duplicates in every layout except the portrait one', () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: ['a'], grid: '2x2' });
   expect(useWallStore.getState().addRooms(['a']).added).toEqual([]);
   expect(useWallStore.getState().addRoomToSlot('a', 1)).toBe(false);
@@ -138,7 +142,6 @@ it('drops repeated rooms when leaving the portrait layout', () => {
   expect(applyGridLayout(['a', 'a', 'b'], '3x1')).toEqual(['a', 'a', 'b']);
   expect(applyGridLayout(['a', 'a', 'b'], '2x2')).toEqual(['a', null, 'b']);
 
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useWallStore.setState({ roomIds: ['a', 'a', 'b'], grid: '3x1' });
   useWallStore.getState().setGrid('2x2');
   expect(useWallStore.getState().roomIds).toEqual(['a', null, 'b']);

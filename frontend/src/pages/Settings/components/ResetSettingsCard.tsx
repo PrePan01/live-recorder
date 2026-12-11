@@ -12,6 +12,7 @@ import {
 } from "antd";
 import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
 import { resetApplication } from "../../../api/settings";
+import { clearRecordingResumePositions } from "../../../utils/player/recordingResumePosition";
 
 interface ResetSettingsCardProps {
   onExport: () => Promise<void>;
@@ -50,6 +51,7 @@ export default function ResetSettingsCard({
     try {
       if (!await beforeReset()) { setResetting(false); return; }
       const result = await resetApplication(keepRecordings);
+      clearRecordingResumePositions();
       if (result.retainedFiles.length > 0) {
         setOpen(false);
         modal.warning({

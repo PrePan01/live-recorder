@@ -1,5 +1,12 @@
 import type { Shortcut } from "../utils/keyboardShortcuts";
 
+export const playheadShortcutSteps = {
+  seekBack: -1,
+  seekForward: 1,
+  seekBackFive: -5,
+  seekForwardFive: 5,
+} as const;
+
 export const previewShortcutDefinitions = [
   {
     id: "startRecording",

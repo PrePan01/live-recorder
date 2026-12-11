@@ -21,6 +21,7 @@ import StatusBar from "./StatusBar";
 import { useAppTheme } from "../theme";
 import AppVersion from "./AppVersion";
 import LazyRouteErrorBoundary from "./LazyRouteErrorBoundary";
+import RouteLoading from "./RouteLoading";
 import { preloadRoute } from "../routes/preload";
 import PreviewModal from "./PreviewModal";
 import { usePreviewStore } from "../stores/previewStore";
@@ -43,38 +44,37 @@ const ITEMS = [
   {
     key: "/monitor",
     icon: <DashboardOutlined />,
-    label: (
-      <span onPointerEnter={() => preloadRoute("/monitor")}>监控总览</span>
-    ),
+    label: "监控总览",
   },
   {
     key: "/rooms",
     icon: <VideoCameraOutlined />,
-    label: <span onPointerEnter={() => preloadRoute("/rooms")}>直播间</span>,
+    label: "直播间",
   },
   {
     key: "/history",
     icon: <HistoryOutlined />,
-    label: (
-      <span onPointerEnter={() => preloadRoute("/history")}>录制历史</span>
-    ),
+    label: "录制历史",
   },
   {
     key: "/wall",
     icon: <AppstoreOutlined />,
-    label: <span onPointerEnter={() => preloadRoute("/wall")}>直播墙</span>,
+    label: "直播墙",
   },
   {
     key: "/stats",
     icon: <BarChartOutlined />,
-    label: <span onPointerEnter={() => preloadRoute("/stats")}>统计看板</span>,
+    label: "统计看板",
   },
   {
     key: "/settings",
     icon: <SettingOutlined />,
-    label: <span onPointerEnter={() => preloadRoute("/settings")}>设置</span>,
+    label: "设置",
   },
-];
+].map((item) => {
+  const preload = () => preloadRoute(item.key);
+  return { ...item, onMouseEnter: preload, onFocus: preload };
+});
 
 export default function AppLayout() {
   const { pathname } = useLocation();
@@ -148,7 +148,12 @@ export default function AppLayout() {
             items={ITEMS}
             onClick={({ key }) => {
               const destination = String(key);
-              if (destination !== pathname) {
+              // Browser history may already have changed while React still shows the previous route.
+              if (destination === pathname && destination === window.location.pathname && !isPending) return;
+              if (destination === "/rooms" || destination === "/history") {
+                // These routes can commit their shell without rendering the list.
+                void navigate(destination, { flushSync: true });
+              } else {
                 setPendingPath(destination);
                 startTransition(() => navigate(destination));
               }
@@ -164,17 +169,7 @@ export default function AppLayout() {
           <div className="lr-app-content__inner">
             {/* Keep navigation and the status bar alive when one page fails. */}
             <LazyRouteErrorBoundary key={pathname}>
-              <Suspense
-                fallback={
-                  <div
-                    role="status"
-                    aria-label="正在加载页面"
-                    className="lr-route-loading"
-                  >
-                    <Spin />
-                  </div>
-                }
-              >
+              <Suspense fallback={<RouteLoading />}>
                 <Outlet />
               </Suspense>
             </LazyRouteErrorBoundary>

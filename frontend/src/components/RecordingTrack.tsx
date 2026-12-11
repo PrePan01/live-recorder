@@ -340,7 +340,11 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                     aria-valuenow={positionSecond}
                     aria-valuetext={clock(Math.floor(positionSecond))}
                     onPointerDown={(event) => beginPlayhead(event, true)}
-                    onKeyDown={externalPlayheadKeyboard ? undefined : (event) => {
+                    onKeyDown={(event) => {
+                      if (externalPlayheadKeyboard && (
+                        mode !== "playback" ||
+                        (event.key !== "ArrowUp" && event.key !== "ArrowDown")
+                      )) return;
                       const direction =
                         event.key === "ArrowLeft" || event.key === "ArrowDown"
                           ? -1

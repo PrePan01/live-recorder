@@ -21,8 +21,8 @@ import { usePreviewSeek } from "./usePreviewSeek.ts";
 import { playheadStepTarget, previewPosition } from "../../utils/timeline/recordingTimeline";
 import { formatShortcut, shortcutTitle } from "../../utils/keyboardShortcuts";
 import { previewBinding, type ShortcutOverrides } from "../../utils/previewShortcuts";
+import { playheadShortcutSteps as seekSteps } from "../../constant/previewShortcutConstants";
 
-const seekSteps = { seekBack: -1, seekForward: 1, seekBackFive: -5, seekForwardFive: 5 } as const;
 type SeekAction = keyof typeof seekSteps;
 type TrackAction = SeekAction | "mark" | "markSegment" | "returnToLive";
 

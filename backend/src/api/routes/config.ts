@@ -326,6 +326,10 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services): 
             existing.set(key, room);
             importedRooms += 1;
           }
+          if (policy.recordingDirectory !== undefined &&
+              (services.manager.isRoomActive(room.id) || services.manager.isRoomStarting(room.id))) {
+            delete policy.recordingDirectory;
+          }
           if (Object.keys(policy).length) services.rooms.update(room.id, policy);
           if (Array.isArray(item.tags)) {
             const roomId = room.id;

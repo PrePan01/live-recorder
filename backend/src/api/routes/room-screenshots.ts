@@ -3,7 +3,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { Services } from "../../core/services.js";
 import {
-  recordingFilePath,
+  recordingFolderPath,
   timestampSlug,
 } from "../../storage/file-organizer.js";
 import { AppError } from "../../types/error.js";
@@ -158,13 +158,11 @@ export function registerRoomScreenshotRoutes(
               "RECORDING_DIRECTORY_INVALID",
               "请先在设置中配置录像保存目录",
             );
-          directory = path.dirname(
-            recordingFilePath(
-              settings.recordingDirectory,
-              room.platform,
-              room.displayName || room.id,
-              services.clock.iso(),
-            ),
+          directory = recordingFolderPath(
+            settings.recordingDirectory,
+            room.platform,
+            room.displayName || room.id,
+            settings,
           );
         }
         return reply.send(await save(directory, png));

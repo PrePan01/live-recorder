@@ -3,6 +3,8 @@ import type { JSX } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { NavigateBlock } from "./NavigateGuard";
 import AppLayout from "./components/AppLayout";
+import Rooms from "./pages/Rooms";
+import History from "./pages/History";
 import Setup from "./pages/Setup";
 import Monitor from "./pages/Monitor";
 import Startup from "./pages/Startup";
@@ -16,18 +18,17 @@ import {
 } from "./stores/bootStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { recordRecentErrorAction } from "./utils/error/errorDiagnostics";
+import { reconcileRecordingResumePositions } from "./utils/player/reconcileRecordingResumePositions";
 import RecordingCompleteNotice from "./components/RecordingCompleteNotice";
 import OpenList2faModal from "./components/OpenList2faModal";
 import GlobalErrorNotice from "./components/GlobalErrorNotice";
 import SetupCelebration from "./components/SetupCelebration";
-import { LAZY_ROUTE_PATHS, loadRoute } from "./routes/preload";
+import { getRouteLoader, IDLE_PRELOAD_PATHS } from "./routes/preload";
 
-const Rooms = lazy(() => loadRoute("/rooms"));
-const History = lazy(() => loadRoute("/history"));
-const SettingsPage = lazy(() => loadRoute("/settings"));
-const Recovery = lazy(() => loadRoute("/recovery"));
-const Stats = lazy(() => loadRoute("/stats"));
-const Wall = lazy(() => loadRoute("/wall"));
+const SettingsPage = lazy(getRouteLoader("/settings"));
+const Recovery = lazy(getRouteLoader("/recovery"));
+const Stats = lazy(getRouteLoader("/stats"));
+const Wall = lazy(getRouteLoader("/wall"));
 
 function SetupGuard({ children }: { children: JSX.Element }) {
   const status = useServiceStore((s) => s.status);
@@ -63,6 +64,8 @@ function BootGate({ children }: { children: JSX.Element }) {
 
   if (state !== "ready") {
     if (pathname === "/startup") return children;
+    if (pathname === "/rooms" || pathname === "/history")
+      return <Startup redirectOnReady={false} />;
     return <Navigate to="/startup" replace />;
   }
   return children;
@@ -94,7 +97,7 @@ export default function App() {
             .closest(".ant-form-item")
             ?.querySelector(".ant-form-item-label label")
             ?.textContent?.trim();
-          const name = own || (fiLabel || null);
+          const name = own || fiLabel || null;
           if (name) el.setAttribute("aria-label", name);
         });
     };
@@ -116,6 +119,18 @@ export default function App() {
   }, [bootState, loadSettings, settings]);
 
   useEffect(() => {
+    if (bootState !== "ready") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void reconcileRecordingResumePositions(controller.signal).catch(() => {});
+    }, 10_000);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [bootState]);
+
+  useEffect(() => {
     if (bootState !== "ready" || !bridge.isDesktop || !settings) return;
     void bridge
       .setFloatingRecorderSize(settings.floatingRecorderSize ?? 36)
@@ -127,8 +142,8 @@ export default function App() {
     let disposed = false;
     let index = 0;
     const warmNext = () => {
-      if (disposed || index >= LAZY_ROUTE_PATHS.length) return;
-      const path = LAZY_ROUTE_PATHS[index++]!;
+      if (disposed || index >= IDLE_PRELOAD_PATHS.length) return;
+      const path = IDLE_PRELOAD_PATHS[index++]!;
       const idle = (
         window as Window & {
           requestIdleCallback?: (
@@ -142,7 +157,7 @@ export default function App() {
         : (cb: () => void) => window.setTimeout(cb, 250);
       schedule(() => {
         if (disposed) return;
-        void loadRoute(path)
+        void getRouteLoader(path)()
           .catch(() => undefined)
           .finally(warmNext);
       });

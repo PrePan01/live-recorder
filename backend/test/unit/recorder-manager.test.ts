@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import type { InjectOptions } from "fastify";
@@ -112,6 +112,96 @@ function engineOf(services: Services): FakeRecordingEngine {
 }
 
 describe("RecorderManager", () => {
+  it.each([
+    { platformFolder: true, roomFolder: true, parts: ["bilibili", "主播"] },
+    { platformFolder: true, roomFolder: false, parts: ["bilibili"] },
+    { platformFolder: false, roomFolder: true, parts: ["主播"] },
+    { platformFolder: false, roomFolder: false, parts: [] },
+  ])("writes recordings to the configured subfolders (platform=$platformFolder, room=$roomFolder)", async ({ platformFolder, roomFolder, parts }) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "lr-recording-folders-"));
+    const services = buildServices({ dbPath: ":memory:", clock: new FakeClock() });
+    services.settings.save({
+      ...baseSettings(directory),
+      recordingPlatformSubfolder: platformFolder,
+      recordingRoomSubfolder: roomFolder,
+      namingRule: "录像",
+    });
+    const room = services.rooms.create({ platform: "bilibili", url: "https://live.bilibili.com/905", displayName: "主播" });
+    const target = path.join(directory, ...parts);
+    const sharedFolder = !platformFolder || !roomFolder;
+    const existingFile = path.join(target, "录像.flv");
+    try {
+      if (sharedFolder) {
+        await mkdir(target, { recursive: true });
+        await writeFile(existingFile, "previous recording");
+      }
+      expect(await services.manager.maybeStartRecording(room, {}, { manual: true })).toBe(true);
+      const recording = services.recordings.list({ roomId: room.id }).items[0]!;
+      await waitFor(() => services.recordings.get(recording.id)?.filePath != null);
+      expect(services.recordings.get(recording.id)?.filePath).toBe(
+        path.join(target, sharedFolder ? "录像 (1).flv" : "录像.flv"),
+      );
+      if (sharedFolder) expect(await readFile(existingFile, "utf8")).toBe("previous recording");
+    } finally {
+      await services.manager.stopRecording(room.id);
+      await services.manager.shutdown();
+      services.db.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { preview: false, unavailable: false },
+    { preview: false, unavailable: true },
+    { preview: true, unavailable: false },
+    { preview: true, unavailable: true },
+  ])("selects a room recording directory (preview=$preview, unavailable=$unavailable)", async ({ preview, unavailable }) => {
+    const clock = new FakeClock();
+    const root = await mkdtemp(path.join(tmpdir(), "lr-room-directory-"));
+    const globalDirectory = path.join(root, "global");
+    const customDirectory = path.join(root, "custom");
+    const services = buildServices({ dbPath: ":memory:", clock });
+    services.settings.save(baseSettings(globalDirectory));
+    const room = services.rooms.create({ platform: "bilibili", url: "https://live.bilibili.com/903", displayName: "主播" });
+    // Pass the earlier snapshot to verify that startup reads the latest persisted override.
+    services.rooms.update(room.id, { recordingDirectory: customDirectory });
+    if (!unavailable) await mkdir(customDirectory);
+    const inspect = vi.spyOn(services.diskGuard, "inspect");
+    const lookup = vi.spyOn(services.adapterFor(room.platform), "getStreamUrl");
+    const fallbackAlerts: string[] = [];
+    const unsubscribe = services.events.on((event) => {
+      if (event.type === "alert:created" && event.data.errorCode === "ROOM_RECORDING_DIRECTORY_FALLBACK") {
+        fallbackAlerts.push(event.data.message);
+      }
+    });
+    try {
+      if (preview) {
+        services.manager.preview = new FakePreview();
+        services.rooms.setLiveStatus(room.id, "live");
+        await services.manager.ensurePreviewStream(room.id);
+        await waitFor(() => services.manager.isPreviewReadyForRecording(room.id));
+        lookup.mockClear();
+      }
+      expect(await services.manager.maybeStartRecording(room, {}, { manual: true })).toBe(true);
+      const recording = services.recordings.list({ roomId: room.id }).items[0]!;
+      await waitFor(() => services.recordings.get(recording.id)?.filePath != null);
+      const saved = services.recordings.get(recording.id)!;
+      expect(path.dirname(saved.filePath!)).toBe(path.join(unavailable ? globalDirectory : customDirectory, room.platform, room.displayName));
+      expect((await stat(saved.filePath!)).isFile()).toBe(true);
+      expect(lookup).toHaveBeenCalledTimes(preview ? 0 : 1);
+      expect(inspect.mock.calls.map(([directory]) => directory)).toEqual(unavailable ? [customDirectory, globalDirectory] : [customDirectory]);
+      expect(fallbackAlerts).toHaveLength(unavailable ? 1 : 0);
+      expect(services.rooms.get(room.id)?.recordingDirectory).toBe(customDirectory);
+      if (unavailable) await expect(stat(customDirectory)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      unsubscribe();
+      await services.manager.stopRecording(room.id);
+      await services.manager.shutdown();
+      services.db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("uses the filename-rule result as the history title for floating recordings", async () => {
     const clock = new FakeClock();
     const dir = await mkdtemp(path.join(tmpdir(), "lr-floating-title-"));

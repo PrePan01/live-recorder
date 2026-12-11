@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as recordingsApi from "../api/recordings";
 import { useRecordingStore } from "./recordingStore";
 import type { Recording } from "../types/recording";
+import { readRecordingResumePosition, saveRecordingResumePosition } from "../utils/player/recordingResumePosition";
 
 function recording(overrides: Partial<Recording> = {}): Recording {
   return {
@@ -44,6 +46,47 @@ beforeEach(() => {
     clipDoneQueue: [],
     historyLoaded: false,
     recordingSnapshots: {},
+  });
+});
+
+describe("recording deletion and resume positions", () => {
+  beforeEach(() => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    } });
+    for (const id of ["single", "batch", "event", "failed"]) {
+      saveRecordingResumePosition(id, 12);
+    }
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("clears deleted positions and retains the positions of failed deletions", async () => {
+    const store = useRecordingStore.getState();
+    vi.spyOn(recordingsApi, "deleteRecording")
+      .mockRejectedValueOnce(new Error("delete failed"))
+      .mockResolvedValueOnce(undefined);
+    vi.spyOn(recordingsApi, "batchDeleteRecordings").mockResolvedValue({
+      deleted: ["batch"],
+      failed: [{ id: "failed", reason: "delete failed" }],
+    });
+
+    await expect(store.removeRecording("single")).rejects.toThrow("delete failed");
+    expect(readRecordingResumePosition("single")).toBe(12);
+    await store.removeRecording("single");
+    await store.batchRemove(["batch", "failed"]);
+    store.removeRecordingFromEvent("event");
+
+    expect(readRecordingResumePosition("single")).toBe(0);
+    expect(readRecordingResumePosition("batch")).toBe(0);
+    expect(readRecordingResumePosition("event")).toBe(0);
+    expect(readRecordingResumePosition("failed")).toBe(12);
   });
 });
 
