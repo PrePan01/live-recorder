@@ -39,6 +39,9 @@ export interface ActiveSession {
   roomId: string;
   streamSessionId: string | null;
   lastSource?: Pick<import("../../recorder/engine.js").StreamInput, "url" | "streamSessionId">;
+  flvJoinState?: import("../../recorder/flv-handoff.js").FlvJoinState;
+  cachedFlvAlternates?: import("../../recorder/engine.js").StreamInput;
+  fastFlvHandoff?: boolean;
   stopRequested: boolean;
   wakeReconnect?: () => void;
   reconnectSince?: number;
@@ -52,6 +55,7 @@ export interface ActiveSession {
   engine: import("../../recorder/engine.js").RecordingEngine | null;
   /** 本次录制的文件：中断恢复后接着写它，不再新开文件。 */
   filePath: string | null;
+  rotationBasePath?: string;
   /** 已写出的分段数；>0 表示本次拉流要追加写入而不是新建。 */
   segments: number;
   /** 续录时间偏移：本段媒体时间戳接在上一段结尾之后，保证拼接处播放连续。 */
@@ -65,6 +69,7 @@ export interface ActiveSession {
   /** 中断开始时刻；恢复拿到第一份数据时据此累计缺失时长，非中断期间为 null。 */
   gapStartAt: number | null;
   gapCause?: ErrorObject;
+  firstRecoveryCause?: ErrorObject;
   /** 累计缺失时长（毫秒）。 */
   missingMs: number;
   /** 写盘失败自动恢复已用次数（PrePan 钦定共 3 次；稳定录满 STABLE_RESET_MS 归还）。 */

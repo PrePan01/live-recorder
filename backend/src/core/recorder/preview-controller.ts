@@ -799,6 +799,9 @@ export class PreviewController {
     if (previewSession.input) {
       const { url, streamSessionId } = previewSession.input;
       session.lastSource = { url, ...(streamSessionId ? { streamSessionId } : {}) };
+      const [next, ...alternateUrls] = previewSession.input.alternateUrls ?? [];
+      if (next && streamSessionId && previewSession.input.format === "flv")
+        session.cachedFlvAlternates = { ...previewSession.input, url: next, alternateUrls };
     }
     let resolveDone!: () => void;
     session.done = new Promise<void>((resolve) => {
@@ -814,6 +817,8 @@ export class PreviewController {
       normalizer: new FlvTimestampNormalizer({
         rebaseFromFirstMedia: true,
         appendBaseBytes: 0,
+        ...((room.platform === "bilibili" || room.platform === "douyin") && previewSession.input?.format === "flv"
+          ? { joinState: (session.flvJoinState ??= { keyframes: [] }) } : {}),
         ...(seekWriter
           ? {
               onTag: (info: FlvTagInfo) => pendingTags.push(info),

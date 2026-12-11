@@ -5,6 +5,40 @@
   const room = location.pathname.slice(1);
   const state = window.__lrDouyinPage = { response: null };
 
+  const MAX_RESPONSE_BYTES = 1024 * 1024;
+
+  state.snapshot = () => {
+    const hasBackup = text => text.includes('backup_push_id') && /\\"backup\\"/.test(text);
+    const captured = state.response;
+    if (captured) {
+      const playback = Array.from(document.scripts)
+          .map(script => script.text)
+          .filter(text => text.includes('self.__pace_f.push') && hasBackup(text))
+          .map(text => '<script>' + text + '</script>').join('');
+      if (!playback) return captured;
+      const combined = JSON.stringify({ ...JSON.parse(captured), roomPageHtml: playback });
+      return new TextEncoder().encode(combined).length <= MAX_RESPONSE_BYTES ? combined : captured;
+    }
+    if (document.readyState === 'loading') return null;
+    const flight = Array.from(document.scripts)
+      .map(script => script.text)
+      .filter(text => text.includes('self.__pace_f.push'));
+    const wrap = text => '<script>' + text + '</script>';
+    const encoder = new TextEncoder();
+    let html = flight.filter(text => text.includes('roomStore')).map(wrap).join('');
+    let size = encoder.encode(html).length;
+    if (!html || size > MAX_RESPONSE_BYTES) return null;
+    for (const text of flight) {
+      if (text.includes('roomStore') || !hasBackup(text)) continue;
+      const entry = wrap(text);
+      const bytes = encoder.encode(entry).length;
+      if (size + bytes > MAX_RESPONSE_BYTES) continue;
+      html += entry;
+      size += bytes;
+    }
+    return html;
+  };
+
   function isRoomResponse(rawUrl) {
     try {
       const url = new URL(rawUrl, location.href);
@@ -24,7 +58,7 @@
         ? { data: entry ? [entry] : [] }
         : { message: String(data.data?.message ?? data.data?.prompts ?? '').slice(0, 512) },
     });
-    if (new TextEncoder().encode(text).length <= 1024 * 1024) state.response = text;
+    if (new TextEncoder().encode(text).length <= MAX_RESPONSE_BYTES) state.response = text;
   }
 
   const fetch = window.fetch;

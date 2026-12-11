@@ -34,6 +34,8 @@ export interface StreamUrlResult {
   youtube?: YoutubeMediaSource;
   actualQuality: Quality;
   headers?: Record<string, string>;
+  /** Equivalent media URLs issued alongside the primary for this broadcast. */
+  alternateUrls?: readonly string[];
 }
 
 export type RecordingSourceResult =
