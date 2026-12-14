@@ -45,6 +45,7 @@ pub enum DiagnosticItem {
     },
     #[serde(rename = "error")]
     Error {
+        code: String,
         key: String,
         message: String,
         detail: Option<String>,

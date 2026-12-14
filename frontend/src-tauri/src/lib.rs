@@ -1,4 +1,7 @@
 mod backend;
+mod diagnostics;
+#[cfg(any(test, all(windows, not(debug_assertions))))]
+mod integrity;
 mod power;
 mod contract;
 mod updates;
@@ -37,6 +40,31 @@ impl ShellState {
     fn set_boot(&self, app: &AppHandle, state: BootState) {
         let _ = self.boot.lock().map(|mut b| *b = state);
         let _ = app.emit(BOOT_EVENT, state);
+    }
+
+    // Background recovery and both updaters must report the same terminal state,
+    // including failures where no frontend start command is awaiting a result.
+    fn publish_recovery(
+        &self,
+        app: &AppHandle,
+        result: Result<contract::AppInstance, String>,
+    ) -> Result<(), String> {
+        match result {
+            Ok(instance) => {
+                self.set_boot(app, BootState::Ready);
+                let _ = app.emit("boot:recovered", instance);
+                Ok(())
+            }
+            Err(error) => {
+                self.set_boot(app, BootState::Degraded);
+                Err(error)
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn restore_after_update(&self, app: &AppHandle) -> Result<(), String> {
+        self.publish_recovery(app, self.backend.start())
     }
 }
 
@@ -1202,11 +1230,7 @@ fn start_service_sync(app: &AppHandle, restart: bool) -> Result<BootEvent, Strin
             let event = BootEvent {
                 state: BootState::Degraded,
                 instance: None,
-                diagnostics: vec![DiagnosticItem::Error {
-                    key: "service".to_string(),
-                    message: "本地服务未就绪".to_string(),
-                    detail: Some(message),
-                }],
+                diagnostics: vec![DiagnosticItem::failure("本地服务未就绪", &message)],
             };
             state.set_boot(app, BootState::Degraded);
             Ok(event)
@@ -1238,6 +1262,30 @@ async fn restart_service(app: AppHandle) -> Result<BootEvent, String> {
     tauri::async_runtime::spawn_blocking(move || start_service_sync(&handle, true))
         .await
         .map_err(|e| format!("重启服务任务异常: {e}"))?
+}
+
+#[tauri::command]
+fn diagnostic_environment() -> serde_json::Value {
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+    })
+}
+
+#[tauri::command]
+async fn open_diagnostic_directory(app: AppHandle, webview: tauri::Webview, kind: String) -> Result<(), String> {
+    use tauri_plugin_shell::ShellExt;
+    if webview.label() != "main" {
+        return Err("请从主窗口打开目录".into());
+    }
+    let path = backend::diagnostic_directory(&kind).ok_or("无法确定目录位置")?;
+    if !path.is_dir() {
+        return Err("目录不存在或无法访问".into());
+    }
+    #[allow(deprecated)]
+    app.shell().open(path.to_string_lossy().to_string(), None)
+        .map_err(|_| "无法打开目录，请检查访问权限".into())
 }
 
 #[tauri::command]
@@ -1296,6 +1344,15 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--lr-verify-install")) {
+        #[cfg(not(debug_assertions))]
+        if let Err(error) = integrity::check_installation(true) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // Focus the existing window instead of starting a second UI/service.
@@ -1383,6 +1440,8 @@ pub fn run() {
             stop_service,
             restart_service,
             get_diagnostics,
+            diagnostic_environment,
+            open_diagnostic_directory,
             get_window_visible,
             show_floating_recorder,
             get_floating_recorder_state,
@@ -1417,13 +1476,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(1));
                 let state = handle.state::<ShellState>();
                 if let Some(result) = state.backend.recover_if_exited() {
-                    match result {
-                        Ok(instance) => {
-                            state.set_boot(&handle, BootState::Ready);
-                            let _ = handle.emit("boot:recovered", instance);
-                        }
-                        Err(_) => state.set_boot(&handle, BootState::Degraded),
-                    }
+                    let _ = state.publish_recovery(&handle, result);
                 }
             });
             // 由前端 start_service 统一启动并接收结果，避免两条启动链交错发出状态事件。

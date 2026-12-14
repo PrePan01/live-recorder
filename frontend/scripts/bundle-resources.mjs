@@ -181,6 +181,8 @@ async function ensureWebView2Loader() {
 
 if (isWin) {
   await ensureWebView2Loader();
+  const { buildWindowsIntegrity } = await import('./windows-integrity.mjs');
+  buildWindowsIntegrity(destDir);
   console.log("[bundle-resources] Windows 平台跳过 dmg 残留清理");
   process.exit(0);
 }

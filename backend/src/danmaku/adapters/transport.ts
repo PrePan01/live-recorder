@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import WebSocket, { type RawData } from 'ws';
+import WebSocket, { type RawData } from '../../utils/ws.js';
 import type { DanmakuMessage } from '../types.js';
 
 export function platformFetch(url: string, options: RequestInit, signal: AbortSignal): Promise<Response> {

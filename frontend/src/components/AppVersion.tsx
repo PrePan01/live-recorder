@@ -4,6 +4,7 @@ import { bridge } from "../stores/bootStore";
 import { useRoomStore } from "../stores/roomStore";
 import { useServiceStore } from "../stores/serviceStore";
 import { startUpdateMonitoring, useUpdateStore } from "../stores/updateStore";
+import { updateMessage } from "../utils/error/update";
 import type { UpdateState } from "../types/update";
 
 const UPDATE_DIALOG_WIDTH = 520;
@@ -60,9 +61,7 @@ export default function AppVersion() {
             .getState()
             .install()
             .catch((error) => {
-              void message.error(
-                `安装更新失败：${error instanceof Error ? error.message : String(error)}。可重新检查更新后再试`,
-              );
+              void message.error(updateMessage(error, "install"));
             }),
       });
     },
@@ -115,9 +114,7 @@ export default function AppVersion() {
           .download()
           .catch((error) => {
             // 失败给出可执行指引（重试=再点版本号重新触发下载）。
-            void message.error(
-              `下载更新失败：${error instanceof Error ? error.message : String(error)}。可稍后重新点击版本号重试`,
-            );
+            void message.error(updateMessage(error, "download"));
           });
       },
     });
@@ -128,9 +125,11 @@ export default function AppVersion() {
       return;
     }
     if (checking || dialogOpen.current) return;
+    let phase: "install" | "check" = "check";
     try {
       const latest = useUpdateStore.getState().state;
       if (latest?.nativeMacUpdate && latest.update) {
+        phase = "install";
         await useUpdateStore.getState().install();
         return;
       }
@@ -147,11 +146,13 @@ export default function AppVersion() {
         return;
       }
       const result = await useUpdateStore.getState().check();
-      if (result?.nativeMacUpdate && result.update) await useUpdateStore.getState().install();
-      else if (result?.update) showDownload(result);
+      if (result?.nativeMacUpdate && result.update) {
+        phase = "install";
+        await useUpdateStore.getState().install();
+      } else if (result?.update) showDownload(result);
       else void message.success("当前已是最新版本");
     } catch (error) {
-      void message.error(String(error));
+      void message.error(updateMessage(error, phase));
     }
   };
   const title = checking

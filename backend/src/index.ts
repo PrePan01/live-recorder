@@ -1,5 +1,6 @@
 import {
   startSidecar,
+  startupErrorCode,
   installShutdownSignals,
   watchParentExit,
 } from "./sidecar/start.js";
@@ -48,5 +49,6 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   console.error("failed to start backend", err);
+  console.error("LR_STARTUP_ERROR=" + startupErrorCode(err));
   process.exit(1);
 });
