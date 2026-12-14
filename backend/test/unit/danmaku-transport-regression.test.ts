@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { EventEmitter } from 'node:events';
 const mock = vi.hoisted(() => ({ sockets: [] as Array<EventEmitter & { terminated: boolean; readyState: number }> }));
-vi.mock('ws', async () => {
+vi.mock('../../src/utils/ws.js', async () => {
   const { EventEmitter } = await import('node:events');
   return { default: class extends EventEmitter {
     static OPEN = 1; readyState = 0; terminated = false;

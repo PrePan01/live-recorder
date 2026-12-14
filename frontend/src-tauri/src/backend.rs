@@ -48,9 +48,21 @@ struct LaunchConfig {
 }
 
 impl LaunchConfig {
-    fn discover() -> Result<Self, String> {
+    fn discover(manager: &BackendManager) -> Result<Self, String> {
+        #[cfg(not(all(windows, not(debug_assertions))))]
+        let _ = manager;
+        #[cfg(all(windows, not(debug_assertions)))]
+        if std::env::var_os("LR_BACKEND_CWD").is_none() {
+            let root = bundled_resources_dir().ok_or("无法定位安装目录")?;
+            if !root.join("backend/dist/index.js").is_file() {
+                manager.verify_installation()?;
+            }
+            if std::env::var_os("LR_BACKEND_CMD").is_none() && !root.join("node.exe").is_file() {
+                return Err(damaged_installation("缺少 node.exe"));
+            }
+        }
         let cwd = backend_cwd().ok_or_else(|| {
-            "安装包缺少 backend/dist/index.js，请重新安装完整客户端。".to_string()
+            damaged_installation("缺少 backend/dist/index.js")
         })?;
         Ok(Self {
             cwd,
@@ -70,6 +82,7 @@ pub struct BackendManager {
     // 启动、重试、重启和停止共用同一把锁，不能交错操作同一个后端。
     lifecycle: Mutex<()>,
     diagnostics: Mutex<Vec<DiagnosticItem>>,
+    repair: Mutex<Option<DiagnosticItem>>,
     desired_running: AtomicBool,
     recovery: Mutex<RecoveryState>,
     config: Option<LaunchConfig>,
@@ -82,6 +95,7 @@ impl BackendManager {
             instance: Mutex::new(None),
             lifecycle: Mutex::new(()),
             diagnostics: Mutex::new(vec![]),
+            repair: Mutex::new(None),
             desired_running: AtomicBool::new(false),
             recovery: Mutex::new(RecoveryState::default()),
             config: None,
@@ -97,10 +111,9 @@ impl BackendManager {
     }
 
     pub fn diagnostics(&self) -> Vec<DiagnosticItem> {
-        self.diagnostics
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        let mut items = self.diagnostics.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        items.extend(self.repair.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        items
     }
 
     pub fn is_running(&self) -> bool {
@@ -131,13 +144,14 @@ impl BackendManager {
             .lifecycle
             .lock()
             .map_err(|_| "服务管理锁不可用".to_string())?;
+        *self.repair.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.report("prepare", "正在检查运行环境与本地数据目录");
         let result = (|| {
             let config = self
                 .config
                 .clone()
                 .map(Ok)
-                .unwrap_or_else(LaunchConfig::discover)?;
+                .unwrap_or_else(|| LaunchConfig::discover(self))?;
             if restart {
                 self.report("stopping", "正在结束旧服务，保留本地数据");
                 self.stop_inner()?;
@@ -159,11 +173,7 @@ impl BackendManager {
             }
             Err(detail) => {
                 *self.diagnostics.lock().unwrap_or_else(|e| e.into_inner()) =
-                    vec![DiagnosticItem::Error {
-                        key: "service".into(),
-                        message: "本地服务暂未就绪".into(),
-                        detail: Some(detail.clone()),
-                    }];
+                    vec![DiagnosticItem::failure("本地服务暂未就绪", &detail)];
                 // Initial launch already consumed its one retry in
                 // start_inner. Do not let the background monitor turn that
                 // terminal startup failure into an endless restart loop.
@@ -179,10 +189,37 @@ impl BackendManager {
         result
     }
 
+    #[cfg(all(windows, not(debug_assertions)))]
+    fn check_after_failure(&self, config: &LaunchConfig) -> Result<(), String> {
+        if bundled_resources_dir().is_some_and(|root| config.cwd == root.join("backend")) {
+            self.verify_installation()?;
+        }
+        Ok(())
+    }
+
+    #[cfg(all(windows, not(debug_assertions)))]
+    fn verify_installation(&self) -> Result<(), String> {
+        self.report("verify", "正在校验并修复本地服务文件");
+        let result = crate::integrity::check_installation(false);
+        let record = match &result {
+            Ok(count) => DiagnosticItem::Ok {
+                key: "verified".into(),
+                message: format!("本次校验已完成，修复了 {count} 个文件"),
+            },
+            Err(_) => DiagnosticItem::Warn {
+                key: "repairFailed".into(),
+                message: "本次校验或修复未完成".into(),
+                detail: None,
+            },
+        };
+        *self.repair.lock().unwrap_or_else(|e| e.into_inner()) = Some(record);
+        result.map(|_| ())
+    }
+
     fn start_inner(&self, config: &LaunchConfig) -> Result<AppInstance, String> {
         let state_dir = config.ready_file.parent().ok_or("状态文件路径无效")?;
         fs::create_dir_all(state_dir)
-            .map_err(|e| format!("无法创建状态目录 {}：{e}", state_dir.display()))?;
+            .map_err(|e| crate::diagnostics::io_detail(&format!("无法创建状态目录 {}", state_dir.display()), &e))?;
         let log_path = state_dir.join("backend.log");
         if self.is_running() {
             self.report("health", "服务进程仍在启动，正在等待健康检查");
@@ -228,7 +265,7 @@ impl BackendManager {
         }
         for attempt in 1..=2 {
             self.report(
-                "starting",
+                if attempt == 1 { "starting" } else { "retrying" },
                 if attempt == 1 {
                     "正在启动本地服务"
                 } else {
@@ -244,7 +281,7 @@ impl BackendManager {
             );
             let stderr = log
                 .try_clone()
-                .map_err(|e| format!("无法写入启动日志：{e}"))?;
+                .map_err(|e| crate::diagnostics::io_detail("无法写入启动日志", &e))?;
             let mut command = background_command(&config.node);
             command
                 .args(&config.args)
@@ -259,6 +296,11 @@ impl BackendManager {
                     std::env::var("RECORDING_ADAPTER").unwrap_or_else(|_| "real".into()),
                 );
             let child = command.spawn().map_err(|e| {
+                // 损坏的 node.exe 可能连进程都无法创建，需先校验再判断原因。
+                #[cfg(all(windows, not(debug_assertions)))]
+                if let Err(detail) = self.check_after_failure(config) {
+                    return format!("{detail}\n无法运行 Node（{}）：{e}", config.node);
+                }
                 format!(
                     "无法运行 Node（{}）：{e}。请检查安装文件是否完整。",
                     config.node
@@ -273,6 +315,9 @@ impl BackendManager {
                     if attempt == 2 || self.is_running() {
                         return Err(error);
                     }
+                    #[cfg(all(windows, not(debug_assertions)))]
+                    self.check_after_failure(config)
+                        .map_err(|detail| format!("{detail}\n{error}"))?;
                     std::thread::sleep(Duration::from_millis(500));
                 }
             }
@@ -290,11 +335,7 @@ impl BackendManager {
                     .try_wait()
                     .map_err(|e| format!("读取后端进程状态失败：{e}"))?
                 {
-                    return Err(format!(
-                        "后端进程已退出（{status}）。\n日志：{}\n{}",
-                        log_path.display(),
-                        log_tail(log_path)
-                    ));
+                    return Err(exit_detail(status, Some(log_path), false));
                 }
                 child.id()
             };
@@ -395,32 +436,38 @@ impl BackendManager {
         {
             recovery.disabled = true;
             self.desired_running.store(false, Ordering::SeqCst);
-            let detail = format!("后端进程已退出（{exited:?}），5 分钟内重复退出，已停止自动恢复。请查看诊断后手动重启。");
-            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::Error {
-                key: "service".into(),
-                message: "本地服务重复退出".into(),
-                detail: Some(detail.clone()),
-            }];
+            let log = self.config.as_ref()
+                .map(|config| config.ready_file.clone())
+                .or_else(ready_file_path)
+                .map(|path| path.with_file_name("backend.log"));
+            let detail = exit_detail(exited?, log.as_deref(), true);
+            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::failure("本地服务重复退出", &detail)];
             return Some(Err(detail));
         }
         recovery.last_auto_recovery = Some(Instant::now());
         drop(recovery);
-        let config = match self
+        *self.repair.lock().ok()? = None;
+        let result = self
             .config
             .clone()
             .map(Ok)
-            .unwrap_or_else(LaunchConfig::discover)
-        {
-            Ok(config) => config,
-            Err(error) => return Some(Err(error)),
-        };
-        let result = self.start_inner(&config);
+            .unwrap_or_else(|| LaunchConfig::discover(self))
+            .and_then(|config| {
+                #[cfg(all(windows, not(debug_assertions)))]
+                self.check_after_failure(&config)?;
+                self.start_inner(&config)
+            });
         if let Ok(instance) = &result {
+            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::Ok {
+                key: "service".into(),
+                message: "本地服务已恢复".into(),
+            }];
             *self.instance.lock().ok()? = Some(instance.clone());
             self.recovery.lock().ok()?.last_started = Some(Instant::now());
-        } else {
+        } else if let Err(detail) = &result {
             self.recovery.lock().ok()?.disabled = true;
             self.desired_running.store(false, Ordering::SeqCst);
+            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::failure("本地服务恢复失败", &detail)];
         }
         Some(result)
     }
@@ -462,11 +509,34 @@ fn open_backend_log(path: &Path) -> Result<fs::File, String> {
         .append(true)
         .open(path)
         .map_err(|e| {
-            format!(
-                "无法写入启动日志 {}：{e}。请检查当前用户的目录权限。",
-                path.display()
-            )
+            crate::diagnostics::io_detail(&format!("无法写入启动日志 {}", path.display()), &e)
         })
+}
+
+// 启动页只显示第一行，诊断页保留完整技术信息。
+pub(crate) fn damaged_installation(detail: impl std::fmt::Display) -> String {
+    format!("安装文件损坏，请重新安装\n{detail}")
+}
+
+fn exit_detail(status: std::process::ExitStatus, log: Option<&Path>, repeated: bool) -> String {
+    let tail = log.map(log_tail).unwrap_or_default();
+    let damaged = tail.contains("SyntaxError: Invalid or unexpected token") && tail.contains('\0');
+    let mut detail = format!("后端进程已退出（{status}）");
+    if repeated {
+        detail.push_str("，5 分钟内重复退出，已停止自动恢复");
+        if !damaged {
+            detail.push_str("。请查看诊断后手动重启");
+        }
+    }
+    detail.push('。');
+    if let Some(path) = log {
+        detail.push_str(&format!("\n日志：{}\n{}", path.display(), tail.replace('\0', "")));
+    }
+    if damaged {
+        damaged_installation(detail)
+    } else {
+        detail
+    }
 }
 
 fn log_tail(path: &Path) -> String {
@@ -480,7 +550,11 @@ fn log_tail(path: &Path) -> String {
     let _ = file.seek(SeekFrom::Start(offset));
     let mut bytes = Vec::new();
     let _ = file.take(6000).read_to_end(&mut bytes);
-    String::from_utf8_lossy(&bytes).into_owned()
+    let text = String::from_utf8_lossy(&bytes);
+    // 只展示当前进程的日志，避免旧异常被误判为本次退出原因。
+    text.rfind("--- backend start attempt ")
+        .map_or(text.as_ref(), |start| &text[start..])
+        .to_owned()
 }
 
 fn stop_existing_pid(pid: u32) -> Result<(), String> {
@@ -692,6 +766,7 @@ fn backend_cmd() -> String {
 /// bundle 内 Resources 目录（macOS: <app>.app/Contents/Resources；Windows: exe 同级）。
 fn bundled_resources_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "macos")]
     // macOS: exe = .../Contents/MacOS/app → Contents/Resources
     if let Some(contents) = exe.parent().and_then(|p| p.parent()) {
         let res = contents.join("Resources");
@@ -921,6 +996,20 @@ fn finish_wall_recording(instance: &AppInstance) {
     }
 }
 
+pub fn diagnostic_directory(kind: &str) -> Option<PathBuf> {
+    match kind {
+        "logs" => Some(ready_file_path()?.parent()?.to_owned()),
+        "data" => {
+            let file = ready_file_path_for(std::env::consts::OS, |key| match key {
+                "LIVE_RECORDER_READY_FILE" | "LIVE_RECORDER_STATE_DIR" | "LR_STATE_DIR" => None,
+                _ => std::env::var(key).ok(),
+            })?;
+            Some(file.parent()?.parent()?.to_owned())
+        }
+        _ => None,
+    }
+}
+
 fn ready_file_path() -> Option<PathBuf> {
     ready_file_path_for(std::env::consts::OS, |key| std::env::var(key).ok())
 }
@@ -1138,6 +1227,36 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn zero_filled_module_reports_reinstall_hint() {
+        let mut manager = fixture(false);
+        let config = manager.config.as_mut().unwrap();
+        let module = config.cwd.join("wrapper.mjs");
+        fs::write(&module, [0u8; 554]).unwrap();
+        config.args = vec![module.to_string_lossy().into_owned()];
+        let error = manager.start().unwrap_err();
+        assert_eq!(error.lines().next(), Some("安装文件损坏，请重新安装"));
+        assert!(error.contains("wrapper.mjs"));
+        assert!(!error.contains('\0'));
+        assert!(!error.contains("attempt 1;"));
+    }
+
+    #[test]
+    fn repeated_exit_prioritizes_corruption_over_restart_advice() {
+        let manager = fixture(false);
+        manager.start().unwrap();
+        manager.recovery.lock().unwrap().last_auto_recovery = Some(Instant::now());
+        let path = manager.config.as_ref().unwrap().ready_file.with_file_name("backend.log");
+        writeln!(open_backend_log(&path).unwrap(), "wrapper.mjs:1\n\0\0\nSyntaxError: Invalid or unexpected token").unwrap();
+        manager.child.lock().unwrap().as_mut().unwrap().kill().unwrap();
+        let error = wait_for_exit(&manager).unwrap_err();
+        assert_eq!(error.lines().next(), Some("安装文件损坏，请重新安装"));
+        assert!(error.contains("wrapper.mjs"));
+        assert!(!error.contains("手动重启"));
+        assert!(!error.contains('\0'));
+        manager.stop().unwrap();
+    }
+
+    #[test]
     fn confirmed_exit_recovers_once_then_stops_on_a_second_rapid_exit() {
         let manager = fixture(false);
         let first = manager.start().unwrap();
@@ -1151,6 +1270,17 @@ mod lifecycle_tests {
             .unwrap();
         let recovered = wait_for_exit(&manager).unwrap();
         assert_ne!(recovered.pid, first.pid);
+        let log = manager
+            .config
+            .as_ref()
+            .unwrap()
+            .ready_file
+            .with_file_name("backend.log");
+        writeln!(
+            open_backend_log(&log).unwrap(),
+            "fixture: post-ready failure"
+        )
+        .unwrap();
         manager
             .child
             .lock()
@@ -1161,6 +1291,12 @@ mod lifecycle_tests {
             .unwrap();
         let error = wait_for_exit(&manager).unwrap_err();
         assert!(error.contains("5 分钟内重复退出"));
+        assert!(error.contains("fixture: post-ready failure"));
+        assert!(!error.contains("安装文件损坏"));
+        assert!(!error.contains("Some(ExitStatus"));
+        assert!(serde_json::to_string(&manager.diagnostics())
+            .unwrap()
+            .contains("fixture: post-ready failure"));
         assert!(!manager.desired_running.load(Ordering::SeqCst));
         manager.stop().unwrap();
     }

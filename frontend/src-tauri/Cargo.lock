@@ -70,6 +70,7 @@ version = "1.7.2"
 dependencies = [
  "base64 0.22.1",
  "block2",
+ "flate2",
  "libc",
  "libloading",
  "log",
@@ -91,6 +92,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-import WebSocket from 'ws';
+import WebSocket from '../../utils/ws.js';
 import { sameSiteHeaders } from '../chinese-live/adapter.js';
 import { readTars, tarsBytes, tarsInt, tarsString } from './tars.js';
 

@@ -1,6 +1,6 @@
-import { lazy, useEffect } from "react";
+import { lazy, useEffect, useEffectEvent } from "react";
 import type { JSX } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { NavigateBlock } from "./NavigateGuard";
 import AppLayout from "./components/AppLayout";
 import Rooms from "./pages/Rooms";
@@ -73,6 +73,8 @@ function BootGate({ children }: { children: JSX.Element }) {
 
 export default function App() {
   useSSE();
+  const navigate = useNavigate();
+  const openDiagnostics = useEffectEvent(() => void navigate("/startup-diagnostics"));
   const boot = useBootStore((s) => s.boot);
   const bootState = useBootStore((s) => s.state);
   const settings = useSettingsStore((s) => s.settings);
@@ -108,7 +110,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = subscribeBridgeEvents();
+    const unsub = subscribeBridgeEvents(() => openDiagnostics());
     if (useBootStore.getState().state === "booting") void boot();
     return unsub;
   }, [boot]);
@@ -173,7 +175,7 @@ export default function App() {
       <GlobalErrorNotice />
       <SetupCelebration />
       <RecordingCompleteNotice />
-      <OpenList2faModal />
+      {bootState === "ready" && <OpenList2faModal />}
       <BootGate>
         <Routes>
           <Route path="/startup" element={<Startup />} />

@@ -2,6 +2,7 @@
 //!
 //! Windows 的安装阶段以 NSIS 被动模式就地覆盖并自动重启（见 [`install`]），
 //! 支持 Sparkle 的 macOS 构建在用户点击时启动原生更新流程。
+use crate::diagnostics::{io_code, UpdateFailure};
 use reqwest::blocking::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -80,6 +81,18 @@ pub struct UpdateManager {
     initialized: Mutex<bool>,
 }
 
+fn update_io(error: std::io::Error) -> String {
+    format!("{}: {error}", io_code(&error))
+}
+
+fn interrupted(error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::TimedOut {
+        format!("下载超时：{error}")
+    } else {
+        format!("下载中断：{error}")
+    }
+}
+
 fn cache(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_cache_dir()
@@ -134,7 +147,7 @@ fn select(manifest: Manifest, current: &str, key: &str) -> Result<Option<Update>
     }))
 }
 fn verified(path: &Path, asset: &Asset) -> Result<(), String> {
-    let mut f = File::open(path).map_err(|e| format!("无法读取安装包：{e}"))?;
+    let mut f = File::open(path).map_err(update_io)?;
     if f.metadata().map_err(|e| e.to_string())?.len() != asset.size {
         return Err("安装包大小校验失败，请重新下载".into());
     }
@@ -178,7 +191,7 @@ fn signature_valid(pubkey: &str, path: &Path, signature: &str) -> Result<(), Str
     let public_key =
         minisign_verify::PublicKey::decode(&decode(pubkey, "公钥")?).map_err(|e| format!("更新公钥无法解析：{e}"))?;
     let signature = minisign_verify::Signature::decode(&decode(signature, "签名")?).map_err(|e| format!("更新签名无法解析：{e}"))?;
-    let mut file = File::open(path).map_err(|e| format!("无法读取安装包：{e}"))?;
+    let mut file = File::open(path).map_err(update_io)?;
     let mut verifier = public_key.verify_stream(&signature).map_err(|e| e.to_string())?;
     let mut buffer = [0u8; 65536];
     loop {
@@ -254,7 +267,7 @@ fn initialize(app: &AppHandle) -> Result<(), String> {
         s.phase = "idle".into();
     });
     let dir = cache(app)?;
-    fs::create_dir_all(&dir).map_err(|e| format!("无法创建更新缓存：{e}"))?;
+    fs::create_dir_all(&dir).map_err(update_io)?;
     if let Some((update, ready)) = restore(&dir, &current, &platform())? {
         publish(app, |s| {
             s.phase = if ready { "ready" } else { "available" }.into();
@@ -356,7 +369,7 @@ fn resolve_updates(
     sources: Vec<Result<Vec<u8>, String>>,
 ) -> Result<Option<Update>, String> {
     let mut last_error: Option<String> = None;
-    let mut parsed_any = false;
+    let mut valid_no_update = false;
     for result in sources {
         let bytes = match result {
             Ok(bytes) => bytes,
@@ -372,18 +385,17 @@ fn resolve_updates(
                 continue;
             }
         };
-        parsed_any = true;
         match select(manifest, current, key) {
             Ok(Some(update)) => return Ok(Some(update)),
             // 该源无更新版本：可能确已最新，或 CDN 滞后 → 继续查下一源（freshness 保护）。
-            Ok(None) => continue,
+            Ok(None) => valid_no_update = true,
             Err(e) => {
                 last_error = Some(e);
                 continue;
             }
         }
     }
-    if parsed_any {
+    if valid_no_update {
         Ok(None)
     } else {
         Err(last_error.unwrap_or_else(|| "检查更新失败，请检查网络后重试".to_string()))
@@ -543,9 +555,9 @@ fn transfer_from(
         File::options()
             .append(true)
             .open(path)
-            .map_err(|e| format!("无法续写安装包文件：{e}"))?
+            .map_err(update_io)?
     } else {
-        File::create(path).map_err(|e| format!("无法创建安装包文件：{e}"))?
+        File::create(path).map_err(update_io)?
     };
     let mut buf = [0u8; 65536];
     let mut total = initial;
@@ -555,7 +567,7 @@ fn transfer_from(
     loop {
         let count = reader
             .read(&mut buf)
-            .map_err(|e| format!("下载中断，请重试：{e}"))?;
+            .map_err(interrupted)?;
         if count == 0 {
             break;
         }
@@ -564,11 +576,11 @@ fn transfer_from(
             return Err("安装包大小超出清单声明，请重试".into());
         }
         file.write_all(&buf[..count])
-            .map_err(|e| format!("写入安装包失败，请检查磁盘空间：{e}"))?;
+            .map_err(update_io)?;
         progress(total);
     }
     file.sync_all()
-        .map_err(|e| format!("保存安装包失败：{e}"))?;
+        .map_err(update_io)?;
     drop(file);
     verified(path, asset)
 }
@@ -596,7 +608,11 @@ fn download_single(
     let response = request
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("下载安装包失败，请检查网络：{e}"))?;
+        .map_err(|e| if e.is_timeout() {
+            format!("下载超时：{e}")
+        } else {
+            format!("下载安装包失败，请检查网络：{e}")
+        })?;
     // A compliant range response resumes; a normal 200 means the server ignored
     // Range, so overwrite the partial file and download safely from the start.
     let append = resume_at > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
@@ -627,9 +643,9 @@ where
         return Err("安装包大小无效".into());
     }
     {
-        let file = File::create(partial).map_err(|e| format!("无法创建安装包文件：{e}"))?;
+        let file = File::create(partial).map_err(update_io)?;
         file.set_len(size)
-            .map_err(|e| format!("无法预分配安装包文件：{e}"))?;
+            .map_err(update_io)?;
     }
     let connections = PARALLEL_CONNECTIONS as u64;
     let chunk = size.div_ceil(connections);
@@ -661,7 +677,7 @@ where
             let mut file = File::options()
                 .write(true)
                 .open(&path)
-                .map_err(|e| format!("打开安装包文件失败：{e}"))?;
+                .map_err(update_io)?;
             file.seek(SeekFrom::Start(start))
                 .map_err(|e| e.to_string())?;
             let mut reader = response;
@@ -669,12 +685,12 @@ where
             loop {
                 let n = reader
                     .read(&mut buf)
-                    .map_err(|e| format!("下载中断，请重试：{e}"))?;
+                    .map_err(interrupted)?;
                 if n == 0 {
                     break;
                 }
                 file.write_all(&buf[..n])
-                    .map_err(|e| format!("写入安装包失败，请检查磁盘空间：{e}"))?;
+                    .map_err(update_io)?;
                 let total = downloaded.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
                 if let Ok(mut last) = last_publish.lock() {
                     if last.elapsed() >= Duration::from_millis(100) {
@@ -684,7 +700,7 @@ where
                 }
             }
             file.sync_all()
-                .map_err(|e| format!("保存安装包失败：{e}"))?;
+                .map_err(update_io)?;
             Ok(())
         }));
     }
@@ -704,20 +720,20 @@ fn finalize_download(
     update: &Update,
 ) -> Result<(), String> {
     if destination.exists() {
-        fs::remove_file(destination).map_err(|e| e.to_string())?;
+        fs::remove_file(destination).map_err(update_io)?;
     }
-    fs::rename(partial, destination).map_err(|e| e.to_string())?;
+    fs::rename(partial, destination).map_err(update_io)?;
     let metadata_part = dir.join("completed.part");
     fs::write(
         &metadata_part,
         serde_json::to_vec(update).map_err(|e| e.to_string())?,
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(update_io)?;
     let metadata = dir.join("completed.json");
     if metadata.exists() {
-        fs::remove_file(&metadata).map_err(|e| e.to_string())?;
+        fs::remove_file(&metadata).map_err(update_io)?;
     }
-    fs::rename(metadata_part, metadata).map_err(|e| e.to_string())?;
+    fs::rename(metadata_part, metadata).map_err(update_io)?;
     Ok(())
 }
 
@@ -844,13 +860,18 @@ fn install_platform(app: &AppHandle, path: &Path) -> Result<(), String> {
     // 打包进安装目录的 node.exe 仍在运行时安装目录被占用，覆盖会失败；
     // 同时安装就意味着录制结束，所以先把服务停干净（与「退出应用」同一套收尾逻辑）。
     let state = app.state::<crate::ShellState>();
-    if let Err(error) = state.backend.stop() {
-        log::warn!("安装前停止本地服务失败：{error}");
-    }
-    std::process::Command::new(path)
+    let was_running = state.backend.is_running();
+    state.backend.stop().map_err(|error| format!("后端未能停止，已取消更新：{error}"))?;
+    if let Err(error) = std::process::Command::new(path)
         .args(["/P", "/UPDATE", "/R", "/ARGS"])
         .spawn()
-        .map_err(|e| format!("无法启动安装程序，请重试：{e}"))?;
+    {
+        if was_running {
+            state.backend.start().map_err(|e| format!("无法启动安装程序：{error}，恢复后端失败：{e}"))?;
+            state.set_boot(app, crate::BootState::Ready);
+        }
+        return Err(format!("无法启动安装程序，请重试：{error}"));
+    }
     // 安装程序需要替换正在运行的 exe，必须让出进程；/R 会在装完后重新拉起应用。
     app.exit(0);
     Ok(())
@@ -874,22 +895,25 @@ pub async fn get_update_state(app: AppHandle) -> Result<Snapshot, String> {
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub async fn check_update(app: AppHandle) -> Result<Snapshot, String> {
+pub async fn check_update(app: AppHandle) -> Result<Snapshot, UpdateFailure> {
     tauri::async_runtime::spawn_blocking(move || check(app))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(UpdateFailure::from)
 }
 #[tauri::command]
-pub async fn download_update(app: AppHandle) -> Result<Snapshot, String> {
+pub async fn download_update(app: AppHandle) -> Result<Snapshot, UpdateFailure> {
     tauri::async_runtime::spawn_blocking(move || download(app))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(UpdateFailure::from)
 }
 #[tauri::command]
-pub async fn install_update(app: AppHandle) -> Result<(), String> {
+pub async fn install_update(app: AppHandle) -> Result<(), UpdateFailure> {
     tauri::async_runtime::spawn_blocking(move || install(app))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(UpdateFailure::from)
 }
 
 #[cfg(test)]
@@ -1075,6 +1099,17 @@ mod tests {
             vec![Ok(b"<html>".to_vec()), Err("down".to_string())]
         )
         .is_err());
+        // 能解析 JSON 不代表版本号或安装包可用。
+        assert_eq!(
+            resolve_updates("0.5.120", key, vec![Ok(bytes("invalid"))]).unwrap_err(),
+            "更新版本号无效"
+        );
+        assert_eq!(
+            resolve_updates("0.5.120", "missing", vec![Ok(bytes("0.5.121"))]).unwrap_err(),
+            "暂无对应系统和架构的安装包"
+        );
+        assert!(resolve_updates("0.5.120", key, vec![Ok(bytes("invalid")), Ok(bytes("0.5.120"))])
+            .unwrap().is_none());
         // 两源均有效但都无更新 → Ok(None)。
         assert!(resolve_updates(
             "0.5.120",
