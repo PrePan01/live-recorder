@@ -1,3 +1,4 @@
+import type { Analytics } from "../analytics/dispatch.js";
 import { PLATFORMS, isPlatform } from "../../types/room.js";
 import { isDanmakuListCursor } from "../../danmaku/store.js";
 import {
@@ -13,38 +14,17 @@ import { AppError } from "../../types/error.js";
 import type { Platform } from "../../types/index.js";
 import { ROOM_TITLE_VARIABLE } from "../../types/index.js";
 import type { Services } from "../../core/services.js";
-import {
-  calculateLivePrediction,
-  recordingCoverageIntervals,
-  recordingFallbackEvents,
-  type LivePrediction,
-} from "../../core/live-prediction.js";
-
+export type { RoomInsight } from "../analytics/insights.js";
 import { registerRoomScreenshotRoutes } from "./room-screenshots.js";
 import { registerRoomCoverRoutes } from "./room-cover.js";
 
-const INSIGHT_CACHE_TTL_MS = 30_000;
 /** 手动开录可直接采信的「刚检测在播」时效：期内跳过重复确认，省一次平台往返。 */
 const MANUAL_LIVE_FRESH_MS = 10_000;
-
-export interface RoomInsight {
-  sorting: {
-    lastRecordedAt: string | null;
-    lastLiveAt: string | null;
-    totalDurationMs: number;
-    totalRecordings: number;
-  };
-  totalRecordings: number;
-  totalBytes: number;
-  successRate: number;
-  completed: number;
-  failed: number;
-  prediction: LivePrediction;
-}
 
 export function registerRoomRoutes(
   app: FastifyInstance,
   services: Services,
+  analytics: Analytics,
 ): void {
   registerRoomCoverRoutes(app, services);
   registerRoomScreenshotRoutes(app, services);
@@ -82,8 +62,6 @@ export function registerRoomRoutes(
   });
   const enrich = (room: import("../../types/index.js").Room) =>
     services.manager.enrichRoom(room);
-  let insightCache:
-    { key: string; expiresAt: number; body: unknown } | undefined;
   let policySettings: RoomPolicySettings | null = services.settings.load();
   const policySignature = (settings: RoomPolicySettings | null) =>
     JSON.stringify([
@@ -111,8 +89,6 @@ export function registerRoomRoutes(
         }
       }
     }
-    if (event.type === "room:updated" || event.type === "recording:updated")
-      insightCache = undefined;
   });
 
   app.addHook("onClose", async () => unsubscribe());
@@ -152,176 +128,7 @@ export function registerRoomRoutes(
       );
     }
     const roomIds = [...new Set(body.roomIds as string[])];
-    const key = [...roomIds].sort().join(",");
-    const now = services.clock.now();
-    if (insightCache?.key === key && insightCache.expiresAt > now)
-      return reply.send(insightCache.body);
-    const from60 = new Date(now - 60 * 24 * 60 * 60 * 1000).toISOString();
-    const from30 = new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const from7 = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
-    const placeholders = roomIds.map(() => "?").join(",");
-    const rows = services.db
-      .prepare(
-        `SELECT room_id, state, file_size_bytes, started_at, ended_at, stream_session_id FROM recordings WHERE room_id IN (${placeholders}) AND started_at >= ?`,
-      )
-      .all(...roomIds, from60) as Array<{
-      room_id: string;
-      state: string;
-      file_size_bytes: number | null;
-      started_at: string;
-      ended_at: string | null;
-      stream_session_id: string | null;
-    }>;
-    const liveEvents = services.liveEvents.listForRooms(roomIds, from60);
-    liveEvents.push(
-      ...services.liveEvents
-        .latestForRooms(roomIds, new Date(now).toISOString())
-        .filter((event) => event.detectedAt < from60),
-    );
-    // 历史录制只补最后一个起点，预测仍然只使用 60 天内的样本。
-    const historicalRecordings = services.db
-      .prepare(
-        `
-      SELECT room_id AS roomId, MAX(started_at) AS startedAt FROM (
-        SELECT room_id, started_at FROM recordings WHERE room_id IN (${placeholders}) AND started_at <= ?
-        UNION ALL
-        SELECT room_id, started_at FROM prediction_recording_sessions WHERE room_id IN (${placeholders}) AND started_at <= ?
-      ) GROUP BY room_id
-    `,
-      )
-      .all(
-        ...roomIds,
-        new Date(now).toISOString(),
-        ...roomIds,
-        new Date(now).toISOString(),
-      ) as Array<{ roomId: string; startedAt: string }>;
-    const historicalRecordingByRoom = new Map(
-      historicalRecordings
-        .filter((record) => record.startedAt < from60)
-        .map((record) => [record.roomId, record]),
-    );
-    // Sorting uses all retained history, independently of seven-day card stats.
-    const recordingTotals = services.db
-      .prepare(
-        `SELECT room_id,
-      MAX(started_at) AS lastRecordedAt, COUNT(*) AS totalRecordings,
-      COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN
-        MAX(0, CAST(ROUND((julianday(ended_at) - julianday(started_at)) * 86400000.0) AS INTEGER))
-        ELSE 0 END), 0) AS totalDurationMs
-      FROM recordings WHERE room_id IN (${placeholders}) GROUP BY room_id`,
-      )
-      .all(...roomIds) as Array<{
-      room_id: string;
-      lastRecordedAt: string;
-      totalRecordings: number;
-      totalDurationMs: number;
-    }>;
-    // Legacy/manual checks may have a persisted cycle without an event. Only
-    // use that boundary when newer than the observations, so a matching event's
-    // platform opening time is not replaced by the later local detection time.
-    const liveTotals = services.db
-      .prepare(
-        `SELECT rooms.id AS room_id,
-      CASE WHEN rooms.live_started_at IS NOT NULL AND
-        (history.lastDetectedAt IS NULL OR julianday(rooms.live_started_at) > julianday(history.lastDetectedAt))
-        THEN rooms.live_started_at ELSE history.lastLiveAt END AS lastLiveAt
-      FROM rooms LEFT JOIN (
-        SELECT room_id, MAX(detected_at) AS lastDetectedAt,
-          MAX(COALESCE(platform_started_at, detected_at)) AS lastLiveAt
-        FROM live_events WHERE room_id IN (${placeholders}) GROUP BY room_id
-      ) AS history ON history.room_id = rooms.id
-      WHERE rooms.id IN (${placeholders})`,
-      )
-      .all(...roomIds, ...roomIds) as Array<{
-      room_id: string;
-      lastLiveAt: string | null;
-    }>;
-    const totalsByRoom = new Map(
-      recordingTotals.map((row) => [row.room_id, row]),
-    );
-    const latestLiveByRoom = new Map(
-      liveTotals.map((row) => [row.room_id, row.lastLiveAt]),
-    );
-    const calibrationProfiles = services.predictionCalibration.profiles(
-      roomIds,
-      localDateFromMs(now - 60 * 24 * 60 * 60 * 1000),
-    );
-    const coverage = services.predictionCalibration.intervals(roomIds, from60);
-    // 录制起点是预测的弱证据：本机录制历史 + 随配置导入的录制起点证据，合并后再去重。
-    const recordingSessions = services.predictionCalibration.recordingSessions(
-      roomIds,
-      from60,
-    );
-    const grouped = new Map(roomIds.map((id) => [id, [] as typeof rows]));
-    const eventsByRoom = new Map(
-      roomIds.map((id) => [id, [] as typeof liveEvents]),
-    );
-    for (const row of rows) grouped.get(row.room_id)?.push(row);
-    for (const event of liveEvents) eventsByRoom.get(event.roomId)?.push(event);
-    const insights: Record<string, RoomInsight> = {};
-    for (const id of roomIds) {
-      const records = grouped.get(id) ?? [];
-      const events = eventsByRoom.get(id) ?? [];
-      const week = records.filter((record) => record.started_at >= from7);
-      const completed = week.filter(
-        (record) => record.state === "completed",
-      ).length;
-      const failed = week.filter((record) => record.state === "failed").length;
-      insights[id] = {
-        sorting: {
-          lastRecordedAt: totalsByRoom.get(id)?.lastRecordedAt ?? null,
-          lastLiveAt: latestLiveByRoom.get(id) ?? null,
-          totalDurationMs: totalsByRoom.get(id)?.totalDurationMs ?? 0,
-          totalRecordings: totalsByRoom.get(id)?.totalRecordings ?? 0,
-        },
-        totalRecordings: week.length,
-        totalBytes: week.reduce(
-          (sum, record) => sum + (record.file_size_bytes ?? 0),
-          0,
-        ),
-        completed,
-        failed,
-        successRate:
-          completed + failed === 0
-            ? 100
-            : Math.round((completed / (completed + failed)) * 100),
-        prediction: calculateLivePrediction({
-          roomId: id,
-          events,
-          fallbackEvents: recordingFallbackEvents([
-            ...records.map((record) => ({
-              startedAt: record.started_at,
-              streamSessionId: record.stream_session_id,
-            })),
-            ...(recordingSessions.get(id) ?? []),
-            ...(historicalRecordingByRoom.has(id)
-              ? [historicalRecordingByRoom.get(id)!]
-              : []),
-          ]),
-          now,
-          generatedAt: services.clock.iso(),
-          calibration: calibrationProfiles.get(id),
-          // 录制期间主播已在播，不会再有新开播：把它当作覆盖证据，
-          // 否则开着自动录制的房间会因为轮询暂停而丢掉这段判定。
-          coverage: [
-            ...(coverage.get(id) ?? []),
-            ...recordingCoverageIntervals(
-              records.map((record) => ({
-                startedAt: record.started_at,
-                endedAt: record.ended_at,
-              })),
-              now,
-            ),
-          ],
-        }),
-      };
-    }
-    const response = { insights, generatedAt: services.clock.iso() };
-    insightCache = {
-      key,
-      expiresAt: now + INSIGHT_CACHE_TTL_MS,
-      body: response,
-    };
+    const response = await analytics.request({ kind: "insights", roomIds }, reply);
     return reply.send(response);
   });
 
@@ -844,9 +651,4 @@ export function registerRoomRoutes(
     }
     return reply.send({ ok: true });
   });
-}
-
-function localDateFromMs(ms: number): string {
-  const date = new Date(ms);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }

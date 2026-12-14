@@ -254,9 +254,10 @@ export default function Monitor() {
     }
     let disposed = false;
     setInsightsLoading(true);
+    const controller = new AbortController();
     // Coalesce room events from the same polling batch into one insight request.
     const timer = setTimeout(() => {
-      void fetchRoomInsights(ids)
+      void fetchRoomInsights(ids, controller.signal)
         .then((next) => {
           if (!disposed) {
             setInsights(next);
@@ -275,6 +276,7 @@ export default function Monitor() {
     }, 250);
     return () => {
       disposed = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [rooms]);

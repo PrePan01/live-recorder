@@ -228,6 +228,7 @@ export interface RoomInsight {
 
 export async function fetchRoomInsights(
   roomIds: string[],
+  signal?: AbortSignal,
 ): Promise<Record<string, RoomInsight>> {
   const ids = [...new Set(roomIds)];
   const batches = Array.from(
@@ -238,7 +239,7 @@ export async function fetchRoomInsights(
     batches.map(async (batch) => {
       const { data } = await http.post<{
         insights: Record<string, RoomInsight>;
-      }>("/rooms/insights/batch", { roomIds: batch });
+      }>("/rooms/insights/batch", { roomIds: batch }, { signal });
       return data.insights;
     }),
   );

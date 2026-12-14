@@ -1,3 +1,4 @@
+import { Analytics } from './analytics/dispatch.js';
 import { registerQmsgRoutes } from './routes/qmsg.js';
 import { registerXhsNativeRoutes } from "../platform/xiaohongshu/native.js";
 import { registerNativeBrowserRoutes } from "../platform/native-browser.js";
@@ -51,10 +52,14 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   const app = Fastify({ logger: false, forceCloseConnections: true });
   const writes = new Set<string>();
   const recordingWrites = new Set<string>();
-  app.addHook('preHandler', async (req) => {
+  app.addHook('preHandler', async (req, reply) => {
     if (services.resetting) throw new AppError('DIAGNOSTIC_CONFLICT', '正在重置，请稍后重试');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       writes.add(req.id);
+      // An aborted insight request can close the socket before onResponse.
+      if (req.routeOptions.url === '/api/v1/rooms/insights/batch') {
+        reply.raw.once('close', () => writes.delete(req.id));
+      }
       if (req.routeOptions.url?.startsWith('/api/v1/recordings/')) recordingWrites.add(req.id);
     }
   });
@@ -170,8 +175,10 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
 
   registerXhsNativeRoutes(app, services.xhsNative);
   registerNativeBrowserRoutes(app, 'douyin', services.douyinNative);
-  registerRoomRoutes(app, services);
-  registerRecordingRoutes(app, services);
+  const analytics = new Analytics(services);
+  app.addHook('preClose', async () => analytics.close());
+  registerRoomRoutes(app, services, analytics);
+  registerRecordingRoutes(app, services, analytics);
   registerWallRecordingRoutes(app, wallRecorder);
   registerClipQueueRoutes(app, services);
   registerTaskRoutes(app, services);
@@ -179,13 +186,13 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   registerRecordingCacheRoutes(app, services, () => recordingWrites.size > 0);
   registerAlertRoutes(app, services);
   registerServiceRoutes(app, services);
-  registerConfigRoutes(app, services);
+  registerConfigRoutes(app, services, () => analytics.invalidate());
   registerTagRoutes(app, services);
   registerSearchRoutes(app, services);
-  registerStatsRoutes(app, services);
+  registerStatsRoutes(app, services, analytics);
   registerDiagnosticRoutes(app, services);
   registerDiagnosticExportRoutes(app, services);
-  registerNotificationRoutes(app, services);
+  registerNotificationRoutes(app, services, analytics);
   registerQmsgRoutes(app, services);
   registerPipelineRoutes(app, services);
   registerNamingRoutes(app, services);
@@ -193,7 +200,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   registerScheduleRoutes(app, services);
   registerKeywordPlanRoutes(app, services);
   registerExportRoutes(app, services);
-  registerResetRoutes(app, services, () => writes.size);
+  registerResetRoutes(app, services, () => writes.size, () => analytics.invalidate());
   registerSse(app, services, sse);
 
   const ws = attachWebSocketUpgrade(services, preview, app.server, extraOrigins, () => instance?.port ?? port);

@@ -1,3 +1,4 @@
+import type { Analytics } from "../analytics/dispatch.js";
 import { finalizeYoutube, removeYoutubeParts } from "../../recorder/youtube-media.js";
 import { openYoutubePlayback, stopYoutubePlayback } from "../../recorder/youtube-playback.js";
 import { recordedSeconds, assertSegmentRange } from '../../core/recording-range.js';
@@ -90,6 +91,7 @@ async function mediaType(filePath: string): Promise<string> {
 export function registerRecordingRoutes(
   app: FastifyInstance,
   services: Services,
+  analytics: Analytics,
 ): void {
   const youtubePlays = new Set<AbortController>();
   app.addHook('preClose', async () => { for (const controller of youtubePlays) controller.abort(); youtubePlays.clear(); });
@@ -293,7 +295,7 @@ export function registerRecordingRoutes(
     if (q.groupBy !== "room" && q.groupBy !== "session") {
       throw new AppError("CONFIG_INVALID", "groupBy 仅支持 room 或 session");
     }
-    return reply.send(services.recordings.listGroups(q.groupBy, query));
+    return reply.send(await analytics.request({ kind: "groups", groupBy: q.groupBy, query }, reply));
   });
 
   app.get("/api/v1/recordings/check-missing", async (req, reply) => {

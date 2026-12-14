@@ -219,7 +219,7 @@ export async function exportConfigToPath(
   return filePath;
 }
 
-export function registerConfigRoutes(app: FastifyInstance, services: Services): void {
+export function registerConfigRoutes(app: FastifyInstance, services: Services, invalidateAnalytics: () => void): void {
   app.get('/api/v1/config/export', async (_req, reply) => {
     return reply.send({ config: await buildExportConfig(services) });
   });
@@ -354,6 +354,7 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services): 
       try {
         recordings = importRecordingArchive(services, incoming.recordings);
         services.statsCache = undefined;
+        invalidateAnalytics();
       } catch {
         throw new AppError('CONFIG_LOAD_FAILED', '录制历史导入失败', { details: { appliedSettings, importedRooms, skippedRooms } });
       }
@@ -368,6 +369,7 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services): 
           return { ...group, url: persistedRoomUrl(services, group.platform, group.url) };
         }) } : incoming.prediction;
         prediction = importPredictionArchive(services, normalized);
+        invalidateAnalytics();
       } catch {
         throw new AppError('CONFIG_LOAD_FAILED', '开播预测数据导入失败', { details: { appliedSettings, importedRooms, skippedRooms } });
       }
