@@ -6,7 +6,11 @@ import {
 } from "../../core/live-prediction.js";
 
 import type { AnalyticsContext } from "./queries.js";
+const WEEK_MS = 7 * 86400000;
+const HISTORY_MS = 60 * 86400000;
+
 export interface RoomInsight {
+  refreshAt: number;
   sorting: {
     lastRecordedAt: string | null;
     lastLiveAt: string | null;
@@ -27,8 +31,10 @@ export function roomInsights(
   cancelled?: () => boolean,
 ) {
   const now = services.clock.now();
-  const from7 = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const from60 = new Date(now - 60 * 24 * 60 * 60 * 1000).toISOString();
+  const nowIso = new Date(now).toISOString();
+  const midnight = new Date(now).setHours(24, 0, 0, 0);
+  const from7 = new Date(now - WEEK_MS).toISOString();
+  const from60 = new Date(now - HISTORY_MS).toISOString();
   const {
     rows,
     liveEvents,
@@ -39,7 +45,6 @@ export function roomInsights(
     coverage,
     recordingSessions,
   } = services.db.transaction(() => {
-    const from30 = new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString();
     const placeholders = roomIds.map(() => "?").join(",");
     const rows = services.db
       .prepare(
@@ -56,7 +61,7 @@ export function roomInsights(
     const liveEvents = services.liveEvents.listForRooms(roomIds, from60);
     liveEvents.push(
       ...services.liveEvents
-        .latestForRooms(roomIds, new Date(now).toISOString())
+        .latestForRooms(roomIds, nowIso)
         .filter((event) => event.detectedAt < from60),
     );
     // 历史录制只补最后一个起点，预测仍然只使用 60 天内的样本。
@@ -70,12 +75,10 @@ export function roomInsights(
       ) GROUP BY room_id
     `,
       )
-      .all(
-        ...roomIds,
-        new Date(now).toISOString(),
-        ...roomIds,
-        new Date(now).toISOString(),
-      ) as Array<{ roomId: string; startedAt: string }>;
+      .all(...roomIds, nowIso, ...roomIds, nowIso) as Array<{
+      roomId: string;
+      startedAt: string;
+    }>;
     // Sorting uses all retained history, independently of seven-day card stats.
     const recordingTotals = services.db
       .prepare(
@@ -114,7 +117,7 @@ export function roomInsights(
     }>;
     const calibrationProfiles = services.predictionCalibration.profiles(
       roomIds,
-      localDateFromMs(now - 60 * 24 * 60 * 60 * 1000),
+      localDateFromMs(now - HISTORY_MS),
     );
     const coverage = services.predictionCalibration.intervals(roomIds, from60);
     // 录制起点是预测的弱证据：本机录制历史 + 随配置导入的录制起点证据，合并后再去重。
@@ -160,7 +163,32 @@ export function roomInsights(
       (record) => record.state === "completed",
     ).length;
     const failed = week.filter((record) => record.state === "failed").length;
+    // Inclusive rolling cutoffs expire one millisecond after the boundary.
+    let refreshAt = midnight;
+    const onBoundary = (at: number) => {
+      if (at > now && at < refreshAt) refreshAt = at;
+    };
+    const expire = (iso: string, windowMs = HISTORY_MS) => {
+      const at = Date.parse(iso);
+      onBoundary(at);
+      onBoundary(at + windowMs + 1);
+    };
+    // Only the earliest retained start can leave each SQL range first.
+    const earliestStart = (rows: typeof records) =>
+      rows.reduce(
+        (min, row) => (row.started_at < min ? row.started_at : min),
+        rows[0]!.started_at,
+      );
+    if (week.length) expire(earliestStart(week), WEEK_MS);
+    if (records.length) expire(earliestStart(records));
+    for (const row of records) {
+      if (row.started_at > nowIso) onBoundary(Date.parse(row.started_at));
+    }
+    for (const row of recordingSessions.get(id) ?? []) expire(row.startedAt);
+    for (const event of events) expire(event.detectedAt);
+    for (const range of coverage.get(id) ?? []) expire(range.endAt);
     insights[id] = {
+      refreshAt,
       sorting: {
         lastRecordedAt: totalsByRoom.get(id)?.lastRecordedAt ?? null,
         lastLiveAt: latestLiveByRoom.get(id) ?? null,
@@ -180,6 +208,7 @@ export function roomInsights(
           : Math.round((completed / (completed + failed)) * 100),
       prediction: calculateLivePrediction({
         roomId: id,
+        onBoundary,
         events,
         fallbackEvents: recordingFallbackEvents([
           ...records.map((record) => ({
@@ -208,6 +237,11 @@ export function roomInsights(
         ],
       }),
     };
+    const { windowStartTimestamp, windowEndTimestamp } =
+      insights[id].prediction;
+    if (windowStartTimestamp) onBoundary(Date.parse(windowStartTimestamp));
+    if (windowEndTimestamp) onBoundary(Date.parse(windowEndTimestamp) + 1);
+    insights[id].refreshAt = refreshAt;
   }
   return { insights, generatedAt: services.clock.iso() };
 }

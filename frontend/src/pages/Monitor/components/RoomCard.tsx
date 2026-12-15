@@ -29,6 +29,7 @@ import { useAppearanceStore } from "../../../stores/appearanceStore";
 import RoomAvatar from "./RoomAvatar";
 import RoomStats from "./RoomStats";
 import RoomHealth from "./RoomHealth";
+import { monitorLiveStatus } from "../../../utils/room/liveStatus";
 import LiveStatusTag from "../../../components/LiveStatusTag";
 import { renderRoomPlanTags } from "../../../components/RoomPlanTags";
 import { RoomQualityLight } from "../../../components/QualityLight";
@@ -300,7 +301,9 @@ export const RoomCard = memo(function RoomCard({
           </>
         ) : null}
         <Space className="lr-room-card__status" style={{ marginBottom: 10 }}>
-          <LiveStatusTag status={room.lastLiveStatus} />
+          <LiveStatusTag
+            status={monitorLiveStatus(room, acting && actingAction === "check")}
+          />
           {autoRecordEnabled ? (
             <Tag color="blue" style={{ marginInlineEnd: 0 }}>
               自动录制

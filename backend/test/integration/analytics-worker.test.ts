@@ -147,3 +147,48 @@ it("does not cache results from before an invalidation or a concurrent write", a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("sends only missing rooms to the real worker across overlapping requests and silent writes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "analytics-batches-"));
+  const clock = new FakeClock();
+  const services = buildServices({
+    dbPath: join(dir, "test.db"),
+    clock,
+    mode: "fake",
+  });
+  const ids = [1, 2, 3].map(
+    (i) =>
+      services.rooms.create({
+        platform: "bilibili",
+        url: "https://live.bilibili.com/" + i,
+        displayName: String(i),
+      }).id,
+  );
+  const { app } = buildApp(services);
+  const run = vi.spyOn(AnalyticsWorkerPool.prototype, "run");
+  const request = async (roomIds: string[]) => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/rooms/insights/batch",
+      headers: { host: "127.0.0.1:43120" },
+      payload: { roomIds },
+    });
+    expect(res.json()).toEqual(roomInsights(services, roomIds));
+  };
+  try {
+    await request(ids.slice(0, 2));
+    await request(ids.slice(1));
+    await request(ids);
+    services.liveEvents.record(ids[1]!, clock.iso());
+    await request(ids);
+    expect(run.mock.calls.map(([query]) => query)).toEqual([
+      { kind: "insights", roomIds: ids.slice(0, 2) },
+      { kind: "insights", roomIds: ids.slice(2) },
+      { kind: "insights", roomIds: [ids[1]] },
+    ]);
+  } finally {
+    run.mockRestore();
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

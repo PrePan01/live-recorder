@@ -10,6 +10,7 @@ import type { DanmakuStatus } from './danmaku';
 import type { StreamHealth } from './streamHealth';
 
 export type ServerEvent =
+  | { type: 'insights:changed'; roomIds: string[] | null }
   | { type: 'room:updated'; room: Room }
   | { type: 'desktop:notification'; notification: { title: string; body: string } }
   | { type: 'recording:updated'; recording: Recording }
@@ -29,6 +30,7 @@ export type ServerEvent =
   | { type: 'clip-queue:updated' };
 
 export const SSE_EVENT_NAMES = [
+  'insights:changed',
   'room:updated',
   'desktop:notification',
   'recording:updated',

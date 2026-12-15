@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { fetchRooms, startRoomRecording, stopRecording } from '../../api/rooms';
 import { EndpointResolver } from '../../api/endpoint';
+import { awaitingLiveStatus } from '../../utils/room/liveStatus';
 import type { Room } from '../../types/room';
 import '../../styles/windows/floating-recorder.css';
 
@@ -22,7 +23,9 @@ let dragStarted = false;
 
 const DRAG_START_DISTANCE_PX = 4;
 
+let resumedAt = Date.now();
 const isRecording = () => room?.monitorState === 'recording' || room?.monitorState === 'reconnecting';
+const waiting = () => room && !isRecording() && awaitingLiveStatus(room, resumedAt);
 const escapeHtml = (value: string) => value.replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]!);
 function applyButtonRadius(radius: number): void {
   const safeRadius = Math.min(100, Math.max(20, Math.round(radius)));
@@ -42,7 +45,7 @@ async function refresh(): Promise<void> {
   if (!targetRoomId) return;
   try {
     room = (await fetchRooms()).find((candidate) => candidate.id === targetRoomId) ?? null;
-    if (!room || (!room.enabled || room.lastLiveStatus !== 'live') && !isRecording()) {
+    if (!room || (!room.enabled || room.lastLiveStatus !== 'live') && !isRecording() && !waiting()) {
       await invoke('hide_floating_recorder', { clearTarget: true });
       targetRoomId = null;
       room = null;
@@ -59,8 +62,8 @@ function render(): void {
   root.innerHTML = `
     <section class="floating-recorder" aria-label="快速录制">
       <span class="recording-room-name" title="${escapeHtml(roomName)}">${escapeHtml(roomName)}</span>
-      <button class="record-button ${recording ? 'record-button--active' : ''}" type="button" ${acting || !room ? 'disabled' : ''}
-        aria-label="${recording ? '停止录制' : '开始录制'}" title="${escapeHtml(roomName)}">
+      <button class="record-button ${recording ? 'record-button--active' : ''}" type="button" ${acting || !room || waiting() ? 'disabled' : ''}
+        aria-label="${recording ? '停止录制' : waiting() ? '待检测' : '开始录制'}" title="${escapeHtml(roomName)}">
         <span class="record-button__indicator" aria-hidden="true"></span>
       </button>
       <button class="floating-close" type="button" aria-label="关闭悬浮录制按钮" title="关闭"></button>
@@ -109,7 +112,7 @@ function render(): void {
 }
 
 async function toggleRecording(): Promise<void> {
-  if (!targetRoomId || !room || acting) return;
+  if (!targetRoomId || !room || acting || waiting()) return;
   acting = true;
   error = null;
   render();
@@ -148,7 +151,7 @@ function subscribeRoomUpdates(): void {
       const updated = JSON.parse((event as MessageEvent<string>).data) as Room;
       if (updated.id !== targetRoomId) return;
       room = updated;
-      if ((!updated.enabled || updated.lastLiveStatus !== 'live') && !isRecording()) {
+      if ((!updated.enabled || updated.lastLiveStatus !== 'live') && !isRecording() && !waiting()) {
         void invoke('hide_floating_recorder', { clearTarget: true });
         targetRoomId = null;
         room = null;
@@ -168,7 +171,11 @@ void (async () => {
   timer = setInterval(() => { if (!document.hidden && isRecording()) render(); }, 1000);
   refreshTimer = setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void refresh();
+    if (document.visibilityState === 'visible') {
+      resumedAt = Date.now();
+      render();
+      void refresh();
+    }
   });
 })();
 

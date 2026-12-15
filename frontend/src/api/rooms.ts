@@ -172,6 +172,7 @@ export interface RoomStats {
 }
 
 export interface RoomInsight {
+  refreshAt?: number;
   sorting?: {
     lastRecordedAt: string | null;
     lastLiveAt: string | null;
@@ -226,15 +227,19 @@ export interface RoomInsight {
   };
 }
 
+export function insightBatches(roomIds: string[]) {
+  const ids = [...new Set(roomIds)];
+  return Array.from(
+    { length: Math.ceil(ids.length / 100) },
+    (_, index) => ids.slice(index * 100, (index + 1) * 100),
+  );
+}
+
 export async function fetchRoomInsights(
   roomIds: string[],
   signal?: AbortSignal,
 ): Promise<Record<string, RoomInsight>> {
-  const ids = [...new Set(roomIds)];
-  const batches = Array.from(
-    { length: Math.ceil(ids.length / 100) },
-    (_, index) => ids.slice(index * 100, (index + 1) * 100),
-  );
+  const batches = insightBatches(roomIds);
   const responses = await Promise.all(
     batches.map(async (batch) => {
       const { data } = await http.post<{

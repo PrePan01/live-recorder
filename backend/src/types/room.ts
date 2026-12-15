@@ -54,6 +54,8 @@ export interface Room {
   danmakuEnabled?: boolean | null;
   /** 最近一次检测的直播状态：live/offline/restricted，未检测过为 null。 */
   lastLiveStatus: LiveStatus | null;
+  /** 本次服务启动后实际取得直播状态的时间（毫秒）。null 表示尚未确认。 */
+  liveStatusObservedAt?: number | null;
   /** 当前已确认开播周期的本地起点；下播后清空。自动录制去重只在此周期内生效。 */
   liveStartedAt: string | null;
   /** 本开播周期内已被用户手动停止：自动录制在本场内跳过，下播（offline 清 liveStartedAt 同时清本标记）后下一场恢复。 */

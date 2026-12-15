@@ -1,3 +1,4 @@
+import { notifyInsightChange } from '../stores/insightChanges';
 import { useEffect } from 'react';
 import { App } from 'antd';
 import { EndpointResolver } from '../api/endpoint';
@@ -16,7 +17,7 @@ import type { StreamHealth } from '../types/streamHealth';
 import { applyServerEvent } from '../stores/applyEvent';
 import { bridge, useBootStore } from '../stores/bootStore';
 import { useServiceStore } from '../stores/serviceStore';
-import { useRoomStore } from '../stores/roomStore';
+import { resumeRoomStatus, useRoomStore } from '../stores/roomStore';
 import { refreshStreamHealth, useStreamHealthStore } from '../stores/streamHealthStore';
 import { refreshWallTask } from '../stores/wallRecordingStore';
 import type { WallTask } from '../api/wallRecordings';
@@ -30,6 +31,8 @@ const RECONNECT_DELAYS_MS = [5_000, 15_000, 45_000];
  */
 function toServerEvent(type: ServerEvent['type'], payload: Record<string, unknown>): ServerEvent {
   switch (type) {
+    case 'insights:changed':
+      return { type, roomIds: payload.roomIds as string[] | null };
     case 'room:updated':
       return { type, room: payload as unknown as Room };
     case 'desktop:notification':
@@ -113,6 +116,7 @@ export function useSSE() {
       es?.close();
       es = new EventSource(`${EndpointResolver.base}/events`);
       es.onopen = () => {
+        resumeRoomStatus();
         attempt = 0;
         setConnected(true);
         // Apply an authoritative room/status snapshot first. Events arriving
@@ -129,6 +133,7 @@ export function useSSE() {
         ]).catch(() => undefined).finally(() => {
           if (disposed) return;
           applyingSnapshot = false;
+          notifyInsightChange(null);
           for (const event of buffered.splice(0)) handle(event.type, event.raw);
         });
       };
@@ -147,6 +152,11 @@ export function useSSE() {
       };
     };
 
+    const resume = () => {
+      if (document.visibilityState === 'visible') resumeRoomStatus();
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
     connect();
     // 基准地址变化（boot 注入实例端口）时重连。
     let lastBase = EndpointResolver.base;
@@ -161,6 +171,8 @@ export function useSSE() {
     });
     return () => {
       disposed = true;
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
       if (timer) clearTimeout(timer);
       unsub();
       es?.close();

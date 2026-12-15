@@ -94,6 +94,7 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
         `);
       })();
       committed = true;
+      services.rooms.clearLiveObservations();
       services.schedules.clearIndex();
       services.keywordPlans.clearIndex();
       services.manager.clearPendingConfirmations();

@@ -1,3 +1,4 @@
+import { roomForDisplay } from "../utils/room/liveStatus";
 import { create } from "./createStore";
 import * as roomsApi from "../api/rooms";
 import { setRoomTags } from "../api/tags";
@@ -31,7 +32,23 @@ function invalidateRoomsRequest(): void {
   roomsEpoch += 1;
 }
 
-function normalizeRoom(room: Room): Room {
+let resumedAt = Date.now();
+
+export function resumeRoomStatus() {
+  resumedAt = Date.now();
+  useRoomStore.setState((state) => {
+    let changed = false;
+    const rooms = state.rooms.map((room) => {
+      const next = roomForDisplay(room, resumedAt);
+      if (next !== room) changed = true;
+      return next;
+    });
+    return changed ? { rooms } : state;
+  });
+}
+
+function normalizeRoom(input: Room): Room {
+  const room = roomForDisplay(input, resumedAt);
   return {
     ...room,
     favorited: room.favorited ?? false,
@@ -194,14 +211,8 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     invalidateRoomsRequest();
     set({ actingRoomId: id, actingAction: "check" });
     try {
-      const room = get().rooms.find((r) => r.id === id);
-      if (room) {
-        get().upsertRoom({
-          ...room,
-          monitorState: "checking",
-          lastCheckedAt: new Date().toISOString(),
-        });
-      }
+      // actingAction covers the wait for SSE. Only the service can confirm
+      // a check actually started (a skipped or rejected request emits no event).
       await roomsApi.checkRoomNow(id);
     } finally {
       set({ actingRoomId: null, actingAction: null });

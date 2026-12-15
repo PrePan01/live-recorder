@@ -8,6 +8,7 @@ import {
   CloseOutlined,
 } from "@ant-design/icons";
 import { PlatformLogoTag } from "../../../../components/PlatformLogo";
+import { liveStatusText } from "../../../../utils/room/liveStatus";
 import LiveStatusTag from "../../../../components/LiveStatusTag";
 import type { Room } from "../../../../types/room";
 import { DEFAULT_WALL_AUDIO, useWallStore } from "../../../../stores/wallStore";
@@ -168,7 +169,7 @@ export default function WallLiveCard({
             background: "var(--lr-bg-secondary, rgba(0,0,0,0.04))",
           }}
         >
-          <Typography.Text type="secondary">未开播</Typography.Text>
+          <Typography.Text type="secondary">{liveStatusText(room.lastLiveStatus)}</Typography.Text>
         </div>
       )}
     </div>
