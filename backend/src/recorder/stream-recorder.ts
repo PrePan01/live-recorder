@@ -9,6 +9,7 @@ import { BufferedRecordingWriter, type BufferedWriterOptions, recoverRecordingBu
 import { StreamHealth, STREAM_IDLE_MS, MEDIA_IDLE_MS } from "./stream-health.js";
 import { trackFfmpeg } from "./ffmpeg-registry.js";
 import { resolveBin } from "../utils/ffmpeg.js";
+import { FlvAssembler } from "./flv-assembler.js";
 import { isFlvSequenceHeader, isFlvVideoKeyframe } from "./flv-tags.js";
 import { canTryAlternate, compatibleFlv, flvTagTimestamp, inspectFlv, rememberFlvTag, type FlvAlignment, type FlvJoinState } from "./flv-handoff.js";
 import { AppError } from "../types/error.js";
@@ -71,7 +72,7 @@ export class FlvTimestampNormalizer {
   private resetTracks = new Set<number>();
   private lastByTrack = new Map<number, number>();
   private epochByTrack = new Map<number, number>();
-  private buffer: Buffer = Buffer.alloc(0);
+  private readonly assembler = new FlvAssembler();
   private headerEmitted = false;
   /** 本段写出的最大时间戳；上层据此计算下一段续录的时间偏移。 */
   private maxTs = 0;
@@ -100,10 +101,6 @@ export class FlvTimestampNormalizer {
     return this.maxTs;
   }
 
-  private static readTs(buf: Buffer, off: number): number {
-    return buf.readUIntBE(off + 4, 3) + buf[off + 7]! * 0x1000000;
-  }
-
   private static writeTs(buf: Buffer, off: number, ts: number): void {
     // FLV 扩展字节存高 8 位，低 24 位仍须保留原值，不能一律写成 0xffffff。
     buf[off + 4] = (ts >>> 16) & 0xff;
@@ -113,12 +110,12 @@ export class FlvTimestampNormalizer {
   }
 
   /** 返回标签写入文件的时间戳（序列头=原样，媒体帧=归一化后）。 */
-  private mediaTag(tagType: number, offset: number): number {
-    const rawTs = FlvTimestampNormalizer.readTs(this.buffer, offset);
+  private mediaTag(tagType: number, tag: Buffer): number {
+    const rawTs = flvTagTimestamp(tag, 0);
     const shift = this.options.offsetMs ?? 0;
-    if (isFlvSequenceHeader(this.buffer, offset)) {
+    if (isFlvSequenceHeader(tag)) {
       const ts = Math.max(shift, this.maxTs);
-      FlvTimestampNormalizer.writeTs(this.buffer, offset, ts);
+      FlvTimestampNormalizer.writeTs(tag, 0, ts);
       return ts;
     }
     if (this.base === null) {
@@ -142,7 +139,7 @@ export class FlvTimestampNormalizer {
     this.rawByTrack.set(tagType, rawTs);
     const ts = Math.max(this.lastByTrack.get(tagType) ?? (this.options.alignment ? 0 : shift), rawTs - this.base + shift + (this.epochByTrack.get(tagType) ?? 0));
     this.lastByTrack.set(tagType, ts);
-    FlvTimestampNormalizer.writeTs(this.buffer, offset, ts);
+    FlvTimestampNormalizer.writeTs(tag, 0, ts);
     if (ts > this.maxTs) this.maxTs = ts;
     return ts;
   }
@@ -150,14 +147,13 @@ export class FlvTimestampNormalizer {
   /** 只把关键帧与序列头交给索引；偏移=已产出字节 + 续录基准。 */
   private notifyTag(
     tagType: number,
-    offset: number,
-    tagLen: number,
+    tag: Buffer,
     ts: number,
   ): void {
     const onTag = this.options.onTag;
     if (!onTag) return;
-    const seq = isFlvSequenceHeader(this.buffer, offset);
-    const keyframe = isFlvVideoKeyframe(this.buffer, offset);
+    const seq = isFlvSequenceHeader(tag);
+    const keyframe = isFlvVideoKeyframe(tag);
     if (!seq && !keyframe) return;
     onTag({
       tagType: tagType === 8 ? 8 : 9,
@@ -165,87 +161,61 @@ export class FlvTimestampNormalizer {
       seqHeader: seq,
       keyframe,
       fileOffset: (this.options.appendBaseBytes ?? 0) + this.emittedBytes,
-      byteLen: tagLen,
+      byteLen: tag.length,
     });
   }
 
   push(chunk: Buffer): Buffer[] {
-    this.buffer =
-      this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
-    const out: Buffer[] = [];
-    // FLV 头（9）+ PreviousTagSize0（4）= 13 字节，之后才是标签流。
-    // 续录时文件里已有文件头，只消费这 13 字节、不再写入，避免文件中途多出一个头。
-    if (!this.headerEmitted && this.buffer.length >= 13) {
-      if (this.options.joinState) this.options.joinState.flags = this.buffer[4]! & 5;
-      if (!this.options.skipHeader) {
-        out.push(this.buffer.subarray(0, 13));
-        this.emittedBytes += 13;
+    const parts = this.assembler.push(chunk);
+    // 就地保留通过续录和关键帧筛选的标签，写指针不会超过读指针。
+    let written = 0;
+    for (const tag of parts) {
+      if (!this.headerEmitted) {
+        this.headerEmitted = true;
+        if (this.options.joinState) this.options.joinState.flags = tag[4]! & 5;
+        if (!this.options.skipHeader) {
+          parts[written++] = tag;
+          this.emittedBytes += tag.length;
+        }
+        continue;
       }
-      this.headerEmitted = true;
-      this.buffer = this.buffer.subarray(13);
-    }
-    if (!this.headerEmitted) return out;
-    let offset = 0;
-    while (offset + 11 <= this.buffer.length) {
-      const tagType = this.buffer[offset]!;
-      const dataSize = this.buffer.readUIntBE(offset + 1, 3);
-      const tagLen = 11 + dataSize + 4; // 标签头 + 数据 + PreviousTagSize
-      if (offset + tagLen > this.buffer.length) break;
+      const tagType = tag[0]!;
       const alignment = this.options.alignment;
       if (alignment && (tagType === 8 || tagType === 9) && !this.rawByTrack.has(tagType)) {
         const end = tagType === 8 ? alignment.audioThroughMs : alignment.videoThroughMs;
-        if (isFlvSequenceHeader(this.buffer, offset) ||
-            (end !== undefined && flvTagTimestamp(this.buffer, offset) + alignment.offsetMs <= end)) {
-          offset += tagLen;
+        if (isFlvSequenceHeader(tag) ||
+            (end !== undefined && flvTagTimestamp(tag, 0) + alignment.offsetMs <= end)) {
           continue;
         }
       }
-      if (this.awaitingKeyframe && (tagType === 8 || tagType === 9) && !isFlvSequenceHeader(this.buffer, offset)) {
-        if (isFlvVideoKeyframe(this.buffer, offset)) {
+      if (this.awaitingKeyframe && (tagType === 8 || tagType === 9) && !isFlvSequenceHeader(tag)) {
+        if (isFlvVideoKeyframe(tag)) {
           this.awaitingKeyframe = false;
-          if (this.options.joinState) this.joinRawStart = flvTagTimestamp(this.buffer, offset);
-        } else { offset += tagLen; continue; }
+          if (this.options.joinState) this.joinRawStart = flvTagTimestamp(tag, 0);
+        } else continue;
       } else if (this.joinRawStart !== undefined) {
-        if (isFlvVideoKeyframe(this.buffer, offset)) this.joinRawStart = undefined;
-        else if ((tagType === 8 || tagType === 9) && !isFlvSequenceHeader(this.buffer, offset) &&
-            flvTagTimestamp(this.buffer, offset) < this.joinRawStart) {
-          offset += tagLen;
+        if (isFlvVideoKeyframe(tag)) this.joinRawStart = undefined;
+        else if ((tagType === 8 || tagType === 9) && !isFlvSequenceHeader(tag) &&
+            flvTagTimestamp(tag, 0) < this.joinRawStart) {
           continue;
         }
       }
       if (tagType === 8 || tagType === 9) {
-        const timestamp = this.mediaTag(tagType, offset);
-        if (this.options.joinState) rememberFlvTag(this.options.joinState, this.buffer, offset, timestamp);
-        this.notifyTag(tagType, offset, tagLen, timestamp);
+        const timestamp = this.mediaTag(tagType, tag);
+        if (this.options.joinState) rememberFlvTag(this.options.joinState, tag, 0, timestamp);
+        this.notifyTag(tagType, tag, timestamp);
       }
-      out.push(this.buffer.subarray(offset, offset + tagLen));
-      this.emittedBytes += tagLen;
-      offset += tagLen;
+      parts[written++] = tag;
+      this.emittedBytes += tag.length;
     }
-    this.buffer = Buffer.from(this.buffer.subarray(offset));
-    return out;
+    if (written < parts.length) parts.length = written;
+    return parts;
   }
 
-  /** 收尾：只返回完整 FLV 标签；丢弃不完整的尾部标签，保证落盘文件结构完整。 */
+  /** push 已交付所有完整标签，收尾只需丢弃未完成的分片。 */
   remaining(): Buffer {
-    if (this.buffer.length === 0) return this.buffer;
-    let offset = 0;
-    let lastComplete = 0;
-    while (offset + 11 <= this.buffer.length) {
-      const tagType = this.buffer[offset]!;
-      const dataSize = this.buffer.readUIntBE(offset + 1, 3);
-      const tagLen = 11 + dataSize + 4;
-      if (offset + tagLen > this.buffer.length) break; // 尾部不完整标签：不写入文件
-      if (tagType === 8 || tagType === 9)
-        this.notifyTag(tagType, offset, tagLen, this.mediaTag(tagType, offset));
-      // 收尾段的标签同样计入产出字节：否则多标签时索引偏移不递增，命中即误判失效。
-      this.emittedBytes += tagLen;
-      offset += tagLen;
-      lastComplete = offset;
-    }
-    const b = Buffer.from(this.buffer.subarray(0, lastComplete));
-    this.buffer = Buffer.alloc(0);
-    return b;
+    this.assembler.discardPartial();
+    return Buffer.alloc(0);
   }
 }
 
