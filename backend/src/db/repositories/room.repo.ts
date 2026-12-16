@@ -103,7 +103,24 @@ export interface NewRoomInput extends RoomPolicyPatch {
 }
 
 export class RoomRepository {
-  constructor(private db: DB, private tags: TagRepository | null = null) {}
+  // last_checked_at is also written at check start and on errors. Only a
+  // committed status result confirms the persisted value in this process.
+  private readonly observed = new Map<string, { status: LiveStatus; at: number }>();
+
+  constructor(
+    private db: DB,
+    private tags: TagRepository | null = null,
+    private now: () => number = Date.now,
+  ) {}
+
+  clearLiveObservations(): void {
+    this.observed.clear();
+  }
+
+  liveStatusObservedAt(room: Room): number | null {
+    const observation = this.observed.get(room.id);
+    return observation && observation.status === room.lastLiveStatus ? observation.at : null;
+  }
 
   private enrich(row: RoomRow): Room {
     const tagRepo = this.tags;
@@ -226,6 +243,7 @@ export class RoomRepository {
       }
       throw err;
     }
+    if (existing.enabled !== next.enabled || existing.url !== next.url) this.observed.delete(id);
     return this.get(id)!;
   }
 
@@ -272,7 +290,7 @@ export class RoomRepository {
    * offline 会清空它；live 则仅在尚无边界时写入，避免每次轮询扩大去重范围。
    */
   setLiveStatus(id: string, status: LiveStatus, liveStartedAt?: string): void {
-    this.db
+    const result = this.db
       .prepare(`UPDATE rooms
         SET last_live_status = @status,
             live_cover_url = CASE WHEN @status = 'live' THEN live_cover_url ELSE NULL END,
@@ -287,6 +305,7 @@ export class RoomRepository {
             updated_at = @now
         WHERE id = @id`)
       .run({ status, liveStartedAt: liveStartedAt ?? null, now: nowIso(), id });
+    if (result.changes) this.observed.set(id, { status, at: this.now() });
   }
 
   /** 记录「本开播周期内已被用户手动停止」：调度器自动录制在本场内跳过（下播由 setLiveStatus 清空）。 */
@@ -326,6 +345,7 @@ export class RoomRepository {
     this.db.prepare('DELETE FROM prediction_coverage_intervals WHERE room_id = ?').run(id);
     this.db.prepare('DELETE FROM prediction_recording_sessions WHERE room_id = ?').run(id);
     this.db.prepare('DELETE FROM rooms WHERE id = ?').run(id);
+    this.observed.delete(id);
   }
 }
 

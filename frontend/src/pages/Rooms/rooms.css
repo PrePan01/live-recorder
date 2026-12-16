@@ -1,3 +1,145 @@
+.lr-room-filters {
+  container: room-filters / inline-size;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.lr-room-filters > .ant-input-search {
+  flex: 1 1 212px;
+  max-width: 220px;
+}
+
+.lr-room-filter-fields {
+  display: grid;
+  --filter-width: 108px;
+  grid-template-columns: repeat(4, var(--filter-width));
+  gap: 8px;
+}
+
+.lr-room-filter-fields > .ant-select,
+.lr-room-more-trigger > .ant-btn {
+  width: 100%;
+}
+
+.lr-room-more-trigger > .ant-btn {
+  padding-inline: 8px;
+}
+
+/* Keep all four dropdowns together when the sidebar leaves less room. */
+@container room-filters (width < 880px) {
+  .lr-room-filters > .ant-input-search {
+    max-width: none;
+  }
+
+  .lr-room-filter-fields {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+@container room-filters (width < 456px) {
+  .lr-room-filter-fields {
+    order: 0;
+    grid-template-columns: repeat(2, var(--filter-width));
+  }
+}
+
+@container room-filters (width < 224px) {
+  .lr-room-filter-fields {
+    grid-template-columns: minmax(0, var(--filter-width));
+  }
+}
+
+.lr-room-more-trigger {
+  position: relative;
+}
+
+.ant-popover.lr-room-filter-popover {
+  width: 100%;
+  filter: none;
+}
+
+.lr-room-filter-popover .lr-room-filter-panel {
+  padding: 4px;
+  border: 2px solid var(--lr-ink);
+  border-radius: 0;
+  background: var(--lr-surface);
+}
+
+.lr-room-filter-panel .ant-popover-content {
+  padding: 0;
+}
+
+.lr-room-more-filters {
+  display: grid;
+  gap: 4px;
+}
+
+.lr-room-more-filters .ant-checkbox-wrapper {
+  min-height: 36px;
+  padding: 0 6px;
+  align-items: center;
+  color: var(--lr-text);
+  font-family: var(--lr-body);
+  font-weight: 700;
+}
+
+.lr-room-more-filters .ant-checkbox-label {
+  padding-inline-end: 0;
+}
+
+.lr-room-more-filters .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-checked):hover {
+  background: var(--lr-hover-bg);
+}
+
+.lr-room-more-filters .ant-checkbox-wrapper-checked {
+  color: #000;
+  background: var(--lr-yellow);
+}
+
+.lr-room-more-filters .ant-checkbox {
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor !important;
+  border-radius: 0;
+  color: inherit;
+  background: transparent !important;
+}
+
+.lr-room-more-filters .ant-checkbox-checked {
+  background: #000 !important;
+}
+
+.lr-room-more-filters .ant-checkbox-checked::after {
+  top: 50%;
+  inset-inline-start: 50%;
+  transform: translate(-50%, -60%) rotate(45deg);
+}
+
+.lr-room-more-filters .ant-checkbox-wrapper:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.lr-room-more-filters .ant-checkbox:has(:focus-visible) {
+  outline: none;
+}
+
+.lr-room-more-filters > [role="separator"] {
+  border-top: 1px dashed var(--lr-ink);
+}
+
+.lr-room-filter-count {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 1;
+}
+
 .lr-rooms-list-toolbar {
   display: flex;
   justify-content: space-between;

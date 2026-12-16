@@ -1,12 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { LiveStatus } from "../types/room";
-
-const META: Record<LiveStatus, { colorClass: string; text: string }> = {
-  unknown: { colorClass: "lr-live-status-text--offline", text: "状态未知" },
-  live: { colorClass: "lr-live-status-text--live", text: "直播中" },
-  offline: { colorClass: "lr-live-status-text--offline", text: "未开播" },
-  restricted: { colorClass: "lr-live-status-text--restricted", text: "受限" },
-};
+import { liveStatusText, type DisplayLiveStatus } from "../utils/room/liveStatus";
 
 export default function LiveStatusTag({
   status,
@@ -14,7 +7,7 @@ export default function LiveStatusTag({
   titleOnly = false,
   onTitleClick,
 }: {
-  status: LiveStatus | null;
+  status: DisplayLiveStatus;
   streamTitle?: string | null;
   titleOnly?: boolean;
   onTitleClick?: (title: string) => void;
@@ -59,12 +52,12 @@ export default function LiveStatusTag({
       <span className="lr-live-status-tag">
         <span className="lr-live-status-dot lr-live-status-dot--offline" />
         <span className="lr-live-status-text lr-live-status-text--offline">
-          未检测
+          {liveStatusText(status)}
         </span>
       </span>
     );
   }
-  const meta = META[status];
+  const tone = status === "unknown" ? "offline" : status;
   return (
     <span className="lr-live-status-tag">
       {!titleOnly ? (
@@ -72,8 +65,8 @@ export default function LiveStatusTag({
           <span
             className={`lr-live-status-dot lr-live-status-dot--${status}`}
           />
-          <span className={`lr-live-status-text ${meta.colorClass}`}>
-            {meta.text}
+          <span className={`lr-live-status-text lr-live-status-text--${tone}`}>
+            {liveStatusText(status)}
           </span>
         </>
       ) : null}

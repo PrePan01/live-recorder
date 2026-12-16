@@ -15,13 +15,15 @@ export const bridge = detectBridge();
 /** 启动/重启等待上限：原生进程卡死时降级到既有的可重试错误页，而不是永久停在「加载中」。 */
 const START_TIMEOUT_MS = 30_000;
 
+class StartupTimeout extends Error {}
+
 function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
   message: string,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms);
+    const timer = setTimeout(() => reject(new StartupTimeout(message)), ms);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -37,6 +39,7 @@ function withTimeout<T>(
 
 /** 实例解析代际：作废迟到的 getAppInstance 结果，防止快速重启后回写旧端口。 */
 let instanceSeq = 0;
+let launchSeq = 0;
 
 /**
  * 浏览器模式的降级自动复检：健康探测2 秒未就绪即报「未就绪」（属慢启动而非真故障），
@@ -83,6 +86,7 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
   slow: false,
   async boot() {
     if (get().loading) return;
+    const launch = ++launchSeq;
     set({ loading: true, slow: false, state: 'booting', diagnostics: [] });
     const timer = setTimeout(() => set({ slow: true }), 15_000);
     const applySuccess = (event: BootEvent) => {
@@ -120,6 +124,8 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
         diagnostics: [
           {
             key: 'service',
+            status: 'error',
+            code: error instanceof StartupTimeout ? 'START_TIMEOUT' : 'START_FAILED',
             message: '本地服务启动失败',
             detail: String(error),
           },
@@ -130,7 +136,7 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
       raw
         ?.then((late) => {
           const snapshot = get();
-          if (snapshot.state === 'degraded' && !snapshot.loading) {
+          if (launch === launchSeq && snapshot.state === 'degraded' && !snapshot.loading) {
             applySuccess(late);
           }
         })
@@ -143,6 +149,7 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
   },
   async restart() {
     if (get().loading) return;
+    const launch = ++launchSeq;
     set({ loading: true, slow: false, state: 'booting', diagnostics: [] });
     const timer = setTimeout(() => set({ slow: true }), 15_000);
     const applySuccess = (event: BootEvent) => {
@@ -179,6 +186,8 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
         diagnostics: [
           {
             key: 'service',
+            status: 'error',
+            code: error instanceof StartupTimeout ? 'START_TIMEOUT' : 'START_FAILED',
             message: '本地服务重启失败',
             detail: String(error),
           },
@@ -187,7 +196,7 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
       raw
         ?.then((late) => {
           const snapshot = get();
-          if (snapshot.state === 'degraded' && !snapshot.loading) {
+          if (launch === launchSeq && snapshot.state === 'degraded' && !snapshot.loading) {
             applySuccess(late);
           }
         })
@@ -200,7 +209,13 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
   },
   async refreshDiagnostics() {
     try {
-      set({ diagnostics: await bridge.getDiagnostics() });
+      const snapshot = get();
+      const diagnostics = await bridge.getDiagnostics();
+      if (get().diagnostics !== snapshot.diagnostics || get().state !== snapshot.state) return;
+      // A late progress poll cannot replace a timeout or a terminal launch error.
+      if (snapshot.state === 'degraded' && snapshot.diagnostics[0]?.status === 'error'
+          && diagnostics[0]?.status !== 'error') return;
+      set({ diagnostics });
     } catch {
       /* 忽略 */
     }
@@ -214,7 +229,7 @@ export const useBootStore = create<BootStateStore>((set, get) => ({
   setDiagnostics: (d) => set({ diagnostics: d }),
 }));
 
-export function subscribeBridgeEvents() {
+export function subscribeBridgeEvents(openDiagnostics?: () => void) {
   const { setState, restart } = useBootStore.getState();
   const disposers: (() => void)[] = [];
 
@@ -238,6 +253,13 @@ export function subscribeBridgeEvents() {
             setErrorDiagnosticContext({ instanceId: instance.instanceId });
             useBootStore.getState().setInstance(instance);
           });
+        } else if (useBootStore.getState().state === 'ready') {
+          // 自动恢复失败没有启动命令返回值，需要主动展示诊断。
+          instanceSeq += 1;
+          EndpointResolver.reset();
+          setErrorDiagnosticContext({ instanceId: null });
+          useServiceStore.setState({ status: null, loading: false, error: null });
+          useBootStore.setState({ state: 'degraded', instance: null, diagnostics: [] });
         }
         void useBootStore.getState().refreshDiagnostics();
       } else if (state !== 'booting') {
@@ -254,7 +276,7 @@ export function subscribeBridgeEvents() {
   disposers.push(
     bridge.onTray((action) => {
       if (action === 'restart') void restart();
-      if (action === 'diagnostics') setState('degraded');
+      if (action === 'diagnostics') openDiagnostics?.();
       if (action === 'quit') {
         const active = useServiceStore.getState().status?.activeRecordings ?? 0;
         const message =

@@ -62,13 +62,7 @@ extern "C" fn restore() {
     }
     let Some(app) = APP.get() else { return };
     let state = app.state::<crate::ShellState>();
-    match state.backend.start() {
-        Ok(instance) => {
-            state.set_boot(app, crate::BootState::Ready);
-            let _ = app.emit("boot:recovered", instance);
-        }
-        Err(_) => state.set_boot(app, crate::BootState::Degraded),
-    }
+    let _ = state.restore_after_update(app);
 }
 
 pub fn start(app: &AppHandle, version: &str) -> Result<(), String> {

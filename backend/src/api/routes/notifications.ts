@@ -1,11 +1,11 @@
+import type { Analytics } from "../analytics/dispatch.js";
 import { normalizeNotifications, validateNotifications } from '../../config/notifications.js';
 import type { FastifyInstance } from 'fastify';
 import { AppError } from '../../types/error.js';
 import type { Services } from '../../core/services.js';
 import { type NotificationPreference } from '../../types/index.js';
 import type { AppSettings } from '../../types/index.js';
-import { calculateLivePrediction, recordingCoverageIntervals, recordingFallbackEvents, type LivePrediction } from '../../core/live-prediction.js';
-
+export { livePrediction } from "../analytics/insights.js";
 export type { LivePrediction, PredictionConfidence } from '../../core/live-prediction.js';
 
 /** V5 通知偏好读写（GET/PUT /settings/notifications，随 settings 存储）。 */
@@ -13,38 +13,7 @@ export function notificationPreference(services: Services): NotificationPreferen
   return normalizeNotifications(services.settings.load()?.notifications);
 }
 
-/**
- * 检测观测优先；旧录像低权重补充未被检测记录覆盖的日期。
- */
-export function livePrediction(services: Services, roomId: string): LivePrediction {
-  const from = new Date(services.clock.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
-  const events = services.liveEvents.list(roomId, from);
-  const recordings = services.recordings.list({ roomId, pageSize: 100, dateFrom: from }).items;
-  return calculateLivePrediction({
-    roomId, events,
-    fallbackEvents: recordingFallbackEvents(recordings),
-    now: services.clock.now(), generatedAt: services.clock.iso(),
-    calibration: services.predictionCalibration.profiles([roomId], localDateFromMs(services.clock.now() - 60 * 24 * 60 * 60 * 1000)).get(roomId),
-    // 录制期间主播已在播：把录制区间并入覆盖证据，避免轮询暂停被当成"没盯着"。
-    // 直接查而不是用已加载的 recordings 列表（有 100 条上限，会被截断）。
-    coverage: [
-      ...(services.predictionCalibration.intervals([roomId], from).get(roomId) ?? []),
-      ...recordingCoverageIntervals(
-        services.db
-          .prepare('SELECT started_at AS startedAt, ended_at AS endedAt FROM recordings WHERE room_id = ? AND started_at >= ? ORDER BY started_at')
-          .all(roomId, from) as Array<{ startedAt: string; endedAt: string | null }>,
-        services.clock.now(),
-      ),
-    ],
-  });
-}
-
-function localDateFromMs(ms: number): string {
-  const date = new Date(ms);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-export function registerNotificationRoutes(app: FastifyInstance, services: Services): void {
+export function registerNotificationRoutes(app: FastifyInstance, services: Services, analytics: Analytics): void {
   app.get('/api/v1/settings/notifications', async (_req, reply) => {
     return reply.send({ notifications: notificationPreference(services) });
   });
@@ -91,9 +60,9 @@ export function registerNotificationRoutes(app: FastifyInstance, services: Servi
   // 开播预测使用近 60 天观测；没有观测历史时才低权重回退到旧录像开始时间。
   app.get('/api/v1/rooms/:id/live-prediction', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const room = services.rooms.get(id);
-    if (!room) throw new AppError('RESOURCE_NOT_FOUND', '房间不存在', { roomId: id, details: { resource: 'room' } });
-    return reply.send(livePrediction(services, id));
+    const prediction = await analytics.request({ kind: 'prediction', roomId: id }, reply);
+    if (prediction === null) throw new AppError('RESOURCE_NOT_FOUND', '房间不存在', { roomId: id, details: { resource: 'room' } });
+    return reply.send(prediction);
   });
 }
 

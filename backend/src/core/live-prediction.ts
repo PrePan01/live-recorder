@@ -96,6 +96,7 @@ interface Model {
   datedReady?: boolean;
 }
 const WINDOW_DAYS = 60;
+const RECENT_MS = 21 * 86400000;
 const MIN_WINDOW = 30;
 const MIN_DAYS = 2;
 // Two matching weekdays are enough to suggest a usual time, but too little
@@ -164,6 +165,8 @@ export function calculateLivePrediction(input: {
     | undefined;
   coverage?: PredictionCoverageInterval[] | undefined;
   now: number;
+  /** Optional cache scheduling only. Reuse the model's estimated observation time. */
+  onBoundary?: (timestamp: number) => void;
   generatedAt: string;
 }): LivePrediction {
   const cutoffDate = new Date(input.now);
@@ -198,6 +201,12 @@ export function calculateLivePrediction(input: {
       return true;
     })
     .sort((a, b) => a.estimatedAt - b.estimatedAt);
+  if (input.onBoundary) {
+    for (const item of items) {
+      input.onBoundary(Math.floor(item.estimatedAt) + RECENT_MS + 1);
+      input.onBoundary(Math.floor(item.estimatedAt) + WINDOW_DAYS * 86400000 + 1);
+    }
+  }
   // Unwrap once before counting independent broadcast days or grouping weekdays.
   for (const slot of cluster(items, true)) {
     // Very early standalone openings need a previous-day anchor to retain
@@ -280,25 +289,25 @@ export function calculateLivePrediction(input: {
   if (distinctDays(usable) < MIN_DAYS)
     return { ...base, kind: "observation", startAt: base.lastRecordedAt };
   const recentItems = usable.filter(
-    (o) => o.estimatedAt >= input.now - 21 * 86400000,
+    (o) => o.estimatedAt >= input.now - RECENT_MS,
   );
   const resuming =
     recentItems.length > 0 &&
     distinctDays(recentItems) < MIN_DAYS &&
-    items.some((o) => o.estimatedAt < input.now - 21 * 86400000) &&
+    items.some((o) => o.estimatedAt < input.now - RECENT_MS) &&
     recentItems.reduce((at, o) => Math.min(at, o.estimatedAt), input.now) -
       items.reduce(
         (at, o) =>
-          o.estimatedAt < input.now - 21 * 86400000
+          o.estimatedAt < input.now - RECENT_MS
             ? Math.max(at, o.estimatedAt)
             : at,
         0,
       ) >
-      21 * 86400000;
+      RECENT_MS;
   const coverage = coverageRanges(input.coverage ?? []);
   const models = modelCandidates(usable, input.now, coverage);
   const newestUsable = usable.reduce((at, o) => Math.max(at, o.estimatedAt), 0);
-  const stale = input.now - newestUsable > 21 * 86400000;
+  const stale = input.now - newestUsable > RECENT_MS;
   const selected = stale ? null : selectUpcomingModel(models, input.now);
   const model = selected?.model ?? {
     basis: "all" as const,

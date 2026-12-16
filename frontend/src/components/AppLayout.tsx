@@ -23,7 +23,7 @@ import AppVersion from "./AppVersion";
 import LazyRouteErrorBoundary from "./LazyRouteErrorBoundary";
 import RouteLoading from "./RouteLoading";
 import { preloadRoute } from "../routes/preload";
-import PreviewModal from "./PreviewModal";
+import DeferredPreviewModal from "./DeferredPreviewModal";
 import { usePreviewStore } from "../stores/previewStore";
 import { useRoomStore } from "../stores/roomStore";
 
@@ -191,7 +191,7 @@ export default function AppLayout() {
         <StatusBar />
       </Footer>
       {activeModal && activeModalRoom ? (
-        <PreviewModal
+        <DeferredPreviewModal
           room={activeModalRoom}
           defaultWidth={activeModal.defaultWidth}
           enableHighlights={activeModal.enableHighlights}

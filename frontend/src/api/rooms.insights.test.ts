@@ -18,7 +18,9 @@ describe("room insight batches", () => {
         };
       });
     const ids = Array.from({ length: 205 }, (_, index) => `room-${index}`);
-    const result = await fetchRoomInsights([...ids, ids[0]]);
+    const signal = new AbortController().signal;
+    const result = await fetchRoomInsights([...ids, ids[0]], signal);
+    expect(post.mock.calls.every((call) => call[2]?.signal === signal)).toBe(true);
     expect(
       post.mock.calls.map(
         (call) => (call[1] as { roomIds: string[] }).roomIds.length,

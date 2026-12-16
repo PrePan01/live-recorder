@@ -21,6 +21,10 @@ export function getRouteLoader<Path extends LazyRoutePath>(path: Path) {
   return loaders[path];
 }
 
+export const loadPreviewModal = () => import('../components/PreviewModal');
+
+export const idleLoaders = [loadPreviewModal, ...IDLE_PRELOAD_PATHS.map(getRouteLoader)];
+
 /** Share module loading between navigation intent and the committed page. */
 export function preloadRoute(path: string): void {
   const loader = loaders[path as LazyRoutePath];

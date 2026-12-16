@@ -76,6 +76,8 @@ describe('SSE events', () => {
     server.services.events.emit({ type: 'room:updated', data: injectCreate });
     await vi.waitFor(() => expect(stream.frames.some((f) =>
       f.includes('event: room:updated') && f.includes(injectCreate.id))).toBe(true));
+    await vi.waitFor(() => expect(stream.frames.some((f) =>
+      f.includes('event: insights:changed') && f.includes(injectCreate.id))).toBe(true));
 
     stream.req.destroy();
     await stream.done;

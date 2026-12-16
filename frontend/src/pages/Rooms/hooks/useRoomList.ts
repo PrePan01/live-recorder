@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useSettingsStore } from "../../../stores/settingsStore";
 import type { Room } from "../../../types/room";
+import { filterRooms } from "../utils/filterRooms";
 
 export function useRoomList(rooms: Room[]) {
   const { search } = useLocation();
@@ -9,28 +11,20 @@ export function useRoomList(rooms: Room[]) {
   const [platform, setPlatform] = useState<string>();
   const [state, setState] = useState<string>();
   const [favOnly, setFavOnly] = useState<boolean>(false);
+  const [autoRecordOnly, setAutoRecordOnly] = useState(false);
+  const globalAutoRecord = useSettingsStore((s) =>
+    autoRecordOnly ? s.settings?.autoRecord : undefined,
+  );
   const [filterTagIds, setFilterTagIds] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    return rooms.filter((r) => {
-      if (
-        kw &&
-        !r.displayName.toLowerCase().includes(kw) &&
-        !r.url.toLowerCase().includes(kw)
-      )
-        return false;
-      if (platform && r.platform !== platform) return false;
-      if (state && r.monitorState !== state) return false;
-      if (favOnly && !r.favorited) return false;
-      return !(
-        filterTagIds.length > 0 &&
-        !filterTagIds.some((tagId) => r.tags.some((tag) => tag.id === tagId))
-      );
-    });
-  }, [rooms, keyword, platform, state, favOnly, filterTagIds]);
+  const filtered = useMemo(
+    () => filterRooms(rooms, {
+      keyword, platform, state, favOnly, autoRecordOnly, globalAutoRecord, filterTagIds,
+    }),
+    [rooms, keyword, platform, state, favOnly, autoRecordOnly, globalAutoRecord, filterTagIds],
+  );
 
   const currentPage = Math.min(
     page,
@@ -51,6 +45,7 @@ export function useRoomList(rooms: Room[]) {
       setPlatform(undefined);
       setState(undefined);
       setFavOnly(false);
+      setAutoRecordOnly(false);
       setFilterTagIds([]);
       return;
     }
@@ -87,6 +82,8 @@ export function useRoomList(rooms: Room[]) {
     setState,
     favOnly,
     setFavOnly,
+    autoRecordOnly,
+    setAutoRecordOnly,
     filterTagIds,
     setFilterTagIds,
     pageSize,

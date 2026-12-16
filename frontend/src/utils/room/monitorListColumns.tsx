@@ -1,3 +1,4 @@
+import { monitorLiveStatus } from "./liveStatus";
 import { roomLivePageUrl } from "./roomPlatform";
 import { Button, Popconfirm, Space, Tag, Typography } from "antd";
 import type { App } from "antd";
@@ -130,7 +131,14 @@ export function buildMonitorListColumns(
       title: "直播状态",
       dataIndex: "lastLiveStatus",
       width: 100,
-      render: (s) => <LiveStatusTag status={s} />,
+      render: (_, room) => (
+        <LiveStatusTag
+          status={monitorLiveStatus(
+            room,
+            actingRoomId === room.id && actingAction === "check",
+          )}
+        />
+      ),
     },
     {
       title: "监控状态",

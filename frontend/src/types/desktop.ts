@@ -24,7 +24,14 @@ export interface Health {
 
 export type DiagnosticStatus = 'ok' | 'warn' | 'error';
 
+export interface DiagnosticEnvironment {
+  version: string;
+  os: string;
+  arch: string;
+}
+
 export interface DiagnosticItem {
+  code?: string;
   status?: DiagnosticStatus;
   key: string;
   message: string;

@@ -11,7 +11,7 @@ import { QMSG_KEY } from '../../security/keys.js';
 
 const SECRET_KEYS = [...Object.values(CHINESE_LIVE_COOKIE_KEYS), QMSG_KEY, MAIL_PASSWORD_KEY, BILIBILI_COOKIE_KEY, XIAOHONGSHU_COOKIE_KEY, YOUTUBE_COOKIE_KEY, OPENLIST_TOKEN_KEY];
 
-export function registerResetRoutes(app: FastifyInstance, services: Services, otherWrites: () => number): void {
+export function registerResetRoutes(app: FastifyInstance, services: Services, otherWrites: () => number, invalidateAnalytics: () => void): void {
   app.post('/api/v1/settings/reset', async (req, reply) => {
     const body = req.body as { keepRecordings?: unknown; confirm?: unknown } | null;
     if (body?.confirm !== 'RESET' || typeof body.keepRecordings !== 'boolean') {
@@ -94,11 +94,13 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
         `);
       })();
       committed = true;
+      services.rooms.clearLiveObservations();
       services.schedules.clearIndex();
       services.keywordPlans.clearIndex();
       services.manager.clearPendingConfirmations();
       services.manager.wallRecorder?.clearRecent();
       services.statsCache = undefined;
+      invalidateAnalytics();
       services.notifier.reset();
       services.qmsg.invalidate();
       services.uploader.resetIdleState();

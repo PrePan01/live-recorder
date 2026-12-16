@@ -227,3 +227,23 @@ export function watchParentExit(close: () => Promise<void>): void {
 }
 
 export { APP_VERSION, DEFAULT_HOST };
+
+// Report only known fatal startup errors. Unrelated messages from background
+// tasks in the same log must never decide which recovery action to offer.
+export function startupErrorCode(error: unknown): string {
+  if (!error || typeof error !== 'object') return 'START_FAILED';
+  const { code, syscall, message } = error as NodeJS.ErrnoException;
+  if (typeof message === 'string' && message.startsWith('another live-recorder instance is running (pid='))
+    return 'INSTANCE_BUSY';
+  if (message === 'invalid backend port') return 'PORT_UNAVAILABLE';
+  if (syscall === 'listen' && ['EACCES', 'EPERM', 'EADDRINUSE', 'EADDRNOTAVAIL'].includes(code ?? ''))
+    return 'PORT_UNAVAILABLE';
+  if (/^SQLITE_(CORRUPT|NOTADB)(_|$)/.test(code ?? '')) return 'DATABASE_CORRUPT';
+  if (/^SQLITE_(BUSY|LOCKED)(_|$)/.test(code ?? '')) return 'DATABASE_BUSY';
+  if (/^SQLITE_CANTOPEN(_|$)/.test(code ?? '')) return 'DATABASE_OPEN_FAILED';
+  if (code === 'SQLITE_FULL' || code === 'ENOSPC' || code === 'EDQUOT') return 'DISK_FULL';
+  if (/^SQLITE_READONLY(_|$)/.test(code ?? '') || code === 'EROFS' ||
+      (['EACCES', 'EPERM'].includes(code ?? '') && ['open', 'mkdir', 'rename', 'unlink', 'access'].includes(syscall ?? '')))
+    return 'DATA_ACCESS';
+  return 'START_FAILED';
+}

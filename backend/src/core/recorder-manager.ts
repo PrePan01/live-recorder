@@ -445,6 +445,7 @@ export class RecorderManager {
     return {
       ...room,
       ...(liveRoomUrl ? { liveRoomUrl } : {}),
+      liveStatusObservedAt: this.services.rooms.liveStatusObservedAt(room),
       activeRecording: this.activeRecordingFor(room.id),
       // 生效值+来源随房间出口回传：与执行侧同一函数同一规则（resolveRoomPolicy）。
       effective: resolveRoomPolicy(room, settings),

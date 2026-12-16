@@ -2,10 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex, OnceLock,
-};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -13,8 +10,18 @@ use serde::Deserialize;
 use crate::contract::{AppInstance, DiagnosticItem, Health};
 
 pub const HOST: &str = "127.0.0.1";
-const POLL_INTERVAL: Duration = Duration::from_millis(350);
 const POLL_TIMEOUT: Duration = Duration::from_secs(30);
+
+// Normal starts publish ready.json in the first few hundred milliseconds.
+// Back off on slow disks, migrations and repairs without changing the deadline.
+fn ready_poll_interval(elapsed: Duration) -> Duration {
+    Duration::from_millis(match elapsed.as_millis() {
+        0..=499 => 20,
+        500..=1999 => 50,
+        2000..=4999 => 100,
+        _ => 350,
+    })
+}
 /// 停旧换新：SIGTERM 后等待旧后端退出+端口释放的上限，超时升级 SIGKILL（#9 阻塞根因）。
 const STOP_OLD_TIMEOUT_SECS: u64 = 10;
 const RECOVERY_STABLE_FOR: Duration = Duration::from_secs(5 * 60);
@@ -23,7 +30,20 @@ const RECOVERY_STABLE_FOR: Duration = Duration::from_secs(5 * 60);
 struct RecoveryState {
     last_started: Option<Instant>,
     last_auto_recovery: Option<Instant>,
-    disabled: bool,
+}
+
+#[derive(Default)]
+enum InitialLaunch {
+    #[default]
+    Pending,
+    Finished(Result<AppInstance, String>),
+    Consumed,
+}
+
+#[derive(Default)]
+struct Lifecycle {
+    initial: InitialLaunch,
+    recovery: Option<RecoveryState>,
 }
 
 /// 后台控制台程序不应在 Windows 上创建独立窗口；仅重定向 stdio 不足以隐藏它。
@@ -48,9 +68,26 @@ struct LaunchConfig {
 }
 
 impl LaunchConfig {
-    fn discover() -> Result<Self, String> {
+    fn discover(manager: &BackendManager) -> Result<Self, String> {
+        #[cfg(not(all(windows, not(debug_assertions))))]
+        let _ = manager;
+        #[cfg(all(windows, not(debug_assertions)))]
+        if std::env::var_os("LR_BACKEND_CWD").is_none() {
+            let root = bundled_resources_dir().ok_or("无法定位安装目录")?;
+            let installed = |name: &str| match fs::metadata(root.join(name)) {
+                Ok(meta) => Ok(meta.is_file()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(crate::diagnostics::installation_io(name, &e)),
+            };
+            if !installed("backend/dist/index.js")? {
+                manager.verify_installation()?;
+            }
+            if std::env::var_os("LR_BACKEND_CMD").is_none() && !installed("node.exe")? {
+                return Err(damaged_installation("缺少 node.exe"));
+            }
+        }
         let cwd = backend_cwd().ok_or_else(|| {
-            "安装包缺少 backend/dist/index.js，请重新安装完整客户端。".to_string()
+            damaged_installation("缺少 backend/dist/index.js")
         })?;
         Ok(Self {
             cwd,
@@ -68,10 +105,9 @@ pub struct BackendManager {
     child: Mutex<Option<Child>>,
     instance: Mutex<Option<AppInstance>>,
     // 启动、重试、重启和停止共用同一把锁，不能交错操作同一个后端。
-    lifecycle: Mutex<()>,
+    lifecycle: Mutex<Lifecycle>,
     diagnostics: Mutex<Vec<DiagnosticItem>>,
-    desired_running: AtomicBool,
-    recovery: Mutex<RecoveryState>,
+    repair: Mutex<Option<DiagnosticItem>>,
     config: Option<LaunchConfig>,
 }
 
@@ -80,10 +116,9 @@ impl BackendManager {
         Self {
             child: Mutex::new(None),
             instance: Mutex::new(None),
-            lifecycle: Mutex::new(()),
+            lifecycle: Mutex::new(Lifecycle::default()),
             diagnostics: Mutex::new(vec![]),
-            desired_running: AtomicBool::new(false),
-            recovery: Mutex::new(RecoveryState::default()),
+            repair: Mutex::new(None),
             config: None,
         }
     }
@@ -97,10 +132,9 @@ impl BackendManager {
     }
 
     pub fn diagnostics(&self) -> Vec<DiagnosticItem> {
-        self.diagnostics
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        let mut items = self.diagnostics.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        items.extend(self.repair.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        items
     }
 
     pub fn is_running(&self) -> bool {
@@ -115,29 +149,51 @@ impl BackendManager {
             .unwrap_or(false)
     }
 
+    // Setup and the first IPC command race for the same lock. Only the IPC
+    // command publishes boot events, even when the WebView loads much later.
+    pub fn prestart(&self) {
+        let Ok(mut lifecycle) = self.lifecycle.lock() else { return };
+        if matches!(lifecycle.initial, InitialLaunch::Pending) {
+            let result = self.run_locked(&mut lifecycle.recovery, false);
+            lifecycle.initial = InitialLaunch::Finished(result);
+        }
+    }
+
     pub fn start(&self) -> Result<AppInstance, String> {
-        self.desired_running.store(true, Ordering::SeqCst);
-        self.reset_recovery();
         self.run(false)
     }
     pub fn restart(&self) -> Result<AppInstance, String> {
-        self.desired_running.store(true, Ordering::SeqCst);
-        self.reset_recovery();
         self.run(true)
     }
 
     fn run(&self, restart: bool) -> Result<AppInstance, String> {
-        let _guard = self
+        let mut lifecycle = self
             .lifecycle
             .lock()
             .map_err(|_| "服务管理锁不可用".to_string())?;
+        let initial = std::mem::replace(&mut lifecycle.initial, InitialLaunch::Consumed);
+        if !restart {
+            if let InitialLaunch::Finished(result) = initial {
+                // Hand off failures once. A user retry must run normally. A
+                // process may have exited while the WebView was still loading.
+                let instance = result?;
+                if fetch_health(instance.port).is_some_and(|h| health_matches(&instance, &h)) {
+                    return Ok(instance);
+                }
+            }
+        }
+        self.run_locked(&mut lifecycle.recovery, restart)
+    }
+
+    fn run_locked(&self, recovery: &mut Option<RecoveryState>, restart: bool) -> Result<AppInstance, String> {
+        *self.repair.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.report("prepare", "正在检查运行环境与本地数据目录");
         let result = (|| {
             let config = self
                 .config
                 .clone()
                 .map(Ok)
-                .unwrap_or_else(LaunchConfig::discover)?;
+                .unwrap_or_else(|| LaunchConfig::discover(self))?;
             if restart {
                 self.report("stopping", "正在结束旧服务，保留本地数据");
                 self.stop_inner()?;
@@ -152,37 +208,52 @@ impl BackendManager {
                         key: "service".into(),
                         message: format!("本地服务运行中（{}）", instance.port),
                     }];
-                self.recovery
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .last_started = Some(Instant::now());
+                *recovery = Some(RecoveryState {
+                    last_started: Some(Instant::now()),
+                    last_auto_recovery: None,
+                });
             }
             Err(detail) => {
                 *self.diagnostics.lock().unwrap_or_else(|e| e.into_inner()) =
-                    vec![DiagnosticItem::Error {
-                        key: "service".into(),
-                        message: "本地服务暂未就绪".into(),
-                        detail: Some(detail.clone()),
-                    }];
-                // Initial launch already consumed its one retry in
-                // start_inner. Do not let the background monitor turn that
-                // terminal startup failure into an endless restart loop.
-                if !self.is_running() {
-                    self.desired_running.store(false, Ordering::SeqCst);
-                    self.recovery
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .disabled = true;
-                }
+                    vec![DiagnosticItem::failure("本地服务暂未就绪", &detail)];
+                // 慢启动仍需监控。已退出的进程由此次启动负责，监控线程不再重复处理。
+                *recovery = self.is_running().then(RecoveryState::default);
             }
         }
         result
     }
 
+    #[cfg(all(windows, not(debug_assertions)))]
+    fn check_after_failure(&self, config: &LaunchConfig) -> Result<(), String> {
+        if bundled_resources_dir().is_some_and(|root| config.cwd == root.join("backend")) {
+            self.verify_installation()?;
+        }
+        Ok(())
+    }
+
+    #[cfg(all(windows, not(debug_assertions)))]
+    fn verify_installation(&self) -> Result<(), String> {
+        self.report("verify", "正在校验并修复本地服务文件");
+        let result = crate::integrity::check_installation(false);
+        let record = match &result {
+            Ok(count) => DiagnosticItem::Ok {
+                key: "verified".into(),
+                message: format!("本次校验已完成，修复了 {count} 个文件"),
+            },
+            Err(_) => DiagnosticItem::Warn {
+                key: "repairFailed".into(),
+                message: "本次校验或修复未完成".into(),
+                detail: None,
+            },
+        };
+        *self.repair.lock().unwrap_or_else(|e| e.into_inner()) = Some(record);
+        result.map(|_| ())
+    }
+
     fn start_inner(&self, config: &LaunchConfig) -> Result<AppInstance, String> {
         let state_dir = config.ready_file.parent().ok_or("状态文件路径无效")?;
         fs::create_dir_all(state_dir)
-            .map_err(|e| format!("无法创建状态目录 {}：{e}", state_dir.display()))?;
+            .map_err(|e| crate::diagnostics::io_detail(&format!("无法创建状态目录 {}", state_dir.display()), &e))?;
         let log_path = state_dir.join("backend.log");
         if self.is_running() {
             self.report("health", "服务进程仍在启动，正在等待健康检查");
@@ -228,7 +299,7 @@ impl BackendManager {
         }
         for attempt in 1..=2 {
             self.report(
-                "starting",
+                if attempt == 1 { "starting" } else { "retrying" },
                 if attempt == 1 {
                     "正在启动本地服务"
                 } else {
@@ -244,7 +315,7 @@ impl BackendManager {
             );
             let stderr = log
                 .try_clone()
-                .map_err(|e| format!("无法写入启动日志：{e}"))?;
+                .map_err(|e| crate::diagnostics::io_detail("无法写入启动日志", &e))?;
             let mut command = background_command(&config.node);
             command
                 .args(&config.args)
@@ -259,6 +330,11 @@ impl BackendManager {
                     std::env::var("RECORDING_ADAPTER").unwrap_or_else(|_| "real".into()),
                 );
             let child = command.spawn().map_err(|e| {
+                // 损坏的 node.exe 可能连进程都无法创建，需先校验再判断原因。
+                #[cfg(all(windows, not(debug_assertions)))]
+                if let Err(detail) = self.check_after_failure(config) {
+                    return format!("{detail}\n无法运行 Node（{}）：{e}", config.node);
+                }
                 format!(
                     "无法运行 Node（{}）：{e}。请检查安装文件是否完整。",
                     config.node
@@ -273,6 +349,9 @@ impl BackendManager {
                     if attempt == 2 || self.is_running() {
                         return Err(error);
                     }
+                    #[cfg(all(windows, not(debug_assertions)))]
+                    self.check_after_failure(config)
+                        .map_err(|detail| format!("{detail}\n{error}"))?;
                     std::thread::sleep(Duration::from_millis(500));
                 }
             }
@@ -281,7 +360,8 @@ impl BackendManager {
     }
 
     fn wait_ready(&self, config: &LaunchConfig, log_path: &Path) -> Result<AppInstance, String> {
-        let deadline = Instant::now() + POLL_TIMEOUT;
+        let started = Instant::now();
+        let deadline = started + POLL_TIMEOUT;
         loop {
             let pid = {
                 let mut guard = self.child.lock().map_err(|_| "进程管理锁不可用")?;
@@ -290,11 +370,7 @@ impl BackendManager {
                     .try_wait()
                     .map_err(|e| format!("读取后端进程状态失败：{e}"))?
                 {
-                    return Err(format!(
-                        "后端进程已退出（{status}）。\n日志：{}\n{}",
-                        log_path.display(),
-                        log_tail(log_path)
-                    ));
+                    return Err(exit_detail(status, Some(log_path), false));
                 }
                 child.id()
             };
@@ -306,19 +382,29 @@ impl BackendManager {
             if Instant::now() >= deadline {
                 return Err(format!("后端进程 {pid} 仍在运行，但本地接口在 30 秒内未就绪。可继续等待后点击重试连接；只有选择重启才会停止此进程。\n日志：{}\n{}", log_path.display(), log_tail(log_path)));
             }
-            std::thread::sleep(POLL_INTERVAL);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(ready_poll_interval(started.elapsed()).min(remaining));
         }
     }
 
-    pub fn stop(&self) -> Result<(), String> {
-        self.desired_running.store(false, Ordering::SeqCst);
-        let _guard = self.lifecycle.lock().map_err(|_| "服务管理锁不可用")?;
-        self.stop_inner()
+    /// Return the prior running intent under the same lock as the stop. The
+    /// updater also needs to restore a service adopted from a previous launch.
+    pub fn stop(&self) -> Result<bool, String> {
+        let mut lifecycle = self.lifecycle.lock().map_err(|_| "服务管理锁不可用")?;
+        self.stop_locked(&mut lifecycle)
+    }
+
+    fn stop_locked(&self, lifecycle: &mut Lifecycle) -> Result<bool, String> {
+        let was_running = lifecycle.recovery.is_some();
+        lifecycle.initial = InitialLaunch::Consumed;
+        self.stop_inner()?;
+        lifecycle.recovery = None;
+        Ok(was_running)
     }
 
     #[cfg(target_os = "macos")]
     pub fn stop_for_update(&self) -> Result<Option<bool>, String> {
-        let _guard = self.lifecycle.lock().map_err(|_| "服务管理锁不可用")?;
+        let mut lifecycle = self.lifecycle.lock().map_err(|_| "服务管理锁不可用")?;
         let instance = self.instance.lock().map_err(|_| "实例锁不可用")?.clone();
         if let Some(instance) = instance {
             if fetch_health(instance.port).is_some_and(|h| health_matches(&instance, &h)) {
@@ -338,9 +424,7 @@ impl BackendManager {
         } else if self.is_running() {
             return Err("本地服务尚未就绪".into());
         }
-        let was_running = self.desired_running.swap(false, Ordering::SeqCst);
-        self.stop_inner()?;
-        Ok(Some(was_running))
+        self.stop_locked(&mut lifecycle).map(Some)
     }
 
     fn stop_inner(&self) -> Result<(), String> {
@@ -363,10 +447,17 @@ impl BackendManager {
     /// Called by the shell monitor. Slow but living processes are deliberately
     /// left alone; only a confirmed child exit can enter one recovery cycle.
     pub fn recover_if_exited(&self) -> Option<Result<AppInstance, String>> {
-        if !self.desired_running.load(Ordering::SeqCst) {
-            return None;
+        // A monitor tick must never queue behind a launch and act on its terminal result.
+        let mut lifecycle = self.lifecycle.try_lock().ok()?;
+        let result = self.recover_locked(&mut lifecycle.recovery)?;
+        if matches!(lifecycle.initial, InitialLaunch::Finished(_)) {
+            lifecycle.initial = InitialLaunch::Finished(result.clone());
         }
-        let _lifecycle = self.lifecycle.lock().ok()?;
+        Some(result)
+    }
+
+    fn recover_locked(&self, lifecycle: &mut Option<RecoveryState>) -> Option<Result<AppInstance, String>> {
+        let recovery = lifecycle.as_mut()?;
         let exited = self
             .child
             .lock()
@@ -375,58 +466,50 @@ impl BackendManager {
             .and_then(|child| child.try_wait().ok())
             .flatten();
         if exited.is_none() {
-            let mut recovery = self.recovery.lock().ok()?;
             if recovery
                 .last_started
                 .is_some_and(|started| started.elapsed() >= RECOVERY_STABLE_FOR)
             {
                 recovery.last_auto_recovery = None;
-                recovery.disabled = false;
             }
             return None;
         }
         *self.child.lock().ok()? = None;
         *self.instance.lock().ok()? = None;
-        let mut recovery = self.recovery.lock().ok()?;
-        if recovery.disabled
-            || recovery
-                .last_auto_recovery
-                .is_some_and(|at| at.elapsed() < RECOVERY_STABLE_FOR)
-        {
-            recovery.disabled = true;
-            self.desired_running.store(false, Ordering::SeqCst);
-            let detail = format!("后端进程已退出（{exited:?}），5 分钟内重复退出，已停止自动恢复。请查看诊断后手动重启。");
-            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::Error {
-                key: "service".into(),
-                message: "本地服务重复退出".into(),
-                detail: Some(detail.clone()),
-            }];
+        if recovery.last_auto_recovery.is_some_and(|at| at.elapsed() < RECOVERY_STABLE_FOR) {
+            *lifecycle = None;
+            let log = self.config.as_ref()
+                .map(|config| config.ready_file.clone())
+                .or_else(ready_file_path)
+                .map(|path| path.with_file_name("backend.log"));
+            let detail = exit_detail(exited?, log.as_deref(), true);
+            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::failure("本地服务重复退出", &detail)];
             return Some(Err(detail));
         }
         recovery.last_auto_recovery = Some(Instant::now());
-        drop(recovery);
-        let config = match self
+        *self.repair.lock().ok()? = None;
+        let result = self
             .config
             .clone()
             .map(Ok)
-            .unwrap_or_else(LaunchConfig::discover)
-        {
-            Ok(config) => config,
-            Err(error) => return Some(Err(error)),
-        };
-        let result = self.start_inner(&config);
+            .unwrap_or_else(|| LaunchConfig::discover(self))
+            .and_then(|config| {
+                #[cfg(all(windows, not(debug_assertions)))]
+                self.check_after_failure(&config)?;
+                self.start_inner(&config)
+            });
         if let Ok(instance) = &result {
+            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::Ok {
+                key: "service".into(),
+                message: "本地服务已恢复".into(),
+            }];
             *self.instance.lock().ok()? = Some(instance.clone());
-            self.recovery.lock().ok()?.last_started = Some(Instant::now());
-        } else {
-            self.recovery.lock().ok()?.disabled = true;
-            self.desired_running.store(false, Ordering::SeqCst);
+            recovery.last_started = Some(Instant::now());
+        } else if let Err(detail) = &result {
+            *lifecycle = None;
+            *self.diagnostics.lock().ok()? = vec![DiagnosticItem::failure("本地服务恢复失败", &detail)];
         }
         Some(result)
-    }
-
-    fn reset_recovery(&self) {
-        *self.recovery.lock().unwrap_or_else(|e| e.into_inner()) = RecoveryState::default();
     }
 }
 
@@ -462,11 +545,34 @@ fn open_backend_log(path: &Path) -> Result<fs::File, String> {
         .append(true)
         .open(path)
         .map_err(|e| {
-            format!(
-                "无法写入启动日志 {}：{e}。请检查当前用户的目录权限。",
-                path.display()
-            )
+            crate::diagnostics::io_detail(&format!("无法写入启动日志 {}", path.display()), &e)
         })
+}
+
+// 启动页只显示第一行，诊断页保留完整技术信息。
+pub(crate) fn damaged_installation(detail: impl std::fmt::Display) -> String {
+    format!("安装文件损坏，请重新安装\n{detail}")
+}
+
+fn exit_detail(status: std::process::ExitStatus, log: Option<&Path>, repeated: bool) -> String {
+    let tail = log.map(log_tail).unwrap_or_default();
+    let damaged = tail.contains("SyntaxError: Invalid or unexpected token") && tail.contains('\0');
+    let mut detail = format!("后端进程已退出（{status}）");
+    if repeated {
+        detail.push_str("，5 分钟内重复退出，已停止自动恢复");
+        if !damaged {
+            detail.push_str("。请查看诊断后手动重启");
+        }
+    }
+    detail.push('。');
+    if let Some(path) = log {
+        detail.push_str(&format!("\n日志：{}\n{}", path.display(), tail.replace('\0', "")));
+    }
+    if damaged {
+        damaged_installation(detail)
+    } else {
+        detail
+    }
 }
 
 fn log_tail(path: &Path) -> String {
@@ -480,7 +586,11 @@ fn log_tail(path: &Path) -> String {
     let _ = file.seek(SeekFrom::Start(offset));
     let mut bytes = Vec::new();
     let _ = file.take(6000).read_to_end(&mut bytes);
-    String::from_utf8_lossy(&bytes).into_owned()
+    let text = String::from_utf8_lossy(&bytes);
+    // 只展示当前进程的日志，避免旧异常被误判为本次退出原因。
+    text.rfind("--- backend start attempt ")
+        .map_or(text.as_ref(), |start| &text[start..])
+        .to_owned()
 }
 
 fn stop_existing_pid(pid: u32) -> Result<(), String> {
@@ -692,6 +802,7 @@ fn backend_cmd() -> String {
 /// bundle 内 Resources 目录（macOS: <app>.app/Contents/Resources；Windows: exe 同级）。
 fn bundled_resources_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "macos")]
     // macOS: exe = .../Contents/MacOS/app → Contents/Resources
     if let Some(contents) = exe.parent().and_then(|p| p.parent()) {
         let res = contents.join("Resources");
@@ -921,6 +1032,20 @@ fn finish_wall_recording(instance: &AppInstance) {
     }
 }
 
+pub fn diagnostic_directory(kind: &str) -> Option<PathBuf> {
+    match kind {
+        "logs" => Some(ready_file_path()?.parent()?.to_owned()),
+        "data" => {
+            let file = ready_file_path_for(std::env::consts::OS, |key| match key {
+                "LIVE_RECORDER_READY_FILE" | "LIVE_RECORDER_STATE_DIR" | "LR_STATE_DIR" => None,
+                _ => std::env::var(key).ok(),
+            })?;
+            Some(file.parent()?.parent()?.to_owned())
+        }
+        _ => None,
+    }
+}
+
 fn ready_file_path() -> Option<PathBuf> {
     ready_file_path_for(std::env::consts::OS, |key| std::env::var(key).ok())
 }
@@ -1108,6 +1233,54 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn ready_checks_back_off_without_extending_the_timeout() {
+        for (elapsed, interval) in [(0, 20), (499, 20), (500, 50), (2000, 100), (5000, 350), (29999, 350)] {
+            assert_eq!(ready_poll_interval(Duration::from_millis(elapsed)), Duration::from_millis(interval));
+        }
+    }
+
+    #[test]
+    fn frontend_joins_background_start_and_recovery_replaces_its_result() {
+        let manager = fixture(false);
+        manager.prestart();
+        let first = manager.instance.lock().unwrap().clone().unwrap();
+        manager.child.lock().unwrap().as_mut().unwrap().kill().unwrap();
+        let recovered = wait_for_exit(&manager).unwrap();
+        assert_ne!(recovered.pid, first.pid);
+        assert_eq!(manager.start().unwrap().instance_id, recovered.instance_id);
+        assert!(manager.lifecycle.lock().unwrap().recovery.as_ref().unwrap().last_auto_recovery.is_some());
+        manager.stop().unwrap();
+    }
+
+    #[test]
+    fn startup_failure_is_consumed_once_before_a_real_retry() {
+        let mut manager = fixture(true);
+        manager.prestart();
+        manager.config.as_mut().unwrap().args.pop();
+        assert!(manager.start().unwrap_err().contains("fixture: native dependency unavailable"));
+        assert!(!manager.is_running());
+        let instance = manager.start().unwrap();
+        assert!(pid_alive(instance.pid));
+        manager.stop().unwrap();
+    }
+
+    #[test]
+    fn stop_or_restart_invalidates_background_start_even_if_the_task_runs_late() {
+        let manager = fixture(false);
+        manager.stop().unwrap();
+        manager.prestart();
+        assert!(!manager.is_running());
+
+        let manager = fixture(false);
+        manager.prestart();
+        let first = manager.instance.lock().unwrap().clone().unwrap();
+        let second = manager.restart().unwrap();
+        assert_ne!(first.pid, second.pid);
+        assert_eq!(manager.start().unwrap().pid, second.pid);
+        manager.stop().unwrap();
+    }
+
+    #[test]
     fn concurrent_starts_share_one_process_and_restart_replaces_it() {
         let manager = Arc::new(fixture(false));
         let other = Arc::clone(&manager);
@@ -1121,6 +1294,42 @@ mod lifecycle_tests {
         assert!(!pid_alive(first.pid));
         manager.stop().unwrap();
         assert!(!pid_alive(restarted.pid));
+    }
+
+    #[test]
+    fn failed_restore_keeps_the_new_diagnostic_and_stops_monitoring() {
+        let mut manager = fixture(false);
+        assert!(!manager.stop().unwrap());
+        manager.start().unwrap();
+        assert!(manager.stop().unwrap());
+        manager.config.as_mut().unwrap().args.push("--crash".into());
+        let error = manager.start().unwrap_err();
+        assert!(error.contains("fixture: native dependency unavailable"));
+        assert!(manager.instance.lock().unwrap().is_none());
+        assert!(manager.recover_if_exited().is_none());
+        assert!(matches!(&manager.diagnostics()[0],
+            DiagnosticItem::Error { detail: Some(detail), .. } if detail == &error));
+        assert!(!manager.stop().unwrap());
+    }
+
+    #[test]
+    fn monitor_does_not_reclassify_a_terminal_start_failure() {
+        let manager = Arc::new(fixture(true));
+        let other = Arc::clone(&manager);
+        let launch = std::thread::spawn(move || other.start().unwrap_err());
+        // Wait for the launch to own the lifecycle lock, not a fixed timer.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while manager.diagnostics().is_empty() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let during = manager.recover_if_exited();
+        let error = launch.join().unwrap();
+        assert!(during.is_none());
+        assert!(manager.recover_if_exited().is_none());
+        let diagnostics = manager.diagnostics();
+        assert!(matches!(&diagnostics[0], DiagnosticItem::Error { detail: Some(detail), .. } if detail == &error));
+        manager.stop().unwrap();
     }
 
     #[test]
@@ -1138,6 +1347,36 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn zero_filled_module_reports_reinstall_hint() {
+        let mut manager = fixture(false);
+        let config = manager.config.as_mut().unwrap();
+        let module = config.cwd.join("wrapper.mjs");
+        fs::write(&module, [0u8; 554]).unwrap();
+        config.args = vec![module.to_string_lossy().into_owned()];
+        let error = manager.start().unwrap_err();
+        assert_eq!(error.lines().next(), Some("安装文件损坏，请重新安装"));
+        assert!(error.contains("wrapper.mjs"));
+        assert!(!error.contains('\0'));
+        assert!(!error.contains("attempt 1;"));
+    }
+
+    #[test]
+    fn repeated_exit_prioritizes_corruption_over_restart_advice() {
+        let manager = fixture(false);
+        manager.start().unwrap();
+        manager.lifecycle.lock().unwrap().recovery.as_mut().unwrap().last_auto_recovery = Some(Instant::now());
+        let path = manager.config.as_ref().unwrap().ready_file.with_file_name("backend.log");
+        writeln!(open_backend_log(&path).unwrap(), "wrapper.mjs:1\n\0\0\nSyntaxError: Invalid or unexpected token").unwrap();
+        manager.child.lock().unwrap().as_mut().unwrap().kill().unwrap();
+        let error = wait_for_exit(&manager).unwrap_err();
+        assert_eq!(error.lines().next(), Some("安装文件损坏，请重新安装"));
+        assert!(error.contains("wrapper.mjs"));
+        assert!(!error.contains("手动重启"));
+        assert!(!error.contains('\0'));
+        manager.stop().unwrap();
+    }
+
+    #[test]
     fn confirmed_exit_recovers_once_then_stops_on_a_second_rapid_exit() {
         let manager = fixture(false);
         let first = manager.start().unwrap();
@@ -1151,6 +1390,17 @@ mod lifecycle_tests {
             .unwrap();
         let recovered = wait_for_exit(&manager).unwrap();
         assert_ne!(recovered.pid, first.pid);
+        let log = manager
+            .config
+            .as_ref()
+            .unwrap()
+            .ready_file
+            .with_file_name("backend.log");
+        writeln!(
+            open_backend_log(&log).unwrap(),
+            "fixture: post-ready failure"
+        )
+        .unwrap();
         manager
             .child
             .lock()
@@ -1161,7 +1411,13 @@ mod lifecycle_tests {
             .unwrap();
         let error = wait_for_exit(&manager).unwrap_err();
         assert!(error.contains("5 分钟内重复退出"));
-        assert!(!manager.desired_running.load(Ordering::SeqCst));
+        assert!(error.contains("fixture: post-ready failure"));
+        assert!(!error.contains("安装文件损坏"));
+        assert!(!error.contains("Some(ExitStatus"));
+        assert!(serde_json::to_string(&manager.diagnostics())
+            .unwrap()
+            .contains("fixture: post-ready failure"));
+        assert!(manager.lifecycle.lock().unwrap().recovery.is_none());
         manager.stop().unwrap();
     }
 

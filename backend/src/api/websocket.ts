@@ -1,7 +1,6 @@
-import { WebSocket } from 'ws';
+import WebSocket, { WebSocketServer, type WSS } from '../utils/ws.js';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { WebSocketServer, type WebSocketServer as WSS } from 'ws';
 import { URL } from 'node:url';
 import type { Services } from '../core/services.js';
 import type { PreviewEndReason } from '../core/recorder/types.js';
