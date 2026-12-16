@@ -247,7 +247,7 @@ export function buildServices(opts: BuildOptions = {}): Services {
     clock,
     db,
     tags,
-    rooms: new RoomRepository(db, tags),
+    rooms: new RoomRepository(db, tags, () => clock.now()),
     recordings: new RecordingRepository(db),
     recordingMarkers: new RecordingMarkerRepository(db),
     liveEvents: new LiveEventRepository(db),

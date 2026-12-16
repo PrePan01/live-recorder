@@ -1,8 +1,9 @@
-import type { AppInstance } from '../types/desktop';
-import { apiBaseUrl } from '../types/desktop';
+import type { AppInstance } from "../types/desktop";
+import { apiBaseUrl } from "../types/desktop";
 
 const DEFAULT_BASE =
-  (import.meta.env.VITE_API_BASE as string | undefined) ?? 'http://127.0.0.1:43120/api/v1';
+  (import.meta.env.VITE_API_BASE as string | undefined) ??
+  "http://127.0.0.1:43120/api/v1";
 
 let current: AppInstance | null = null;
 const listeners = new Set<(base: string) => void>();
@@ -13,6 +14,9 @@ export const EndpointResolver = {
   },
   get instanceId(): string | null {
     return current?.instanceId ?? null;
+  },
+  get requestKey(): string {
+    return current?.instanceId ?? DEFAULT_BASE;
   },
   get appInstance(): AppInstance | null {
     return current;

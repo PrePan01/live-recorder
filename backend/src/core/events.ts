@@ -2,6 +2,7 @@ import type { Alert, Diagnostic, ExportJob, PipelineArtifact, PipelineRun, Recor
 import type { DanmakuStatus } from '../danmaku/types.js';
 
 export type AppEvent =
+  | { type: 'insights:changed'; data: { roomIds: string[] | null } }
   | { type: 'room:updated'; data: Room }
   | { type: 'desktop:notification'; data: { title: string; body: string } }
   | { type: 'recording:updated'; data: Recording }

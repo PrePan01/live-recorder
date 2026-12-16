@@ -1,3 +1,4 @@
+import { notifyInsightChange } from "./insightChanges";
 import type { ServerEvent } from "../types/events";
 import { notifyDanmakuSaved } from "../api/danmakuListSession";
 import { useRoomStore } from "./roomStore";
@@ -17,6 +18,9 @@ import { applyWallTask } from "./wallRecordingStore";
 
 export function applyServerEvent(e: ServerEvent) {
   switch (e.type) {
+    case "insights:changed":
+      notifyInsightChange(e.roomIds);
+      break;
     case "desktop:notification":
       // 由 SSE 接收层直接交给原生通知桥接；无需写入应用状态。
       break;

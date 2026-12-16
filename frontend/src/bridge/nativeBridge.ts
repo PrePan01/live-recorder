@@ -4,6 +4,7 @@ import type {
   BootEvent,
   BootState,
   DiagnosticItem,
+  DiagnosticEnvironment,
   Health,
 } from '../types/desktop';
 
@@ -20,6 +21,8 @@ export interface NativeBridge {
   stopService(): Promise<void>;
   restartService(): Promise<BootEvent>;
   getDiagnostics(): Promise<DiagnosticItem[]>;
+  diagnosticEnvironment(): Promise<DiagnosticEnvironment>;
+  openDiagnosticDirectory(kind: 'logs' | 'data'): Promise<void>;
   getWindowVisible(): Promise<boolean>;
   getFloatingRecorderTarget(): Promise<string | null>;
   onFloatingRecorderTarget(cb: (roomId: string | null) => void): () => void;
@@ -97,6 +100,12 @@ class TauriBridge implements NativeBridge {
     return this.invoke<BootEvent>('restart_service');
   }
 
+  diagnosticEnvironment(): Promise<DiagnosticEnvironment> {
+    return this.invoke('diagnostic_environment');
+  }
+  openDiagnosticDirectory(kind: 'logs' | 'data'): Promise<void> {
+    return this.invoke('open_diagnostic_directory', { kind });
+  }
   async getDiagnostics(): Promise<DiagnosticItem[]> {
     return this.invoke<DiagnosticItem[]>('get_diagnostics');
   }
@@ -336,7 +345,7 @@ class BrowserBridge implements NativeBridge {
     return {
       state: 'degraded',
       instance: null,
-      diagnostics: [{ key: 'service', message: '本地服务未就绪', detail: '请先启动后端服务' }],
+      diagnostics: [{ key: 'service', code: 'BROWSER_OFFLINE', status: 'error', message: '本地服务未就绪', detail: '请先启动后端服务' }],
     };
   }
 
@@ -348,12 +357,18 @@ class BrowserBridge implements NativeBridge {
     return this.startService();
   }
 
+  async diagnosticEnvironment(): Promise<DiagnosticEnvironment> {
+    return { version: '', os: '浏览器', arch: '' };
+  }
+  async openDiagnosticDirectory(): Promise<void> {
+    throw new Error('打开目录仅限桌面客户端');
+  }
   async getDiagnostics(): Promise<DiagnosticItem[]> {
     const health = await this.getHealth();
     if (health?.ready) {
       return [{ key: 'service', message: `本地服务运行中（${health.port}）` }];
     }
-    return [{ key: 'service', message: '本地服务未就绪', detail: '浏览器模式需先启动后端服务' }];
+    return [{ key: 'service', code: 'BROWSER_OFFLINE', status: 'error', message: '本地服务未就绪', detail: '浏览器模式需先启动后端服务' }];
   }
 
   async getWindowVisible(): Promise<boolean> { return !document.hidden; }

@@ -1,4 +1,3 @@
-import { PLATFORM_OPTIONS } from "../../../constant/platformDisplayConstants";
 import { useState } from "react";
 import { Alert, App, Input, List, Modal, Typography } from "antd";
 import { useRoomStore } from "../../../stores/roomStore";
@@ -68,8 +67,7 @@ export default function BatchAddRoomsModal({
       destroyOnHidden
     >
       <Typography.Paragraph type="secondary">
-        每行一个直播链接，支持 {PLATFORM_OPTIONS.map(({ label }) => label).join(" / ")} 混排，最多 100
-        条。自动去重（含已存在直播间与批内重复）。
+        每行一个直播链接，支持同时保存不同平台不同直播间，最多 100 条
       </Typography.Paragraph>
       <Input.TextArea
         rows={6}

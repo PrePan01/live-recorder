@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  writeFileSync,
   rmSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -59,6 +60,21 @@ try {
     uninstaller = path.join(temporary, 'uninstall.exe');
     if (!existsSync(uninstaller)) throw new Error('NSIS installer did not create an uninstaller');
     resources = findResources(temporary);
+    if (!resources) throw new Error('Missing Windows installation');
+    // This is the isolated NSIS test installation. Exercise both recovery from
+    // same-size corruption and the /UPDATE path without auto-launching the UI.
+    const entry = path.join(resources, 'backend/dist/index.js');
+    const module = path.join(resources, 'backend/node_modules/ws/lib/websocket.js');
+    const original = readFileSync(entry);
+    const library = readFileSync(module);
+    writeFileSync(entry, Buffer.alloc(original.length));
+    rmSync(module);
+    run(path.join(resources, 'app.exe'), ['--lr-verify-install'], 120000);
+    if (!readFileSync(entry).equals(original) || !readFileSync(module).equals(library))
+      throw new Error('Embedded backend recovery failed');
+    writeFileSync(module, Buffer.alloc(library.length));
+    run(path.join(release, setup), ['/S', '/UPDATE', `/D=${temporary}`], 120000);
+    if (!readFileSync(module).equals(library)) throw new Error('NSIS update did not restore dependency');
   } else if (process.platform === 'darwin') {
     const dmg = readdirSync(release).filter((name) => name.includes(`_${expected}_`) && name.endsWith('.dmg'));
     if (dmg.length !== 1) throw new Error('Expected one final DMG installer');

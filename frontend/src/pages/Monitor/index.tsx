@@ -9,11 +9,8 @@ import { usePreviewStore } from "../../stores/previewStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useServiceStore } from "../../stores/serviceStore";
 import { isDirectoryUnavailable } from "../../utils/diskDisplay";
-import {
-  checkEnabledRooms,
-  fetchRoomInsights,
-  type RoomInsight,
-} from "../../api/rooms";
+import { checkEnabledRooms } from "../../api/rooms";
+import { useRoomInsights } from "./useRoomInsights";
 import {
   fetchBilibiliCookieStatus,
   type BilibiliCookieStatus,
@@ -163,9 +160,7 @@ export default function Monitor() {
   }, [filter, platformFilter, tagIds, sort]);
   const [refreshing, setRefreshing] = useState(false);
   const [recentStop, setRecentStop] = useState<Record<string, number>>({});
-  const [insightsLoading, setInsightsLoading] = useState(true);
-  const [insightsFailed, setInsightsFailed] = useState(false);
-  const [insights, setInsights] = useState<Record<string, RoomInsight>>({});
+  const { insights, failed, refreshInsights } = useRoomInsights(rooms);
   const [floatingRoomId, setFloatingRoomId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -243,41 +238,6 @@ export default function Monitor() {
       disposed = true;
     };
   }, [fetchRooms, message]);
-
-  useEffect(() => {
-    const ids = rooms.filter((room) => room.enabled).map((room) => room.id);
-    if (ids.length === 0) {
-      setInsights({});
-      setInsightsLoading(false);
-      setInsightsFailed(false);
-      return;
-    }
-    let disposed = false;
-    setInsightsLoading(true);
-    // Coalesce room events from the same polling batch into one insight request.
-    const timer = setTimeout(() => {
-      void fetchRoomInsights(ids)
-        .then((next) => {
-          if (!disposed) {
-            setInsights(next);
-            setInsightsFailed(false);
-          }
-        })
-        .catch(() => {
-          if (!disposed) {
-            setInsights({});
-            setInsightsFailed(true);
-          }
-        })
-        .finally(() => {
-          if (!disposed) setInsightsLoading(false);
-        });
-    }, 250);
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  }, [rooms]);
 
   useEffect(() => {
     if (!settings) void loadSettings();
@@ -448,6 +408,7 @@ export default function Monitor() {
     try {
       await checkEnabledRooms();
       await fetchRooms(true);
+      refreshInsights();
     } catch (error) {
       message.error(
         error instanceof ApiError
@@ -486,11 +447,11 @@ export default function Monitor() {
         refreshing={refreshing}
         handleRefresh={handleRefresh}
       />
-      {!manualSort && insightsFailed ? (
+      {!manualSort && failed.size > 0 ? (
         <Alert
           type="warning"
           showIcon
-          message="排序数据加载失败，暂按手动顺序展示"
+          message="部分房间排序数据刷新失败，正在重试"
           style={{ marginBottom: 16 }}
         />
       ) : null}
@@ -584,8 +545,8 @@ export default function Monitor() {
                     room.autoRecord ?? settings?.autoRecord ?? false
                   }
                   insight={insights[room.id]}
-                  insightsLoading={insightsLoading}
-                  insightsFailed={insightsFailed}
+                  insightsLoading={!insights[room.id] && !failed.has(room.id)}
+                  insightsFailed={failed.has(room.id)}
                   defaultQuality={settings?.quality ?? null}
                   bilibiliAuthorized={bilibiliAuthorized}
                   floatingEnabled={floatingRoomId === room.id}

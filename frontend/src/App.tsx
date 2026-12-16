@@ -1,11 +1,10 @@
-import { lazy, useEffect } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent } from "react";
 import type { JSX } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { NavigateBlock } from "./NavigateGuard";
 import AppLayout from "./components/AppLayout";
 import Rooms from "./pages/Rooms";
 import History from "./pages/History";
-import Setup from "./pages/Setup";
 import Monitor from "./pages/Monitor";
 import Startup from "./pages/Startup";
 import StartupDiagnostics from "./pages/StartupDiagnostics";
@@ -23,8 +22,11 @@ import RecordingCompleteNotice from "./components/RecordingCompleteNotice";
 import OpenList2faModal from "./components/OpenList2faModal";
 import GlobalErrorNotice from "./components/GlobalErrorNotice";
 import SetupCelebration from "./components/SetupCelebration";
-import { getRouteLoader, IDLE_PRELOAD_PATHS } from "./routes/preload";
+import { getRouteLoader, idleLoaders } from "./routes/preload";
+import LazyRouteErrorBoundary from "./components/LazyRouteErrorBoundary";
+import RouteLoading from "./components/RouteLoading";
 
+const Setup = lazy(() => import("./pages/Setup"));
 const SettingsPage = lazy(getRouteLoader("/settings"));
 const Recovery = lazy(getRouteLoader("/recovery"));
 const Stats = lazy(getRouteLoader("/stats"));
@@ -73,8 +75,11 @@ function BootGate({ children }: { children: JSX.Element }) {
 
 export default function App() {
   useSSE();
+  const navigate = useNavigate();
+  const openDiagnostics = useEffectEvent(() => void navigate("/startup-diagnostics"));
   const boot = useBootStore((s) => s.boot);
   const bootState = useBootStore((s) => s.state);
+  const setupCompleted = useServiceStore((s) => s.status?.setupCompleted);
   const settings = useSettingsStore((s) => s.settings);
   const loadSettings = useSettingsStore((s) => s.load);
   const { pathname } = useLocation();
@@ -108,7 +113,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = subscribeBridgeEvents();
+    const unsub = subscribeBridgeEvents(() => openDiagnostics());
     if (useBootStore.getState().state === "booting") void boot();
     return unsub;
   }, [boot]);
@@ -138,12 +143,12 @@ export default function App() {
   }, [bootState, settings]);
 
   useEffect(() => {
-    if (bootState !== "ready") return;
+    if (bootState !== "ready" || !setupCompleted) return;
     let disposed = false;
     let index = 0;
     const warmNext = () => {
-      if (disposed || index >= IDLE_PRELOAD_PATHS.length) return;
-      const path = IDLE_PRELOAD_PATHS[index++]!;
+      if (disposed || index >= idleLoaders.length) return;
+      const load = idleLoaders[index++]!;
       const idle = (
         window as Window & {
           requestIdleCallback?: (
@@ -157,23 +162,25 @@ export default function App() {
         : (cb: () => void) => window.setTimeout(cb, 250);
       schedule(() => {
         if (disposed) return;
-        void getRouteLoader(path)()
+        void load()
           .catch(() => undefined)
           .finally(warmNext);
       });
     };
-    warmNext();
+    // Let the first page paint before decoding unrelated modules.
+    const timer = window.setTimeout(warmNext, 500);
     return () => {
       disposed = true;
+      window.clearTimeout(timer);
     };
-  }, [bootState]);
+  }, [bootState, setupCompleted]);
 
   return (
     <>
       <GlobalErrorNotice />
       <SetupCelebration />
       <RecordingCompleteNotice />
-      <OpenList2faModal />
+      {bootState === "ready" && <OpenList2faModal />}
       <BootGate>
         <Routes>
           <Route path="/startup" element={<Startup />} />
@@ -182,7 +189,11 @@ export default function App() {
             path="/setup"
             element={
               <SetupGuard>
-                <Setup />
+                <LazyRouteErrorBoundary>
+                  <Suspense fallback={<RouteLoading />}>
+                    <Setup />
+                  </Suspense>
+                </LazyRouteErrorBoundary>
               </SetupGuard>
             }
           />

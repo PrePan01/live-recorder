@@ -46,6 +46,8 @@ export interface Room {
   enabled: boolean;
   monitorState: MonitorState;
   lastLiveStatus: LiveStatus | null;
+  /** 本次服务启动后实际取得直播状态的时间（毫秒）。null 表示尚未确认。 */
+  liveStatusObservedAt?: number | null;
   lastCheckedAt: string | null;
   lastError: ApiErrorEnvelope | null;
   favorited: boolean;

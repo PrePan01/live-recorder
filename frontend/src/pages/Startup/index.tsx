@@ -2,14 +2,12 @@ import { useEffect } from 'react';
 import { Button, Result, Space, Steps, Spin, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useBootStore } from '../../stores/bootStore';
-
-const STEPS = ['获取实例锁', '启动本地服务', '检查健康与目录', '准备工作台'];
+import { startupIssue, startupSteps } from '../../utils/error/startup';
+import { StartupActions } from './StartupActions';
 
 export default function Startup({ redirectOnReady = true }: { redirectOnReady?: boolean }) {
   const {
     state,
-    boot,
-    restart,
     refreshDiagnostics,
     diagnostics,
     loading,
@@ -17,15 +15,7 @@ export default function Startup({ redirectOnReady = true }: { redirectOnReady?: 
   } = useBootStore();
   const navigate = useNavigate();
   // 原生接口返回前尚不能确认健康检查完成，不按计时器伪造启动进度。
-  const phase = diagnostics[0]?.key;
-  const step =
-    state === 'ready'
-      ? 3
-      : phase === 'health'
-        ? 2
-        : phase === 'starting'
-          ? 1
-          : 0;
+  const { steps, current } = startupSteps(diagnostics[0]?.key);
   useEffect(() => {
     if (!loading) return;
     void refreshDiagnostics();
@@ -44,31 +34,17 @@ export default function Startup({ redirectOnReady = true }: { redirectOnReady?: 
   }, [state, navigate, refreshDiagnostics, redirectOnReady]);
 
   if (state === 'degraded') {
+    const issue = startupIssue(diagnostics[0]);
     return (
       <div className="lr-startup-page lr-startup-page--centered">
         <Result
           status="warning"
-          title="服务未就绪"
-          subTitle={
-            diagnostics[0]?.detail?.split('\n')[0] ||
-            diagnostics[0]?.message ||
-            '本地服务暂未连接，可重试连接或查看诊断。'
-          }
+          title={issue.title}
+          subTitle={issue.message}
           extra={
-            <Space>
-              <Button onClick={() => navigate('/startup-diagnostics')}>
-                打开诊断
-              </Button>
-              <Button
-                type="primary"
-                onClick={() => void boot()}
-                loading={loading}
-              >
-                重试连接
-              </Button>
-              <Button onClick={() => void restart()} disabled={loading}>
-                重启服务
-              </Button>
+            <Space wrap>
+              <StartupActions actions={issue.actions} />
+              <Button onClick={() => navigate('/startup-diagnostics')}>查看诊断</Button>
             </Space>
           }
         />
@@ -107,11 +83,11 @@ export default function Startup({ redirectOnReady = true }: { redirectOnReady?: 
         查看启动详情
       </Button>
       <Steps
-        current={step}
+        current={state === 'ready' ? steps.length - 1 : current}
         orientation="vertical"
         size="small"
         style={{ maxWidth: 320, marginTop: 8 }}
-        items={STEPS.map((title) => ({ title }))}
+        items={steps.map((title) => ({ title }))}
       />
     </div>
   );

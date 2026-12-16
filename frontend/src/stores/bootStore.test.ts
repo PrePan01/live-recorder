@@ -98,6 +98,22 @@ it('preserves detailed backend errors when opening diagnostics', async () => {
   await useBootStore.getState().refreshDiagnostics();
   expect(useBootStore.getState().diagnostics).toEqual(diagnostics);
 });
+it('shows installation damage when automatic recovery fails after startup', async () => {
+  const off = subscribeBridgeEvents();
+  mock.startService.mockResolvedValue(ready);
+  await useBootStore.getState().boot();
+  expect(EndpointResolver.instanceId).toBe('test');
+  const detail = '安装文件损坏，请重新安装\nwrapper.mjs:1';
+  mock.getDiagnostics.mockResolvedValue([{ key: 'service', code: 'INSTALLATION_CORRUPTED', status: 'error', message: '本地服务恢复失败', detail }]);
+  mock.onBootState.mock.calls[0][0]('degraded');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(useBootStore.getState().state).toBe('degraded');
+  expect(useBootStore.getState().instance).toBeNull();
+  expect(EndpointResolver.instanceId).toBeNull();
+  expect(useBootStore.getState().diagnostics[0]?.code).toBe('INSTALLATION_CORRUPTED');
+  expect(useBootStore.getState().diagnostics[0]?.detail).toBe(detail);
+  off();
+});
 it('does not replace the running workspace when a second app instance is opened', async () => {
   const off = subscribeBridgeEvents();
   useBootStore.setState({ state: 'ready' });
@@ -123,5 +139,25 @@ it('uses restartService for the tray restart action', async () => {
   await vi.waitFor(() => expect(useBootStore.getState().loading).toBe(false));
   expect(mock.restartService).toHaveBeenCalledTimes(1);
   expect(mock.startService).not.toHaveBeenCalled();
+  off();
+});
+
+it('keeps the timeout reason when a slower diagnostic poll reports progress', async () => {
+  mock.startService.mockReturnValue(new Promise(() => {}));
+  const pending = useBootStore.getState().boot();
+  await vi.advanceTimersByTimeAsync(30_001);
+  await pending;
+  mock.getDiagnostics.mockResolvedValue([{ key: 'health', status: 'warn', message: 'waiting' }]);
+  await useBootStore.getState().refreshDiagnostics();
+  expect(useBootStore.getState().diagnostics[0].code).toBe('START_TIMEOUT');
+});
+
+it('opens tray diagnostics without marking the working service as failed', () => {
+  const open = vi.fn();
+  const off = subscribeBridgeEvents(open);
+  useBootStore.setState({ state: 'ready' });
+  mock.onTray.mock.calls[0][0]('diagnostics');
+  expect(open).toHaveBeenCalledOnce();
+  expect(useBootStore.getState().state).toBe('ready');
   off();
 });

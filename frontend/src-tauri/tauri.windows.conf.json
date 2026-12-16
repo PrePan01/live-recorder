@@ -1,5 +1,8 @@
 {
   "bundle": {
+    "windows": {
+      "nsis": { "installerHooks": "windows-hooks.nsh" }
+    },
     "createUpdaterArtifacts": true,
     "resources": {
       ".bundle/node.exe": "node.exe",
