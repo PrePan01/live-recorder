@@ -10,8 +10,18 @@ use serde::Deserialize;
 use crate::contract::{AppInstance, DiagnosticItem, Health};
 
 pub const HOST: &str = "127.0.0.1";
-const POLL_INTERVAL: Duration = Duration::from_millis(350);
 const POLL_TIMEOUT: Duration = Duration::from_secs(30);
+
+// Normal starts publish ready.json in the first few hundred milliseconds.
+// Back off on slow disks, migrations and repairs without changing the deadline.
+fn ready_poll_interval(elapsed: Duration) -> Duration {
+    Duration::from_millis(match elapsed.as_millis() {
+        0..=499 => 20,
+        500..=1999 => 50,
+        2000..=4999 => 100,
+        _ => 350,
+    })
+}
 /// 停旧换新：SIGTERM 后等待旧后端退出+端口释放的上限，超时升级 SIGKILL（#9 阻塞根因）。
 const STOP_OLD_TIMEOUT_SECS: u64 = 10;
 const RECOVERY_STABLE_FOR: Duration = Duration::from_secs(5 * 60);
@@ -20,6 +30,20 @@ const RECOVERY_STABLE_FOR: Duration = Duration::from_secs(5 * 60);
 struct RecoveryState {
     last_started: Option<Instant>,
     last_auto_recovery: Option<Instant>,
+}
+
+#[derive(Default)]
+enum InitialLaunch {
+    #[default]
+    Pending,
+    Finished(Result<AppInstance, String>),
+    Consumed,
+}
+
+#[derive(Default)]
+struct Lifecycle {
+    initial: InitialLaunch,
+    recovery: Option<RecoveryState>,
 }
 
 /// 后台控制台程序不应在 Windows 上创建独立窗口；仅重定向 stdio 不足以隐藏它。
@@ -81,8 +105,7 @@ pub struct BackendManager {
     child: Mutex<Option<Child>>,
     instance: Mutex<Option<AppInstance>>,
     // 启动、重试、重启和停止共用同一把锁，不能交错操作同一个后端。
-    // None 表示已停止或启动失败，只有受此锁保护的服务才能进入自动恢复。
-    lifecycle: Mutex<Option<RecoveryState>>,
+    lifecycle: Mutex<Lifecycle>,
     diagnostics: Mutex<Vec<DiagnosticItem>>,
     repair: Mutex<Option<DiagnosticItem>>,
     config: Option<LaunchConfig>,
@@ -93,7 +116,7 @@ impl BackendManager {
         Self {
             child: Mutex::new(None),
             instance: Mutex::new(None),
-            lifecycle: Mutex::new(None),
+            lifecycle: Mutex::new(Lifecycle::default()),
             diagnostics: Mutex::new(vec![]),
             repair: Mutex::new(None),
             config: None,
@@ -126,6 +149,16 @@ impl BackendManager {
             .unwrap_or(false)
     }
 
+    // Setup and the first IPC command race for the same lock. Only the IPC
+    // command publishes boot events, even when the WebView loads much later.
+    pub fn prestart(&self) {
+        let Ok(mut lifecycle) = self.lifecycle.lock() else { return };
+        if matches!(lifecycle.initial, InitialLaunch::Pending) {
+            let result = self.run_locked(&mut lifecycle.recovery, false);
+            lifecycle.initial = InitialLaunch::Finished(result);
+        }
+    }
+
     pub fn start(&self) -> Result<AppInstance, String> {
         self.run(false)
     }
@@ -138,6 +171,21 @@ impl BackendManager {
             .lifecycle
             .lock()
             .map_err(|_| "服务管理锁不可用".to_string())?;
+        let initial = std::mem::replace(&mut lifecycle.initial, InitialLaunch::Consumed);
+        if !restart {
+            if let InitialLaunch::Finished(result) = initial {
+                // Hand off failures once. A user retry must run normally. A
+                // process may have exited while the WebView was still loading.
+                let instance = result?;
+                if fetch_health(instance.port).is_some_and(|h| health_matches(&instance, &h)) {
+                    return Ok(instance);
+                }
+            }
+        }
+        self.run_locked(&mut lifecycle.recovery, restart)
+    }
+
+    fn run_locked(&self, recovery: &mut Option<RecoveryState>, restart: bool) -> Result<AppInstance, String> {
         *self.repair.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.report("prepare", "正在检查运行环境与本地数据目录");
         let result = (|| {
@@ -160,7 +208,7 @@ impl BackendManager {
                         key: "service".into(),
                         message: format!("本地服务运行中（{}）", instance.port),
                     }];
-                *lifecycle = Some(RecoveryState {
+                *recovery = Some(RecoveryState {
                     last_started: Some(Instant::now()),
                     last_auto_recovery: None,
                 });
@@ -169,7 +217,7 @@ impl BackendManager {
                 *self.diagnostics.lock().unwrap_or_else(|e| e.into_inner()) =
                     vec![DiagnosticItem::failure("本地服务暂未就绪", &detail)];
                 // 慢启动仍需监控。已退出的进程由此次启动负责，监控线程不再重复处理。
-                *lifecycle = self.is_running().then(RecoveryState::default);
+                *recovery = self.is_running().then(RecoveryState::default);
             }
         }
         result
@@ -312,7 +360,8 @@ impl BackendManager {
     }
 
     fn wait_ready(&self, config: &LaunchConfig, log_path: &Path) -> Result<AppInstance, String> {
-        let deadline = Instant::now() + POLL_TIMEOUT;
+        let started = Instant::now();
+        let deadline = started + POLL_TIMEOUT;
         loop {
             let pid = {
                 let mut guard = self.child.lock().map_err(|_| "进程管理锁不可用")?;
@@ -333,7 +382,8 @@ impl BackendManager {
             if Instant::now() >= deadline {
                 return Err(format!("后端进程 {pid} 仍在运行，但本地接口在 30 秒内未就绪。可继续等待后点击重试连接；只有选择重启才会停止此进程。\n日志：{}\n{}", log_path.display(), log_tail(log_path)));
             }
-            std::thread::sleep(POLL_INTERVAL);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(ready_poll_interval(started.elapsed()).min(remaining));
         }
     }
 
@@ -344,10 +394,11 @@ impl BackendManager {
         self.stop_locked(&mut lifecycle)
     }
 
-    fn stop_locked(&self, lifecycle: &mut Option<RecoveryState>) -> Result<bool, String> {
-        let was_running = lifecycle.is_some();
+    fn stop_locked(&self, lifecycle: &mut Lifecycle) -> Result<bool, String> {
+        let was_running = lifecycle.recovery.is_some();
+        lifecycle.initial = InitialLaunch::Consumed;
         self.stop_inner()?;
-        *lifecycle = None;
+        lifecycle.recovery = None;
         Ok(was_running)
     }
 
@@ -398,6 +449,14 @@ impl BackendManager {
     pub fn recover_if_exited(&self) -> Option<Result<AppInstance, String>> {
         // A monitor tick must never queue behind a launch and act on its terminal result.
         let mut lifecycle = self.lifecycle.try_lock().ok()?;
+        let result = self.recover_locked(&mut lifecycle.recovery)?;
+        if matches!(lifecycle.initial, InitialLaunch::Finished(_)) {
+            lifecycle.initial = InitialLaunch::Finished(result.clone());
+        }
+        Some(result)
+    }
+
+    fn recover_locked(&self, lifecycle: &mut Option<RecoveryState>) -> Option<Result<AppInstance, String>> {
         let recovery = lifecycle.as_mut()?;
         let exited = self
             .child
@@ -1174,6 +1233,54 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn ready_checks_back_off_without_extending_the_timeout() {
+        for (elapsed, interval) in [(0, 20), (499, 20), (500, 50), (2000, 100), (5000, 350), (29999, 350)] {
+            assert_eq!(ready_poll_interval(Duration::from_millis(elapsed)), Duration::from_millis(interval));
+        }
+    }
+
+    #[test]
+    fn frontend_joins_background_start_and_recovery_replaces_its_result() {
+        let manager = fixture(false);
+        manager.prestart();
+        let first = manager.instance.lock().unwrap().clone().unwrap();
+        manager.child.lock().unwrap().as_mut().unwrap().kill().unwrap();
+        let recovered = wait_for_exit(&manager).unwrap();
+        assert_ne!(recovered.pid, first.pid);
+        assert_eq!(manager.start().unwrap().instance_id, recovered.instance_id);
+        assert!(manager.lifecycle.lock().unwrap().recovery.as_ref().unwrap().last_auto_recovery.is_some());
+        manager.stop().unwrap();
+    }
+
+    #[test]
+    fn startup_failure_is_consumed_once_before_a_real_retry() {
+        let mut manager = fixture(true);
+        manager.prestart();
+        manager.config.as_mut().unwrap().args.pop();
+        assert!(manager.start().unwrap_err().contains("fixture: native dependency unavailable"));
+        assert!(!manager.is_running());
+        let instance = manager.start().unwrap();
+        assert!(pid_alive(instance.pid));
+        manager.stop().unwrap();
+    }
+
+    #[test]
+    fn stop_or_restart_invalidates_background_start_even_if_the_task_runs_late() {
+        let manager = fixture(false);
+        manager.stop().unwrap();
+        manager.prestart();
+        assert!(!manager.is_running());
+
+        let manager = fixture(false);
+        manager.prestart();
+        let first = manager.instance.lock().unwrap().clone().unwrap();
+        let second = manager.restart().unwrap();
+        assert_ne!(first.pid, second.pid);
+        assert_eq!(manager.start().unwrap().pid, second.pid);
+        manager.stop().unwrap();
+    }
+
+    #[test]
     fn concurrent_starts_share_one_process_and_restart_replaces_it() {
         let manager = Arc::new(fixture(false));
         let other = Arc::clone(&manager);
@@ -1257,7 +1364,7 @@ mod lifecycle_tests {
     fn repeated_exit_prioritizes_corruption_over_restart_advice() {
         let manager = fixture(false);
         manager.start().unwrap();
-        manager.lifecycle.lock().unwrap().as_mut().unwrap().last_auto_recovery = Some(Instant::now());
+        manager.lifecycle.lock().unwrap().recovery.as_mut().unwrap().last_auto_recovery = Some(Instant::now());
         let path = manager.config.as_ref().unwrap().ready_file.with_file_name("backend.log");
         writeln!(open_backend_log(&path).unwrap(), "wrapper.mjs:1\n\0\0\nSyntaxError: Invalid or unexpected token").unwrap();
         manager.child.lock().unwrap().as_mut().unwrap().kill().unwrap();
@@ -1310,7 +1417,7 @@ mod lifecycle_tests {
         assert!(serde_json::to_string(&manager.diagnostics())
             .unwrap()
             .contains("fixture: post-ready failure"));
-        assert!(manager.lifecycle.lock().unwrap().is_none());
+        assert!(manager.lifecycle.lock().unwrap().recovery.is_none());
         manager.stop().unwrap();
     }
 

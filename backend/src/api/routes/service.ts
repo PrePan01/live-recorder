@@ -57,16 +57,18 @@ export function registerServiceRoutes(app: FastifyInstance, services: Services):
   });
   app.get('/api/v1/service/status', async (_req, reply) => {
     const stored = services.settings.load();
-    const disk = stored && stored.recordingDirectory
-      ? await services.diskGuard.inspect(stored.recordingDirectory)
-      : { freeBytes: 0, totalBytes: 0 };
+    const directory = stored?.recordingDirectory;
+    const [disk, directoryAvailable] = await Promise.all([
+      directory ? services.diskGuard.inspect(directory) : { freeBytes: 0, totalBytes: 0 },
+      isDirectoryAvailable(directory),
+    ]);
     return reply.send({
       serviceStatus: {
         state: 'running',
         version: '1.7.2',
         uptimeSeconds: Math.round((services.clock.now() - services.startedAt) / 1000),
-        setupCompleted: Boolean(stored?.recordingDirectory?.length),
-        directoryAvailable: await isDirectoryAvailable(stored?.recordingDirectory),
+        setupCompleted: Boolean(directory?.length),
+        directoryAvailable,
         disk,
         activeRecordings: services.manager.activeRecordingCount,
       },

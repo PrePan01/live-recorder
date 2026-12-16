@@ -86,21 +86,17 @@ const BILIBILI_AUTHORIZED_EVENT: &str = "bilibili:authorized";
 const BILIBILI_AUTH_WINDOW: &str = "bilibili-auth";
 const BILIBILI_CONTROLS_WEBVIEW: &str = "bilibili-auth-controls";
 const BILIBILI_LOGIN_WEBVIEW: &str = "bilibili-auth-login-page";
-// 登录页（passport）与主站同属 bilibili.com 域，登录成功后 Cookie 落在 .bilibili.com。
 const BILIBILI_LOGIN_URL: &str = "https://passport.bilibili.com/login";
 const YOUTUBE_AUTHORIZED_EVENT: &str = "youtube:authorized";
 const YOUTUBE_AUTH_WINDOW: &str = "youtube-auth";
 const YOUTUBE_CONTROLS_WEBVIEW: &str = "youtube-auth-controls";
 const YOUTUBE_LOGIN_WEBVIEW: &str = "youtube-auth-login-page";
-// Google 登录跳 accounts.google.com，完成后回到 youtube.com；从主站进登录页与抖音同构。
 const YOUTUBE_LOGIN_URL: &str = "https://www.youtube.com/";
-/** 授权窗口底部本地确认栏高度：远程登录页占满其余空间。 */
 const AUTH_CONTROLS_HEIGHT: f64 = 76.0;
 const FLOATING_RECORDER_WINDOW: &str = "floating-recorder";
 const FLOATING_RECORDER_EVENT: &str = "floating-recorder:target";
 const FLOATING_RECORDER_MOVED_EVENT: &str = "floating-recorder:moved";
 const FLOATING_RECORDER_POSITION_FILE: &str = "floating-recorder-position.json";
-// 设置项表达的是半径；默认 36px 对应当前 72px 直径的按钮。
 const DEFAULT_FLOATING_RECORDER_SIZE: f64 = 36.0;
 const FLOATING_RECORDER_MIN_SIZE: f64 = 20.0;
 const FLOATING_RECORDER_MAX_SIZE: f64 = 100.0;
@@ -1468,6 +1464,12 @@ pub fn run() {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             restore_main_window_size(&app.handle());
             setup_tray(app)?;
+            // Overlap the backend launch with WebView startup. The first
+            // start_service command still owns the result and boot events.
+            let startup = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                startup.state::<ShellState>().backend.prestart();
+            });
             // Observe the child independently of UI health polling. It never
             // kills a slow process: BackendManager only returns a recovery
             // result after try_wait confirms the child actually exited.
@@ -1479,7 +1481,6 @@ pub fn run() {
                     let _ = state.publish_recovery(&handle, result);
                 }
             });
-            // 由前端 start_service 统一启动并接收结果，避免两条启动链交错发出状态事件。
             Ok(())
         })
         .build(tauri::generate_context!())
