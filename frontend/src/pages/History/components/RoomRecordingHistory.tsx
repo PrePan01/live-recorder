@@ -165,7 +165,7 @@ export default function RoomRecordingHistory({
   const retryUploadFor = useCallback(
     async (recordingId: string) => {
       try {
-        const jobs = await fetchUploads(50);
+        const jobs = await fetchUploads(1, recordingId);
         const job = jobs.find((j) => j.recordingId === recordingId);
         if (!job) {
           message.warning("未找到该录制的上传任务");

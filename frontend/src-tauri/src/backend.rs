@@ -402,7 +402,72 @@ impl BackendManager {
         Ok(was_running)
     }
 
-    #[cfg(target_os = "macos")]
+    // Do not acknowledge cancellation while prepare-exit still owns a recording reservation.
+    pub fn cancel_upload_exit(&self, generation: &std::sync::atomic::AtomicU64) {
+        generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        drop(self.lifecycle.lock());
+    }
+
+    // Re-check the same process under the lifecycle lock before stopping it.
+    pub fn wait_for_uploads(
+        &self,
+        instance_id: &str,
+        starts: u64,
+        failures: u64,
+        generation: &std::sync::atomic::AtomicU64,
+        ticket: u64,
+    ) -> Result<bool, String> {
+        use std::sync::atomic::Ordering;
+        #[derive(Deserialize)]
+        struct Reply {
+            ready: bool,
+            reason: Option<String>,
+        }
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(4))
+            .build().map_err(|e| e.to_string())?;
+        let owner = format!("{}-{}-{}", instance_id, std::process::id(), ticket);
+        while generation.load(Ordering::SeqCst) == ticket {
+            {
+                let mut lifecycle = self.lifecycle.lock().map_err(|_| "服务管理锁不可用")?;
+                let instance = self.instance.lock().map_err(|_| "实例锁不可用")?.clone()
+                    .ok_or("本地服务不可用，已取消自动退出")?;
+                if instance.instance_id != instance_id ||
+                    !fetch_health(instance.port).is_some_and(|h| health_matches(&instance, &h)) {
+                    return Err("本地服务已变化，已取消自动退出".into());
+                }
+                let release = || {
+                    client.post(format!("{}/api/v1/service/release-exit", instance.base_url))
+                        .json(&serde_json::json!({ "owner": owner }))
+                        .send().and_then(|r| r.error_for_status())
+                        .map_err(|_| "无法解除退出预留，请稍后重试录制")
+                };
+                let reply = client.post(format!("{}/api/v1/service/prepare-exit", instance.base_url))
+                    .json(&serde_json::json!({ "starts": starts, "failures": failures, "owner": owner }))
+                    .send().and_then(|r| r.error_for_status()).and_then(|r| r.json::<Reply>())
+                    .map_err(|_| {
+                        let _ = release();
+                        "无法确认上传状态，已取消自动退出"
+                    })?;
+                if let Some(reason) = reply.reason {
+                    return Err(reason);
+                }
+                if reply.ready {
+                    if generation.compare_exchange(ticket, ticket + 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                        release()?;
+                        return Ok(false);
+                    }
+                    self.stop_locked(&mut lifecycle).inspect_err(|_| { let _ = release(); })?;
+                    return Ok(true);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        Ok(false)
+    }
+
     pub fn stop_for_update(&self) -> Result<Option<bool>, String> {
         let mut lifecycle = self.lifecycle.lock().map_err(|_| "服务管理锁不可用")?;
         let instance = self.instance.lock().map_err(|_| "实例锁不可用")?.clone();
@@ -1230,6 +1295,56 @@ mod lifecycle_tests {
             ready_file: dir.join("ready.json"),
         });
         manager
+    }
+
+    #[test]
+    fn exit_wait_checks_identity_failure_and_idle_before_stopping() {
+        let manager = fixture(false);
+        let id = manager.start().unwrap().instance_id;
+        let generation = std::sync::atomic::AtomicU64::new(1);
+        assert!(manager.wait_for_uploads("stale", 1, 0, &generation, 1).is_err());
+        assert!(manager.wait_for_uploads(&id, 1, 1, &generation, 1).unwrap_err().contains("上传失败"));
+        assert!(manager.is_running());
+        assert!(manager.wait_for_uploads(&id, 1, 0, &generation, 1).unwrap());
+        assert!(!manager.is_running());
+        assert!(!manager.wait_for_uploads(&id, 1, 0, &generation, 1).unwrap());
+    }
+
+    #[test]
+    fn cancelling_exit_wait_leaves_the_service_running() {
+        let manager = fixture(false);
+        let id = manager.start().unwrap().instance_id;
+        let generation = std::sync::atomic::AtomicU64::new(1);
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| manager.wait_for_uploads(&id, 0, 0, &generation, 1));
+            std::thread::sleep(Duration::from_millis(200));
+            generation.store(2, Ordering::SeqCst);
+            assert!(!waiting.join().unwrap().unwrap());
+        });
+        assert!(manager.is_running());
+        manager.stop().unwrap();
+    }
+
+    #[test]
+    fn cancellation_during_prepare_releases_only_its_reservation() {
+        let manager = fixture(false);
+        let id = manager.start().unwrap().instance_id;
+        let generation = std::sync::atomic::AtomicU64::new(1);
+        let dir = &manager.config.as_ref().unwrap().cwd;
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| manager.wait_for_uploads(&id, 2, 0, &generation, 1));
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while !dir.join("reserved").exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            generation.store(2, Ordering::SeqCst);
+            std::fs::write(dir.join("continue"), "").unwrap();
+            assert!(!waiting.join().unwrap().unwrap());
+        });
+        assert_eq!(std::fs::read_to_string(dir.join("reserved")).unwrap(),
+                   std::fs::read_to_string(dir.join("released")).unwrap());
+        assert!(manager.is_running());
+        manager.stop().unwrap();
     }
 
     #[test]

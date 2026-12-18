@@ -866,6 +866,7 @@ export class PreviewController {
     if (!this.host.hasWallRecordingSource(room.id)) previewSession.downloadSpeed.reset();
     previewSession.recording = sharedRecording;
     this.host.active.set(room.id, session);
+    this.services.manager.recordingStarts++;
     // 弹幕采集随录制启动（异步起、失败只降级弹幕自身，不阻塞录制路径）。
     {
       this.services.danmaku.startForRecording(

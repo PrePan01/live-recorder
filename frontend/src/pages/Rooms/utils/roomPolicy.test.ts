@@ -4,6 +4,7 @@ import {
   DEFAULT_ROOM_POLICY,
   isDefaultPolicy,
   roomPolicy,
+  roomPolicyPatch,
 } from "./roomPolicy";
 
 describe("restore-default baseline", () => {
@@ -14,6 +15,7 @@ describe("restore-default baseline", () => {
       autoRecord: null,
       danmakuEnabled: null,
       liveNotificationEnabled: false,
+      uploadEnabled: null,
       checkIntervalSec: null,
       quality: null,
     });
@@ -27,6 +29,7 @@ describe("restore-default baseline", () => {
       { autoRecord: false },
       { danmakuEnabled: true },
       { liveNotificationEnabled: true },
+      { uploadEnabled: false },
       { checkIntervalSec: 30 },
       { quality: "720p" as const },
     ];
@@ -47,9 +50,18 @@ describe("room policies", () => {
       autoRecord: null,
       danmakuEnabled: null,
       liveNotificationEnabled: false,
+      uploadEnabled: null,
       checkIntervalSec: null,
       quality: null,
     });
+  });
+  it("keeps hidden upload choices untouched and uses inheritance for re-enabling", () => {
+    expect(isDefaultPolicy({ uploadEnabled: true })).toBe(true);
+    expect(isDefaultPolicy({ uploadEnabled: false }, false)).toBe(true);
+    expect(roomPolicyPatch({ enabled: false, uploadEnabled: false }, false)).toEqual({ enabled: false });
+    expect(roomPolicyPatch({ enabled: false }, true)).toEqual({ enabled: false });
+    expect(roomPolicyPatch({ uploadEnabled: true }, true)).toEqual({ uploadEnabled: null });
+    expect(roomPolicyPatch({ uploadEnabled: false }, true)).toEqual({ uploadEnabled: false });
   });
   it("bounds batch concurrency and retries only failed rooms", async () => {
     let active = 0;

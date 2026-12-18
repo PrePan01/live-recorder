@@ -36,7 +36,7 @@ interface RecordingRow {
   highlight_confirmation_file_name: string | null;
   origin: string | null;
   created_at: string;
-  upload?: { status: string; progress: number; remotePath: string | null; error: string | null; updatedAt: string };
+  upload?: { transfer?: import('../../types/upload.js').UploadTransfer; status: string; progress: number; remotePath: string | null; error: string | null; updatedAt: string };
 }
 
 function parseError(raw: string | null): ErrorObject | null {
@@ -268,6 +268,10 @@ export class RecordingRepository {
   }
 
   /** Narrow projection for associating sidecars without decoding recording metadata. */
+  hasOtherOwner(id: string, path: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM recordings WHERE file_path = ? AND id <> ? LIMIT 1').get(path, id);
+  }
+
   listCacheReferences(activeOnly = false): { file_path: string; active: number }[] {
     const active = "(state IN ('pending', 'recording', 'reconnecting', 'processing', 'awaiting_confirmation') OR COALESCE(pipeline_status IN ('queued', 'running'), 0))";
     return this.db.prepare(`SELECT file_path, ${active} AS active FROM recordings
@@ -294,17 +298,17 @@ export class RecordingRepository {
     const marks = ids.map(() => '?').join(',');
     const latest = this.db
       .prepare(
-        `SELECT recording_id, status, progress, remote_path, error, updated_at FROM (
-           SELECT recording_id, status, progress, remote_path, error, updated_at,
+        `SELECT recording_id, status, progress, remote_path, error, updated_at, unconfirmed, transfer FROM (
+           SELECT recording_id, status, progress, remote_path, error, updated_at, unconfirmed, transfer,
                   ROW_NUMBER() OVER (PARTITION BY recording_id ORDER BY updated_at DESC, created_at DESC, id DESC) AS rn
            FROM upload_jobs WHERE recording_id IN (${marks})
          ) WHERE rn = 1`,
       )
-      .all(...ids) as Array<{ recording_id: string; status: string; progress: number; remote_path: string | null; error: string | null; updated_at: string }>;
+      .all(...ids) as Array<{ transfer: string|null; unconfirmed:number; recording_id: string; status: string; progress: number; remote_path: string | null; error: string | null; updated_at: string }>;
     const byRec = new Map(latest.map((u) => [u.recording_id, u]));
     for (const row of rows) {
       const u = byRec.get(row.id);
-      if (u) row.upload = { status: u.status, progress: u.progress, remotePath: u.remote_path, error: u.error, updatedAt: u.updated_at };
+      if (u) row.upload = { status: u.unconfirmed ? 'unconfirmed' : u.status, ...(u.transfer ? {transfer: JSON.parse(u.transfer)} : {}), progress: u.progress, remotePath: u.remote_path, error: u.error, updatedAt: u.updated_at };
     }
   }
 

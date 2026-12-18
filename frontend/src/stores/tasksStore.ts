@@ -39,6 +39,7 @@ function isTerminalTask(item: TaskItem): boolean {
     "partial",
     "cancelled",
     "unavailable",
+    "unconfirmed",
   ].includes(item.state);
 }
 

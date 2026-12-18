@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Alert, Button, Drawer } from "antd";
 import { useRoomStore } from "../../../stores/roomStore";
 import { useSettingsStore } from "../../../stores/settingsStore";
-import { applyRoomBatch, type RoomPolicy } from "../utils/roomPolicy";
+import { applyRoomBatch, roomPolicyPatch, type RoomPolicy } from "../utils/roomPolicy";
 import RoomPolicyFields from "./RoomPolicyFields";
 
 export default function BatchRoomPolicy({
@@ -21,11 +21,12 @@ export default function BatchRoomPolicy({
     succeeded: number;
     failed: string[];
   } | null>(null);
-  const changed = Object.values(patch).some((value) => value !== undefined);
+  const changes = roomPolicyPatch(patch, settings?.autoUpload === true);
+  const changed = Object.values(changes).some((value) => value !== undefined);
   const run = async (targets: string[]) => {
     setBusy(true);
     try {
-      const next = await applyRoomBatch(targets, { ...patch }, editRoom);
+      const next = await applyRoomBatch(targets, changes, editRoom);
       setResult((previous) => ({
         succeeded: (previous?.succeeded ?? 0) + next.succeeded,
         failed: next.failed,

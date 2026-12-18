@@ -1114,6 +1114,18 @@ ALTER TABLE rooms ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0;
   { version: 62, up: db => {
     ensureColumn(db, 'rooms', 'recording_directory', 'recording_directory TEXT');
   } },
+  { version: 63, up: db => {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='upload_jobs'").get()) return;
+    ensureColumn(db, 'upload_jobs', 'transfer', 'transfer TEXT');
+    ensureColumn(db, 'upload_jobs', 'checkpoint', 'checkpoint TEXT');
+    ensureColumn(db, 'upload_jobs', 'unconfirmed', 'unconfirmed INTEGER NOT NULL DEFAULT 0');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_upload_active ON upload_jobs(status, created_at)');
+  } },
+  { version: 64, up: db => {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipeline_artifacts'").get()) {
+      ensureColumn(db, 'pipeline_artifacts', 'source_identity', 'source_identity TEXT');
+    }
+  } },
 ];
 
 /** 条件补列：列在则跳过（幂等），ALTER 前唯一判据 pragma_table_info。 */

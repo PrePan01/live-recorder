@@ -13,9 +13,9 @@ import { useSettingsModelContext } from "./model/SettingsContext";
 import { SettingsProvider } from "./model/SettingsProvider";
 import {
   BY_ID,
-  ORIGINAL_HELP,
   SECTIONS,
   searchSettings,
+  type SettingDefinition,
 } from "./model/catalog";
 import {
   OrdinaryRow,
@@ -219,7 +219,10 @@ function SettingsContent() {
           },
         ]
       : [];
-  const results = [
+  const results: Pick<
+    SettingDefinition,
+    "id" | "label" | "section" | "description"
+  >[] = [
     ...searchSettings(query, false, () => false),
     ...shortcutResults,
     ...cacheResults,
@@ -311,7 +314,7 @@ function SettingsContent() {
             <button key={def.id} onClick={() => jump(def.id)}>
               <strong>{def.label}</strong>
               <span>{SECTIONS.find((s) => s[0] === def.section)?.[1]}</span>
-              {ORIGINAL_HELP[def.id] && <small>{ORIGINAL_HELP[def.id]}</small>}
+              {def.description && <small>{def.description}</small>}
             </button>
           ))}
         </div>

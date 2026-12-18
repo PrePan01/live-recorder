@@ -847,6 +847,8 @@ export function registerRecordingRoutes(
     await services.danmaku.removeSidecar(rec.filePath);
     await services.clipQueueManager.removeByRecording(id);
     services.pipeline.cancel(id, "录制已删除");
+    const upload = services.uploader.uploadRepo.jobForRecording(id);
+    if (upload) services.uploader.cancel(upload.id);
     services.manager.cancelClipExport(id);
     // 连带删除文件；文件缺失容错（记录仍删除）。
     if (rec.filePath) {
@@ -992,6 +994,8 @@ export function registerRecordingRoutes(
       await services.danmaku.removeSidecar(rec.filePath);
       await services.clipQueueManager.removeByRecording(id);
       services.pipeline.cancel(id, "录制已删除");
+      const upload = services.uploader.uploadRepo.jobForRecording(id);
+      if (upload) services.uploader.cancel(upload.id);
       services.manager.cancelClipExport(id);
       if (rec.filePath) {
         if (rec.platform === "youtube") await removeYoutubeParts(rec.filePath);

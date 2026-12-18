@@ -48,9 +48,9 @@ describe('批三 P3 包', () => {
     try {
       // 两次瞬时网络错：都应重新探测（不缓存），否则同键终身降级。
       fetchMock.mockRejectedValueOnce(new TypeError('network down'));
-      expect(await apiToken('http://o.local', 'u', 'p')).toBeNull();
+      await expect(apiToken('http://o.local', 'u', 'p')).rejects.toThrow('登录暂时失败');
       fetchMock.mockRejectedValueOnce(new TypeError('network down'));
-      expect(await apiToken('http://o.local', 'u', 'p')).toBeNull();
+      await expect(apiToken('http://o.local', 'u', 'p')).rejects.toThrow('登录暂时失败');
       expect(fetchMock).toHaveBeenCalledTimes(2);
       // 确定性 404：缓存 null，之后不再探测。
       fetchMock.mockResolvedValueOnce(new Response('<html>404</html>', { status: 404 }));

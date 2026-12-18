@@ -138,3 +138,48 @@ describe('macOS update relaunch', () => {
     await app.close();
   });
 });
+
+describe('automatic exit during uploads', () => {
+  it('blocks updates and exit while offline, and cancels waiting if this upload fails', async () => {
+    const { services, app, rec } = setup();
+    const repo = services.uploader.uploadRepo;
+    const job = repo.create({ recordingId: rec.id, idempotencyKey: 'offline' })!;
+    repo.update(job.id, { transfer: { phase: 'offline', bytes: 12, total: 100, since: services.clock.iso() } });
+    const snapshot = (await app.inject({ method: 'GET', url: '/api/v1/service/exit-status', headers })).json();
+    expect(snapshot.uploads).toBe(1);
+    const prepare = async () => (await app.inject({ method: 'POST', url: '/api/v1/service/prepare-exit', headers, payload: snapshot })).json();
+    expect(await prepare()).toEqual({ ready: false });
+    expect((await app.inject({ method: 'POST', url: '/api/v1/service/prepare-update', headers })).json()).toEqual({ ready: false });
+    services.uploader.cancel(job.id);
+    expect(await prepare()).toMatchObject({ ready: false, reason: expect.stringContaining('取消自动退出') });
+    expect(services.manager.preparingUpdate).toBe(false);
+    await app.close();
+  });
+
+  it('releases only the cancelled exit and allows recording immediately', async () => {
+    const { services, app, room } = setup();
+    const call = async (action:string,owner:string) => (await app.inject({
+      method:'POST',url:'/api/v1/service/'+action,headers,payload:{starts:0,failures:0,owner}
+    })).json();
+    expect(await call('prepare-exit','first')).toEqual({ready:true});
+    expect(await call('release-exit','stale')).toEqual({released:false});
+    expect(services.manager.preparingUpdate).toBe(true);
+    expect(await call('release-exit','first')).toEqual({released:true});
+    expect(await services.manager.maybeStartRecording(room,{streamSessionId:'new'},{manual:true})).toBe(true);
+    await app.close();
+  });
+
+  it('ignores previous failures, catches new recordings even after they finish and reserves only when idle', async () => {
+    const { services, app } = setup();
+    services.uploader.failures++;
+    const capture = async () => (await app.inject({ method: 'GET', url: '/api/v1/service/exit-status', headers })).json();
+    const prepare = async (payload:object) => (await app.inject({ method: 'POST', url: '/api/v1/service/prepare-exit', headers, payload })).json();
+    const before = await capture();
+    services.manager.recordingStarts++;
+    expect(await prepare(before)).toMatchObject({ ready: false, reason: expect.stringContaining('新录制') });
+    const current = await capture();
+    expect(await prepare(current)).toEqual({ ready: true });
+    expect(services.manager.preparingUpdate).toBe(true);
+    await app.close();
+  });
+});

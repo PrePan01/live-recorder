@@ -219,8 +219,10 @@ describe('QA Batch2 #116/#117 gaps: openlist & email', () => {
     const file = path.join(dir, 'up.flv');
     await writeFile(file, Buffer.from([1, 2, 3]));
     services.recordings.update(rec.id, { state: 'completed', filePath: file });
-    // 用 fake 上传器：入队/取消走纯内存链路，pump 立即完成不发起网络请求（避免异步写库竞态）。
-    services.uploader = new UploadManager(services, { async put() {} });
+    // Keep the fake request in flight so cancellation cannot change an already successful job.
+    services.uploader = new UploadManager(services, { async put(_url,_file,_user,_token,_progress,_server,ctx) {
+      await new Promise<void>(resolve=>ctx!.signal.addEventListener('abort',()=>resolve(),{once:true}));
+    } });
     // 未启用 → 手动上传 500
     const noConf = await inj({ method: 'POST', url: `/api/v1/recordings/${rec.id}/upload` });
     expect(noConf.statusCode).toBe(500);

@@ -177,6 +177,7 @@ export class WallRecorder {
     const done = new Promise<WallTask>((finish) => {
       resolve = finish;
     });
+    this.services.manager.recordingStarts++;
     const task: WallTask = {
       id,
       title,

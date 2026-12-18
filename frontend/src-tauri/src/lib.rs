@@ -24,6 +24,7 @@ use contract::{BootEvent, BootState, DiagnosticItem};
 
 struct ShellState {
     backend: BackendManager,
+    exit_generation: std::sync::atomic::AtomicU64,
     boot: Mutex<BootState>,
     douyin_authorization: Mutex<()>,
     floating_recorder: Mutex<FloatingRecorderState>,
@@ -1291,7 +1292,35 @@ async fn get_diagnostics(app: AppHandle) -> Vec<DiagnosticItem> {
 }
 
 #[tauri::command]
+async fn cancel_upload_exit(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<ShellState>();
+        state.backend.cancel_upload_exit(&state.exit_generation);
+    }).await;
+}
+
+#[tauri::command]
+async fn wait_for_uploads(app: AppHandle, instance_id: String, starts: u64, failures: u64) -> Result<(), String> {
+    let ticket = app.state::<ShellState>().exit_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<ShellState>();
+        state.backend.wait_for_uploads(&instance_id, starts, failures, &state.exit_generation, ticket)
+    }).await.map_err(|e| e.to_string())?;
+    match result {
+        Ok(true) => app.exit(0),
+        Ok(false) => (),
+        Err(reason) => {
+            show_main_window(&app);
+            return Err(reason);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn quit_app(app: AppHandle) {
+    cancel_upload_exit(app.clone()).await;
     // Graceful exit: stop the backend service first, then exit the app.
     // #233：停止服务含 SIGTERM + 等待子进程退出，属阻塞调用；在主线程执行会把整个
     // 客户端卡住（直播墙等有活跃预览连接时尤其明显），必须移出主线程。
@@ -1322,6 +1351,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 show_main_window(app);
             }
             "restart" => {
+                show_main_window(app);
                 let _ = app.emit("tray:restart", ());
             }
             "diagnostics" => {
@@ -1330,6 +1360,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "quit" => {
                 // Only our own frontend can confirm; emit so the UI can ask the
                 // user before calling quit_app.
+                show_main_window(app);
                 let _ = app.emit("tray:quit", ());
             }
             _ => {}
@@ -1364,6 +1395,7 @@ pub fn run() {
         .manage(updates::UpdateManager::default())
         .manage(ShellState {
             backend: BackendManager::new(),
+            exit_generation: Default::default(),
             boot: Mutex::new(BootState::Booting),
             douyin_authorization: Mutex::new(()),
             floating_recorder: Mutex::new(FloatingRecorderState { target_room_id: None, button_size: DEFAULT_FLOATING_RECORDER_SIZE }),
@@ -1454,6 +1486,8 @@ pub fn run() {
             start_youtube_authorization,
             complete_youtube_authorization,
             quit_app,
+            wait_for_uploads,
+            cancel_upload_exit,
         ])
         .setup(|app| {
             power::start(app.handle().clone());
@@ -1487,7 +1521,13 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
-        // Cmd+Q / Dock 退出不会经过托盘 quit_app 命令，后端子进程会成孤儿残留
+        // OS menu requests have no exit code. Explicit app.exit(0) has already been confirmed.
+        if let tauri::RunEvent::ExitRequested { code: None, ref api, .. } = event {
+            api.prevent_exit();
+            show_main_window(app_handle);
+            let _ = app_handle.emit("tray:quit", ());
+        }
+        // 强制结束时兜底清理后端子进程，避免残留
         // 占用 43120，导致升级新版时后端不更新。这里在进程退出时兜底停掉后端。
         if let tauri::RunEvent::Exit = event {
             let state = app_handle.state::<ShellState>();

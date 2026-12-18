@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Switch } from "antd";
 import { testQmsg } from "../../../api/qmsg";
-import { BY_ID, NOTIFICATION_EVENTS, validateValue } from "../model/catalog";
+import { BY_ID, NOTIFICATION_EVENTS } from "../model/catalog";
 import { useSettingsModelContext } from "../model/SettingsContext";
 import {
   SaveStatus,
@@ -164,7 +164,7 @@ export function QmsgNotifications() {
   // Draft edits and confirmed writes invalidate previous/in-flight test results.
   const signature = JSON.stringify([
     model.models.qmsg,
-    model.value("qmsg-key"),
+    model.states["qmsg-key"]?.phase,
     model.value("qmsg-enabled"),
   ]);
   const currentSignature = useRef(signature);
@@ -178,13 +178,7 @@ export function QmsgNotifications() {
     setResult(null);
     let testedSignature = currentSignature.current;
     try {
-      if (
-        !(await model.queue.flush([
-          "qmsg-enabled",
-          "qmsg-key",
-          "qmsg-key-manual",
-        ]))
-      )
+      if (!(await model.queue.flush(["qmsg-enabled", "qmsg-key"])))
         throw new Error("请先保存 Key，并修正 QQ 配置中的保存错误");
       testedSignature = currentSignature.current;
       await testQmsg();
@@ -267,24 +261,11 @@ export function QmsgNotifications() {
         </SettingsRow>
         <SettingsRow id="qmsg-key" wide>
           <div className="lr-notification-key-editor">
-            <SettingControl id="qmsg-key" manualGroup="qmsg-key-manual" />
-            <Button
-              disabled={!model.loaded("qmsg-key")}
-              onClick={() =>
-                model.submit(
-                  "qmsg-key-manual",
-                  ["qmsg-key"],
-                  validateValue(BY_ID["qmsg-key"]!, model.value("qmsg-key")),
-                )
-              }
-            >
-              保存
-            </Button>
+            <SettingControl id="qmsg-key" />
             <Button disabled={!configured} onClick={model.clearQmsgKey}>
               清除
             </Button>
           </div>
-          <SaveStatus id="qmsg-key-manual" />
           <p className="lr-settings-note">
             {configured ? "Key 已保存" : "尚未保存 Key"}
           </p>

@@ -13,6 +13,7 @@ import {
   updateSettings,
   validateDirectory,
 } from "../../../api/settings";
+import type { Platform } from "../../../types/room";
 import type { SettingsInput } from "../../../types/settings";
 import {
   fetchPipelineConfig,
@@ -52,6 +53,16 @@ type Models = Partial<Record<Domain, Patch>>;
 function asPatch(value: unknown): Patch {
   return value as Patch;
 }
+// 直接使用保存结果，让直播间管理页在事件流断开时也能同步总开关。
+async function saveOpenList(input: Parameters<typeof updateOpenListConfig>[0]) {
+  const saved = await updateOpenListConfig(input);
+  const { settings, setSettings } = useSettingsStore.getState();
+  if (settings && settings.autoUpload !== saved.enabled) {
+    setSettings({ ...settings, autoUpload: saved.enabled });
+  }
+  return saved;
+}
+
 export function useSettingsModel() {
   const [queue] = useState(() => new SettingsSaveQueue());
   const states = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
@@ -91,7 +102,7 @@ export function useSettingsModel() {
     test: testOpenList,
     status: setConnection,
     writeEnabled: async (enabled: boolean) => {
-      const saved = await updateOpenListConfig({ enabled });
+      const saved = await saveOpenList({ enabled });
       setModels((m) => ({ ...m, openlist: asPatch(saved) }));
       drafts.current = acknowledgeDrafts(drafts.current, { "upload-enabled": enabled });
       dirty();
@@ -243,7 +254,7 @@ export function useSettingsModel() {
     else if (domain === "qmsg") saved = asPatch(await updateQmsg(payload));
     else if (domain === "email") saved = asPatch(await updateEmail(payload));
     else if (domain === "openlist") {
-      saved = asPatch(await updateOpenListConfig(payload));
+      saved = asPatch(await saveOpenList(payload));
     } else {
       const appearance = useAppearanceStore.getState();
       if ("showGlobalSearch" in payload)
@@ -260,7 +271,14 @@ export function useSettingsModel() {
       };
     }
     setModels((m) => ({ ...m, [domain]: saved }));
-    drafts.current = acknowledgeDrafts(drafts.current, patch);
+    // A user may have edited a credential back to the same text while its
+    // previous save was in flight. Only acknowledge the active save.
+    const acknowledged = { ...patch };
+    for (const id of ids) {
+      if (BY_ID[id]!.secret && queue.getSnapshot()[id]?.phase !== "saving")
+        delete acknowledged[id];
+    }
+    drafts.current = acknowledgeDrafts(drafts.current, acknowledged);
     dirty();
     if (domain === "openlist" && saved.enabled &&
       ["serverUrl", "username", "token"].some((key) => key in payload) &&
@@ -275,10 +293,10 @@ export function useSettingsModel() {
     delay = 0,
     manualGroup?: string,
   ) => {
-    if (
-      (id === "email-password" || id === "upload-token") &&
-      !String(next ?? "").length
-    ) {
+    const def = BY_ID[id]!;
+    // Credential edits never auto-save. Erasing a draft must not revoke
+    // stored credentials, even when a caller omits the manual group.
+    if (def.secret && !String(next ?? "").length) {
       queue.discard(id);
       delete drafts.current[id];
       dirty();
@@ -294,13 +312,10 @@ export function useSettingsModel() {
     }
     drafts.current[id] = next;
     dirty();
-    const error = validateValue(BY_ID[id]!, next);
-    if (manualGroup) {
-      queue.stage(manualGroup, error);
-      return;
-    }
-    if (error) {
-      queue.stage(id, error);
+    const error = validateValue(def, next);
+    const group = def.secret ? id : manualGroup;
+    if (group || error) {
+      queue.stage(group ?? id, error);
       return;
     }
     if (id === "upload-enabled" && next === true) {
@@ -368,9 +383,17 @@ export function useSettingsModel() {
   };
   return {
     models,
+    saveSecret: (id: string) => {
+      if (BY_ID[id]?.secret && queue.getSnapshot()[id]?.phase === "draft")
+        submit(id, [id]);
+    },
+    clearPlatformCookie: (platform: Platform) => {
+      const id = platform + "-cookie";
+      discard(id);
+      queue.enqueue(id, { [id]: "" }, execute);
+    },
     clearQmsgKey: () => {
-      discard("qmsg-key-manual", ["qmsg-key"]);
-      queue.discard("qmsg-key");
+      discard("qmsg-key");
       queue.enqueue("qmsg-key", {}, async () => {
         const saved = await updateQmsg({ clearKey: true });
         setModels(m => ({ ...m, qmsg: asPatch(saved) }));

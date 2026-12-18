@@ -88,6 +88,7 @@ export interface RoomCreateInput {
   cookie?: string;
   enabled?: boolean;
   autoRecord?: boolean | null;
+  uploadEnabled?: boolean | null;
   danmakuEnabled?: boolean | null;
   checkIntervalSec?: number | null;
   quality?: Quality | null;

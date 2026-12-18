@@ -6,6 +6,34 @@ if (process.argv.includes('--crash')) {
 }
 const server = http.createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
+  if (req.url === '/api/v1/service/prepare-exit' && req.method === 'POST') {
+    let payload = '';
+    req.on('data', part => { payload += part; });
+    req.on('end', () => {
+      const { starts, failures, owner } = JSON.parse(payload);
+      if (starts === 2) {
+        fs.writeFileSync('reserved',owner);
+        const timer = setInterval(() => {
+          if (!fs.existsSync('continue')) return;
+          clearInterval(timer);
+          res.end(JSON.stringify({ ready: true }));
+        },10);
+        return;
+      }
+      if (failures !== 0) res.end(JSON.stringify({ ready: false, reason: '上传失败' }));
+      else res.end(JSON.stringify({ ready: starts === 1 }));
+    });
+    return;
+  }
+  if (req.url === '/api/v1/service/release-exit') {
+    let payload = '';
+    req.on('data', part => { payload += part; });
+    req.on('end', () => {
+      fs.writeFileSync('released', JSON.parse(payload).owner);
+      res.end(JSON.stringify({ released:true }));
+    });
+    return;
+  }
   res.end(JSON.stringify({ serviceStatus: { ...instance, ready: true, version: 'test' } }));
 });
 let instance;

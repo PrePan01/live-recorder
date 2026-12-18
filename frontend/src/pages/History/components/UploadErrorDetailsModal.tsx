@@ -1,3 +1,4 @@
+import { redactUploadError } from "../../../utils/upload/transfer";
 import { CopyOutlined } from "@ant-design/icons";
 import { App, Button, Modal, Space, Tag, Typography } from "antd";
 import type { Recording } from "../../../types/recording";
@@ -12,7 +13,7 @@ export default function UploadErrorDetailsModal({
 }) {
   const { message } = App.useApp();
   const title = recording?.streamTitle || recording?.id;
-  const raw = recording?.upload?.error ?? "未知错误";
+  const raw = redactUploadError(recording?.upload?.error ?? "未知错误");
   const { code, action } = classifyUploadError(raw);
 
   const copyError = async () => {
@@ -37,11 +38,7 @@ export default function UploadErrorDetailsModal({
         >
           复制错误详情
         </Button>,
-        <Button
-          key="close"
-          type="primary"
-          onClick={onClose}
-        >
+        <Button key="close" type="primary" onClick={onClose}>
           关闭
         </Button>,
       ]}
@@ -56,9 +53,7 @@ export default function UploadErrorDetailsModal({
             >
               错误码
             </Typography.Text>
-            <Tag color="red">
-              {code}
-            </Tag>
+            <Tag color="red">{code}</Tag>
           </div>
           <div>
             <Typography.Text
@@ -68,25 +63,20 @@ export default function UploadErrorDetailsModal({
               处理建议
             </Typography.Text>
             <Typography.Text>
-              {action}
+              {code === "UNKNOWN"
+                ? "请检查网络、OpenList 服务和目标目录权限，再重试上传。"
+                : action}
             </Typography.Text>
           </div>
-          <div>
-            <Typography.Text
-              type="secondary"
-              style={{ display: "block", fontSize: 12 }}
-            >
-              详细原因（原始错误）
-            </Typography.Text>
+          <details>
+            <summary>详情</summary>
             <Typography.Paragraph
               style={{ margin: 0 }}
               copyable={{ text: raw }}
             >
-              <Typography.Text type="danger">
-                {raw}
-              </Typography.Text>
+              <Typography.Text type="danger">{raw}</Typography.Text>
             </Typography.Paragraph>
-          </div>
+          </details>
         </Space>
       ) : null}
     </Modal>

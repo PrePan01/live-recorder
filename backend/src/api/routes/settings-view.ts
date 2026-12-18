@@ -34,6 +34,7 @@ export async function settingsView(services: Services): Promise<SettingsView> {
     wallRecordingQuality: resolveWallRecordingQuality(settings.wallRecordingQuality),
     recordingFormat: settings.recordingFormat ?? "source_flv",
     autoRecord: settings.autoRecord ?? false,
+    autoUpload: settings.openlist?.enabled === true,
     checkIntervalSec: settings.checkIntervalSec,
     checkIntervalDefaults: {
       bilibili: platformCheckInterval('bilibili', settings),

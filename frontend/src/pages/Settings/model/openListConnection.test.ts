@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../../types/error";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenListConnection } from "./openListConnection";
 import { SettingsSaveQueue } from "./saveQueue";
 
@@ -103,5 +104,98 @@ describe("OpenList connection coordination", () => {
     expect(await checking).toBe("stale");
     expect(test).not.toHaveBeenCalled();
     expect(writeEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe("OpenList temporary rate limits", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function limited(retryAfterMs?: number) {
+    return new ApiError({
+      code: "OPENLIST_RATE_LIMITED", message: "限流", retryable: true,
+      occurredAt: new Date().toISOString(), details: { retryAfterMs },
+    }, 429);
+  }
+
+  it.each(["enable", "revalidate", "check"] as const)("backs off and stops safely for %s", async (mode) => {
+    const test = vi.fn().mockRejectedValue(limited());
+    const { connection, writeEnabled, rejectedEnable, status, queue } = setup(test);
+    expect(await connection.verify(mode)).toBe("waiting");
+    expect(connection.hasPendingWrites()).toBe(false);
+    await connection.waitForWrites();
+    const save = vi.fn(async () => {});
+    queue.enqueue("theme", {}, save);
+    expect(await queue.flush()).toBe(true);
+    expect(save).toHaveBeenCalledOnce();
+    for (const [index, seconds] of [5, 10, 20].entries()) {
+      expect(status).toHaveBeenLastCalledWith({
+        phase: "waiting", message: expect.stringContaining(seconds + " 秒后自动重试"),
+      });
+      expect(await connection.verify("check")).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+      expect(test).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(status).toHaveBeenLastCalledWith({
+      phase: "error", message: expect.stringContaining(mode === "revalidate" ? "保持开启" : "429"),
+    });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(test).toHaveBeenCalledTimes(4);
+    expect(writeEnabled).not.toHaveBeenCalled();
+    expect(rejectedEnable).toHaveBeenCalledTimes(mode === "enable" ? 1 : 0);
+  });
+
+  it("respects the server delay and only enables once after success", async () => {
+    const test = vi.fn().mockRejectedValueOnce(limited(90_000)).mockResolvedValue({ ok: true });
+    const prepare = vi.fn(async () => true);
+    const { connection, writeEnabled, status, queue } = setup(test);
+    await connection.verify("enable", prepare);
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(test).toHaveBeenCalledTimes(1);
+    expect(writeEnabled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await queue.flush();
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(writeEnabled).toHaveBeenCalledExactlyOnceWith(true);
+    expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "ok" }));
+  });
+
+  it("shares a manual test with a pending revalidation and cancels stale retries", async () => {
+    const probe = deferred<{ ok: boolean }>();
+    const test = vi.fn(() => probe.promise);
+    const { connection, writeEnabled } = setup(test);
+    const checking = connection.verify("revalidate");
+    const manual = connection.verify("check");
+    probe.reject(new Error("OpenList 连接失败 (HTTP 429)"));
+    expect(await checking).toBe("waiting");
+    expect(await manual).toBe("waiting");
+    connection.invalidate();
+    await vi.runAllTimersAsync();
+    expect(test).toHaveBeenCalledOnce();
+    expect(writeEnabled).not.toHaveBeenCalled();
+  });
+
+  it("cannot turn the switch back on when an in-flight retry is superseded", async () => {
+    const late = deferred<{ ok: boolean }>();
+    const test = vi.fn().mockRejectedValueOnce(limited()).mockReturnValueOnce(late.promise);
+    const { connection, writeEnabled, queue } = setup(test);
+    await connection.verify("enable");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(test).toHaveBeenCalledTimes(2);
+    connection.invalidate();
+    late.resolve({ ok: true });
+    await queue.flush();
+    expect(writeEnabled).not.toHaveBeenCalled();
+  });
+
+  it("still handles invalid credentials if the next probe confirms an auth failure", async () => {
+    const test = vi.fn().mockRejectedValueOnce(limited()).mockRejectedValueOnce(new Error("认证失败"));
+    const { connection, writeEnabled, queue } = setup(test);
+    await connection.verify("revalidate");
+    await vi.advanceTimersByTimeAsync(5000);
+    await queue.flush();
+    expect(writeEnabled).toHaveBeenCalledExactlyOnceWith(false);
+    expect(test).toHaveBeenCalledTimes(2);
   });
 });

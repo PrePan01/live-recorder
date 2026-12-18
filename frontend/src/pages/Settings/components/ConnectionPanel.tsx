@@ -21,6 +21,7 @@ export function ConnectionPanel({ domain }: { domain: "email" | "openlist" }) {
   const [testing, setTesting] = useState(false);
   const [presets, setPresets] = useState<SmtpPreset[]>([]);
   const email = domain === "email";
+  const credentialId = email ? "email-password" : "upload-token";
   const [configurationMissing, setConfigurationMissing] = useState(false);
   const emailEnabled = model.value("email-enabled") === true;
   const missing = email
@@ -52,7 +53,7 @@ export function ConnectionPanel({ domain }: { domain: "email" | "openlist" }) {
       ];
   const signature = JSON.stringify([
     model.models[domain],
-    ...ids.map((id) => model.value(id)),
+    ...ids.map((id) => id === credentialId ? model.states[id]?.phase : model.value(id)),
     email && model.value("email-enabled"),
   ]);
   const currentSignature = useRef(signature);
@@ -67,6 +68,7 @@ export function ConnectionPanel({ domain }: { domain: "email" | "openlist" }) {
   }, [email]);
   const test = async () => {
     setTestResult(null);
+    model.saveSecret(credentialId);
     if (!(await model.queue.flush(email ? [...ids, "email-enabled"] : ids))) {
       message.warning({
         className: email ? undefined : "lr-upload-warning-message",
@@ -111,7 +113,7 @@ export function ConnectionPanel({ domain }: { domain: "email" | "openlist" }) {
           loading={testing}
           disabled={
             !model.models[domain] ||
-            (!email && model.connection.phase === "checking")
+            (!email && ["checking", "waiting"].includes(model.connection.phase))
           }
           onClick={() => void test()}
         >
@@ -140,7 +142,10 @@ export function ConnectionPanel({ domain }: { domain: "email" | "openlist" }) {
             aria-labelledby="email-enabled-label"
             aria-label="启用邮件通知"
             checked={emailEnabled && configured}
-            disabled={!model.loaded("email-enabled")}
+            disabled={
+              !model.loaded("email-enabled") ||
+              (!emailEnabled && model.isDraft([credentialId]))
+            }
             onChange={(checked) => {
               if (checked && !configured) {
                 setConfigurationMissing(true);
@@ -184,7 +189,11 @@ export function ConnectionPanel({ domain }: { domain: "email" | "openlist" }) {
       )}
       {ids.map((id) => (
         <SettingsRow key={id} id={id}>
-          {id === "email-port" ? (
+          {id === credentialId ? (
+            <div className="lr-authorization-credential-editor">
+              <SettingControl id={id} />
+            </div>
+          ) : id === "email-port" ? (
             <InputNumber
               id={`${id}-control`}
               aria-labelledby={`${id}-label`}

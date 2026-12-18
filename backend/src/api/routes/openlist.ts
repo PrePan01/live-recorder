@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { existsSync } from "node:fs";
+import { retryDelay } from "../../core/upload/transfer.js";
 import { AppError } from "../../types/error.js";
 import type { Services } from "../../core/services.js";
 import type { OpenListConfig } from "../../types/index.js";
@@ -67,6 +68,8 @@ export function registerOpenListRoutes(
         await services.secretStore.set(OPENLIST_TOKEN_KEY, token);
       else await services.secretStore.delete(OPENLIST_TOKEN_KEY);
     }
+    if (token!==undefined || current.username!==merged.username || current.serverUrl!==merged.serverUrl)
+      services.uploader.resetAccount();
     const view = await (
       await import("./settings-view.js")
     ).settingsView(services);
@@ -74,6 +77,8 @@ export function registerOpenListRoutes(
     return reply.send({ openlist: await openListView(services) });
   });
 
+  // 在同一服务的冷却期内，重复点击或修改凭证触发的复检不再打到 WebDAV。
+  let limited: { url: string; until: number } | undefined;
   // 连接测试：WebDAV 可达性+凭证校验（不泄露令牌）。PROPFIND Depth:0——OPTIONS 多数 WebDAV 一律 200，无法校验凭证（QA #186）。
   app.post("/api/v1/settings/openlist/test", async (_req, reply) => {
     const config = await openListView(services);
@@ -81,6 +86,17 @@ export function registerOpenListRoutes(
       throw new AppError("CONFIG_LOAD_FAILED", "OpenList 地址未配置");
     if (!config.hasToken)
       throw new AppError("CONFIG_LOAD_FAILED", "OpenList 令牌未配置");
+    const rateLimited = (retryAfterMs: number) => {
+      const seconds = Math.ceil(retryAfterMs / 1000);
+      reply.header("Retry-After", String(seconds));
+      return new AppError(
+        "OPENLIST_RATE_LIMITED",
+        `OpenList 请求过于频繁，已被临时限流（HTTP 429）。请等待 ${seconds} 秒后再试。`,
+        { retryable: true, details: { retryAfterMs } },
+      );
+    };
+    const remaining = limited?.url === config.serverUrl ? limited.until - Date.now() : 0;
+    if (remaining > 0) throw rateLimited(remaining);
     try {
       const token = await services.secretStore.get(OPENLIST_TOKEN_KEY);
       const res = await fetch(config.serverUrl, {
@@ -93,9 +109,19 @@ export function registerOpenListRoutes(
         body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
         signal: AbortSignal.timeout(10_000),
       });
+      if (res.status === 429) {
+        const delay = retryDelay(res) || 5_000;
+        const until = Math.max(Date.now() + delay, limited?.url === config.serverUrl ? limited.until : 0);
+        limited = { url: config.serverUrl, until };
+        void res.body?.cancel().catch(() => undefined);
+        throw rateLimited(Math.max(delay, until - Date.now()));
+      }
+      await res.body?.cancel();
+      if (res.ok && /text\/html|application\/json/i.test(res.headers.get('content-type') ?? ''))
+        throw new AppError('CONFIG_LOAD_FAILED','未收到 WebDAV 目录响应，请检查 /dav 路径和反向代理');
       if (!res.ok) {
         const message =
-          res.status === 401 || res.status === 403
+          res.status === 403 ? "访问被拒绝，请检查账号和目标目录权限" : res.status === 401
             ? "OpenList 认证失败，请检查用户名与令牌"
             : res.status === 404
               ? "OpenList 地址路径无效，请检查服务器地址"
@@ -130,12 +156,17 @@ export function registerOpenListRoutes(
         { retryable: true },
       );
     }
-    return reply.send({ ok: true });
+    return reply.send({ ok: true, resumed: result.resumed ?? 0 });
   });
 
   // 上传任务列表。
   app.get("/api/v1/uploads", async (req, reply) => {
     const qs = req.query as Record<string, string | undefined>;
+    if (qs.challenges === '1') return reply.send({ uploads: services.uploader.challenges() });
+    if (qs.recordingId) {
+      const job = services.uploader.uploadRepo.jobForRecording(qs.recordingId);
+      return reply.send({ uploads: job ? [job] : [] });
+    }
     const jobs = services.uploader.uploadRepo.list({
       limit: Number(qs.limit ?? "100"),
     });
@@ -145,7 +176,8 @@ export function registerOpenListRoutes(
   // 重试失败/取消的上传。
   app.post("/api/v1/uploads/:id/retry", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const job = await services.uploader.retry(id);
+    const action = (req.body as {action?:string}|null)?.action;
+    const job = await services.uploader.retry(id, action==='verify'||action==='restart'||action==='continue'?action:'retry');
     if (!job)
       throw new AppError("RESOURCE_NOT_FOUND", "上传任务不存在", {
         details: { resource: "upload" },

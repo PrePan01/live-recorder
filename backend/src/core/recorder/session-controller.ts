@@ -762,6 +762,7 @@ export class RecordingSessions {
     );
   }
 
+  finishing = 0;
   async completeRecording(
     room: Room,
     recordingId: string,
@@ -885,33 +886,39 @@ export class RecordingSessions {
         endReason === "stream_lost" ? 4004 : 1000,
         endReason,
       );
-    this.active.delete(room.id);
-    if (continueYoutubePreview && !this.host.previewSessions.has(room.id)) {
-      this.host.preview?.resetRoom(room.id);
-      void this.host.ensurePreviewStream(room.id);
-    }
-    this.host.emitServiceStatus();
-    this.services.rooms.setState(room.id, "completed", {
-      lastCheckedAt: this.services.clock.iso(),
-      lastError: null,
-    });
-    // #222：confirmAfterComplete 开启时不发中间 completed 事件（只发最终 awaiting_confirmation），避免「已保存通知 + 确认框」弹两次。
-    if (!this.host.settings().confirmAfterComplete)
-      this.services.events.emit({ type: "recording:updated", data: rec });
-    this.services.events.emit({
-      type: "room:updated",
-      data: this.host.enrichRoom(this.services.rooms.get(room.id)!),
-    });
-    session?.resolveDone?.();
-    // 中断收尾由 finishInterrupted 发"录制失败"通知；这里不能再发一次"录制已结束"，否则用户收到两条互相打架的提醒。
-    if (!options.failure)
-      await this.notifier.notify("recording_ended", room.id, {
-        title: room.displayName,
+    // Keep the hand-off visible while notifications and the retention decision are pending.
+    this.finishing++;
+    try {
+      this.active.delete(room.id);
+      if (continueYoutubePreview && !this.host.previewSessions.has(room.id)) {
+        this.host.preview?.resetRoom(room.id);
+        void this.host.ensurePreviewStream(room.id);
+      }
+      this.host.emitServiceStatus();
+      this.services.rooms.setState(room.id, "completed", {
+        lastCheckedAt: this.services.clock.iso(),
+        lastError: null,
       });
-    // 异步校验文件完整性，不阻塞录制完成响应（#220 询问保留时进入待确认态挂起管线/上传）。
-    // A selection export explicitly asks for the completion dialog even when the
-    // global "confirm after complete" preference is normally disabled.
-    this.host.finishOrConfirm(recordingId, options.endReason === "clip_export");
+      // #222：confirmAfterComplete 开启时不发中间 completed 事件（只发最终 awaiting_confirmation），避免「已保存通知 + 确认框」弹两次。
+      if (!this.host.settings().confirmAfterComplete)
+        this.services.events.emit({ type: "recording:updated", data: rec });
+      this.services.events.emit({
+        type: "room:updated",
+        data: this.host.enrichRoom(this.services.rooms.get(room.id)!),
+      });
+      session?.resolveDone?.();
+      // 中断收尾由 finishInterrupted 发"录制失败"通知；这里不能再发一次"录制已结束"，否则用户收到两条互相打架的提醒。
+      if (!options.failure)
+        await this.notifier.notify("recording_ended", room.id, {
+          title: room.displayName,
+        });
+      // 异步校验文件完整性，不阻塞录制完成响应（#220 询问保留时进入待确认态挂起管线/上传）。
+      // A selection export explicitly asks for the completion dialog even when the
+      // global "confirm after complete" preference is normally disabled.
+      this.host.finishOrConfirm(recordingId, options.endReason === "clip_export");
+    } finally {
+      this.finishing--;
+    }
   }
 
   async failRecording(

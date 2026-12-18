@@ -75,7 +75,7 @@ export interface Room {
   activeRecording: { recordingId: string; startedAt: string } | null;
   /** V5 标签分组：房间关联的标签（由 RoomTag 关联表解析）。 */
   tags: Tag[];
-  /** V5 上传开关：null=继承全局 openlist.enabled；true/false=单独覆盖。 */
+  /** 全局自动上传开启时，仅 false 表示该房间不上传，旧版 null / true 均跟随全局。 */
   uploadEnabled: boolean | null;
   /** V5 标题识别元数据：识别来源与时间，供 UI 展示回退/手动状态。 */
   titleSource: TitleSource | null;
