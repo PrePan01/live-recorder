@@ -9,6 +9,7 @@ import {
   PushpinOutlined,
 } from "@ant-design/icons";
 import { Button, Input, Modal, Popconfirm, Tooltip } from "antd";
+import { gapDurationText } from "../utils/recording/recordingGapSummary";
 import { recordingGapText } from "../utils/recording/recordingGapText";
 
 import {
@@ -273,7 +274,6 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                   if (gap.positionMs == null) return null;
                   const posSec = gap.positionMs / 1000;
                   const atTail = posSec >= recordingEnd - 1;
-                  const secs = Math.round(gap.missingMs / 1000);
                   const reason = recordingGapText(gap).reason;
                   return (
                     <Tooltip
@@ -281,7 +281,7 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                       title={
                         <div style={{ fontSize: 12 }}>
                           <div>
-                            {gap.estimated ? "约 " : ""}缺失 {secs} 秒
+                            {gap.estimated ? "约 " : ""}{gap.missingMs ? "缺失 " : ""}{gapDurationText(gap.missingMs)}
                           </div>
                           <div style={{ opacity: 0.8 }}>
                             发生于 {new Date(gap.startedAt).toLocaleString()}

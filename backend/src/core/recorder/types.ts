@@ -55,7 +55,6 @@ export interface ActiveSession {
   engine: import("../../recorder/engine.js").RecordingEngine | null;
   /** 本次录制的文件：中断恢复后接着写它，不再新开文件。 */
   filePath: string | null;
-  rotationBasePath?: string;
   /** 已写出的分段数；>0 表示本次拉流要追加写入而不是新建。 */
   segments: number;
   /** 续录时间偏移：本段媒体时间戳接在上一段结尾之后，保证拼接处播放连续。 */

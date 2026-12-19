@@ -818,7 +818,8 @@ export class PreviewController {
         rebaseFromFirstMedia: true,
         appendBaseBytes: 0,
         ...((room.platform === "bilibili" || room.platform === "douyin") && previewSession.input?.format === "flv"
-          ? { joinState: (session.flvJoinState ??= { keyframes: [] }) } : {}),
+          ? { joinState: (session.flvJoinState ??= { keyframes: [],
+            ...(room.platform === "bilibili" ? { audioHistory: [] } : {}) }) } : {}),
         ...(seekWriter
           ? {
               onTag: (info: FlvTagInfo) => pendingTags.push(info),

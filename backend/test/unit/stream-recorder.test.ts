@@ -180,7 +180,6 @@ describe("StreamRecordingEngine (HTTP)", () => {
           flvJoin: {
             sameBroadcast: true, state: { keyframes: [] },
             attempt(event) { if (event.stage === "connected") backupConnected(); },
-            async rotate() { throw new Error("no file should be opened"); },
           },
         })) events.push(event);
         return events;

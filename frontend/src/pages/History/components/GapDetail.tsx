@@ -4,20 +4,21 @@ import { fetchRecordingGaps } from "../../../api/recordings";
 import type { RecordingGap } from "../../../types/recording";
 import type { Platform } from "../../../types/room";
 import { formatRelative } from "../../../utils/format";
-import { recordingGapSummary } from "../../../utils/recording/recordingGapSummary";
+import {
+  gapDurationText,
+  recordingGapSummary,
+} from "../../../utils/recording/recordingGapSummary";
 import { recordingGapText } from "../../../utils/recording/recordingGapText";
 import { recordingGapPosition } from "../../../utils/recording/recordingGapPosition";
-import { GENERIC_GAP_REASON, recordingGapKindText } from "../../../utils/recording/recordingGapKindText";
+import {
+  GENERIC_GAP_REASON,
+  recordingGapKindText,
+} from "../../../utils/recording/recordingGapKindText";
 
 function gapPositionMs(gap: RecordingGap): number | undefined {
   return gap.positionMs != null && Number.isFinite(gap.positionMs)
     ? gap.positionMs
     : undefined;
-}
-
-function gapText(gap: RecordingGap): string {
-  const s = Math.round(gap.missingMs / 1000);
-  return `${s} 秒`;
 }
 
 export default function GapDetail({
@@ -41,10 +42,7 @@ export default function GapDetail({
 }) {
   const [gaps, setGaps] = useState<RecordingGap[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const { missingSeconds, unlistedSeconds } = recordingGapSummary(
-    missingMs,
-    gaps ?? [],
-  );
+  const { unlistedSeconds } = recordingGapSummary(missingMs, gaps ?? []);
 
   const load = async () => {
     if (gaps !== null) return;
@@ -75,7 +73,9 @@ export default function GapDetail({
                   : gaps.length > 0
                     ? `共 ${gaps.length} 次中断，`
                     : ""}
-                {estimated ? "约 " : ""}累计 {missingSeconds} 秒
+                {estimated ? "约 " : ""}
+                {missingMs ? "已确认缺失 " : ""}
+                {gapDurationText(missingMs)}
               </Typography.Text>
               {unlistedSeconds > 0 ? (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -88,7 +88,10 @@ export default function GapDetail({
                 </Typography.Text>
               ) : null}
               {gaps.map((g) => {
-                const { status, reason: reasonRaw } = recordingGapText(g, platform);
+                const { status, reason: reasonRaw } = recordingGapText(
+                  g,
+                  platform,
+                );
                 // 通用空话（未记因）回退 kind 人话：source_stall 等粗归因可辨。
                 const reason =
                   reasonRaw && reasonRaw !== GENERIC_GAP_REASON
@@ -112,13 +115,18 @@ export default function GapDetail({
                     }
                   >
                     <Space size={8} wrap>
-                      <Tag style={{ marginInlineEnd: 0 }}>{gapText(g)}</Tag>
+                      <Tag style={{ marginInlineEnd: 0 }}>
+                        {gapDurationText(g.missingMs)}
+                      </Tag>
                       <Typography.Text style={{ fontSize: 12 }}>
                         {formatRelative(g.endedAt)} {status}
                       </Typography.Text>
                     </Space>
                     <Typography.Text style={{ fontSize: 12 }}>
-                      录像位置：{position != null ? `${g.estimated ? "约 " : ""}${position}` : "无法确定"}
+                      录像位置：
+                      {position != null
+                        ? `${g.estimated ? "约 " : ""}${position}`
+                        : "无法确定"}
                     </Typography.Text>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       {reason}
@@ -141,8 +149,8 @@ export default function GapDetail({
         style={{ fontSize: 12, cursor: "pointer" }}
       >
         {gapCount != null
-          ? `${gapCount} 次中断·共 ${missingSeconds} 秒`
-          : `中途缺失 ${missingSeconds} 秒`}
+          ? `${gapCount} 次中断，${gapDurationText(missingMs)}`
+          : `中途缺失 ${gapDurationText(missingMs)}`}
       </Typography.Text>
     </Popover>
   );

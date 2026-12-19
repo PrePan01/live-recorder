@@ -476,6 +476,7 @@ export class PipelineManager {
             : this.stepDone(convertArt) && convertArt.path
               ? { outPath: convertArt.path, sizeBytes: convertArt.sizeBytes ?? 0 }
               : await convertToMp4(recording.filePath, {
+                  normalizeAudio: metadata.flvAudioChanged === true,
                   ...(signal ? { signal } : {}),
                   onProgress: ({ outTimeMs }) => reportProgress(outTimeMs, metadata.durationMs ?? 0),
                 });

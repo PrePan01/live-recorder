@@ -295,7 +295,7 @@ export class BilibiliAdapter implements PlatformAdapter {
     targetQn: number,
     roomId: number,
     previousHost?: string,
-  ): { url: string; format: StreamUrlResult["format"]; actualQn: number; alternateUrls: string[] } | null {
+  ): { url: string; format: StreamUrlResult["format"]; actualQn: number; alternateUrls: string[]; avc: boolean } | null {
     const streams = data.data?.playurl_info?.playurl?.stream ?? [];
     const ordered = [...streams].sort(
       (a, b) => rankProtocol(a.protocol_name) - rankProtocol(b.protocol_name),
@@ -331,9 +331,11 @@ export class BilibiliAdapter implements PlatformAdapter {
             format: StreamUrlResult["format"];
             actualQn: number;
             alternateUrls: string[];
+            avc: boolean;
           } = {
             url: `${info.host}${codec.base_url}${info.extra ?? ""}`,
             format: isFlv ? "flv" : fmt.format_name === "fmp4" ? "hls-fmp4" : "hls",
+            avc: codec.codec_name === "avc",
             actualQn: granted,
             alternateUrls: isFlv ? eligible.filter(source => source.host !== streamHost(info.host))
               .map(({ info: backup }) => `${backup.host}${codec.base_url}${backup.extra ?? ""}`) : [],
@@ -579,7 +581,23 @@ export class BilibiliAdapter implements PlatformAdapter {
         { retryable: false },
       );
     }
+    const playlists = new Set<string>();
+    if (picked.format === "flv" && picked.avc && picked.actualQn && data.data.live_time) {
+      for (const stream of data.data.playurl_info?.playurl?.stream ?? []) {
+        if (stream.protocol_name !== "http_hls") continue;
+        for (const format of stream.format ?? []) {
+          if (format.format_name !== "ts") continue;
+          for (const codec of format.codec ?? []) {
+            if (codec.current_qn !== picked.actualQn || codec.codec_name !== "avc" || !codec.base_url) continue;
+            for (const info of codec.url_info ?? []) {
+              if (info.host) playlists.add(info.host + codec.base_url + (info.extra ?? ""));
+            }
+          }
+        }
+      }
+    }
     return {
+      ...(playlists.size ? { recoveryPlaylists: [...playlists].slice(0, 2) } : {}),
       url: picked.url,
       format: picked.format,
       actualQuality: qnToQuality(picked.actualQn),

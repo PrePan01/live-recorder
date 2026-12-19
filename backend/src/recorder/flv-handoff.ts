@@ -1,5 +1,6 @@
 import { createHash, type Hash } from "node:crypto";
 import { isFlvSequenceHeader, isFlvVideoKeyframe } from "./flv-tags.js";
+import { sameAudioConfig, sameVideoConfig, videoParameterSets } from "./flv-config.js";
 import { AppError } from "../types/error.js";
 import type { ErrorObject } from "../types/index.js";
 
@@ -24,10 +25,15 @@ export function mediaHost(url: string): string {
 export interface FlvJoinState {
   flags?: number;
   video?: Buffer;
+  parameterSets?: Buffer;
+  avcSets?: Buffer;
   audio?: Buffer;
   keyframes: Array<{ hash: string; timestamp: number }>;
-  videoTail?: { hash: Hash; packets: number; timestamp: number };
+  videoTail?: { hash: Hash; packets: number; timestamp: number; frameMs?: number; maxPts: number };
   audioTimestamp?: number;
+  lastAudio?: Buffer;
+  audioHistory?: Array<{ fingerprint: string; timestamp: number }>;
+  rawVideoMs?: number;
 }
 
 export function flvTagTimestamp(tag: Buffer, offset: number): number {
@@ -39,8 +45,18 @@ function payload(tag: Buffer, offset: number): Buffer {
   return tag.subarray(start, start + tag.readUIntBE(offset + 1, 3));
 }
 
-function keyframeHash(tag: Buffer, offset: number): string {
-  return createHash("sha256").update(payload(tag, offset)).digest("base64");
+export function keyframeHash(tag: Buffer, offset: number, state: FlvJoinState): string {
+  const hash = createHash("sha256");
+  hashVideoPacket(hash, tag, offset, state);
+  return hash.digest("base64");
+}
+
+function compositionTime(tag: Buffer, offset: number): number {
+  const first = tag[offset + 11]!;
+  const enhanced = first & 0x80;
+  if (enhanced && (first & 15) !== 1) return 0;
+  const size = enhanced ? 8 : 5;
+  return tag.readUIntBE(offset + 1, 3) >= size ? tag.readIntBE(offset + 11 + size - 3, 3) : 0;
 }
 
 function isVideoPacket(tag: Buffer, offset: number): boolean {
@@ -51,45 +67,128 @@ function isVideoPacket(tag: Buffer, offset: number): boolean {
     : ((first & 0x0f) === 7 || (first & 0x0f) === 12) && tag[offset + 12] === 1;
 }
 
-function hashVideoPacket(hash: Hash, tag: Buffer, offset: number): void {
-  hash.update(tag.subarray(offset + 1, offset + 4));
-  hash.update(payload(tag, offset));
+// Hash coded picture bytes before modifying the file. CDN packetization can
+// repeat the exact SPS/PPS, change leading SEI or round composition time.
+// Keep the packet boundaries, frame type and every slice in the ordered proof.
+export function hashVideoPacket(hash: Hash, tag: Buffer, offset: number, state: FlvJoinState): void {
+  const data = payload(tag, offset);
+  if (!state.avcSets || data.length < 10 || (data[0]! & 0x8f) !== 7 || data[1] !== 1) {
+    hash.update(tag.subarray(offset + 1, offset + 4));
+    hash.update(data);
+    return;
+  }
+  let start = 5;
+  while (start + 5 <= data.length) {
+    const type = data[start + 4]! & 31;
+    if (type === 7 && (data[0]! >> 4) === 1 &&
+        data.subarray(start, start + state.avcSets.length).equals(state.avcSets)) {
+      start += state.avcSets.length;
+      continue;
+    }
+    // AUD and SEI may appear before or after the parameter sets.
+    if (type !== 6 && type !== 9) break;
+    const size = data.readUInt32BE(start);
+    if (!size || start + 4 + size >= data.length) break;
+    start += 4 + size;
+  }
+  if (start === 5) hash.update(tag.subarray(offset + 1, offset + 4));
+  else {
+    const length = Buffer.allocUnsafe(3);
+    length.writeUIntBE(data.length - start + 5, 0, 3);
+    hash.update(length);
+  }
+  hash.update(data.subarray(0, 2));
+  hash.update(data.subarray(start));
+}
+
+function fingerprint(unit: Buffer): string {
+  return createHash("sha256").update(unit).digest("base64");
+}
+
+/** Distinct video encoders can share a single AAC track. An unambiguous
+ * sequence of three AAC packets can rule out a replayed GOP, but it can
+ * never authorize a video splice between keyframes. */
+function audioOffset(old: FlvJoinState, packets: Buffer[]): number | undefined {
+  const history = old.audioHistory;
+  if (!history || packets.length !== 3) return;
+  const ids = packets.map(t => fingerprint(t.subarray(13, -4)));
+  if (new Set(ids).size < 2) return;
+  let offset: number | undefined;
+  for (let i = 0; i + ids.length <= history.length; i++) {
+    if (history[i]!.fingerprint !== ids[0]) continue;
+    const delta = history[i]!.timestamp - flvTagTimestamp(packets[0]!, 0);
+    if (!ids.every((id, n) => history[i + n]!.fingerprint === id &&
+        Math.abs(history[i + n]!.timestamp - flvTagTimestamp(packets[n]!, 0) - delta) <= 1)) continue;
+    if (offset !== undefined) return;
+    offset = delta;
+  }
+  return offset;
 }
 
 export function rememberFlvTag(state: FlvJoinState, tag: Buffer, offset: number, timestamp: number): void {
   if (isFlvSequenceHeader(tag, offset)) {
     const data = payload(tag, offset);
     if (tag[offset] === 9) {
-      if (!state.video?.equals(data)) {
+      if (!state.video || !sameVideoConfig(state.video, data)) {
         state.keyframes.length = 0;
         delete state.videoTail;
+        const sets = videoParameterSets(data);
+        if (sets && data[0] === 0x17 && (data[9]! & 3) === 3) state.avcSets = sets;
+        else delete state.avcSets;
+        if (state.video) {
+          if (sets) state.parameterSets = sets;
+          else delete state.parameterSets;
+        }
         state.video = Buffer.from(data);
       }
-    } else state.audio = Buffer.from(data);
+    } else {
+      if (state.audio && !sameAudioConfig(state.audio, data)) {
+        delete state.lastAudio;
+        if (state.audioHistory) state.audioHistory.length = 0;
+      }
+      state.audio = Buffer.from(data);
+    }
     return;
   }
-  if (tag[offset] === 8) state.audioTimestamp = timestamp;
+  if (tag[offset] === 8) {
+    state.audioTimestamp = timestamp;
+    // Copy the final AAC access unit only, never retain a whole network chunk.
+    if (state.audioHistory && tag[offset + 12] === 1) {
+      const unit = payload(tag, offset).subarray(2);
+      if (unit.length <= 8192) {
+        if (state.lastAudio?.length !== unit.length) state.lastAudio = Buffer.allocUnsafe(unit.length);
+        unit.copy(state.lastAudio);
+        if (state.audioHistory.length >= 768) state.audioHistory.splice(0, 128);
+        state.audioHistory.push({ fingerprint: fingerprint(unit), timestamp });
+      } else delete state.lastAudio;
+    }
+  }
   if (isFlvVideoKeyframe(tag, offset)) {
-    state.keyframes.push({ hash: keyframeHash(tag, offset), timestamp });
+    state.keyframes.push({ hash: keyframeHash(tag, offset, state), timestamp });
     if (state.keyframes.length > RECENT_KEYFRAMES) state.keyframes.shift();
-    state.videoTail = { hash: createHash("sha256"), packets: 0, timestamp };
+    state.videoTail = { hash: createHash("sha256"), packets: 0, timestamp, maxPts: timestamp };
   }
   if (state.videoTail && isVideoPacket(tag, offset)) {
-    hashVideoPacket(state.videoTail.hash, tag, offset);
+    hashVideoPacket(state.videoTail.hash, tag, offset, state);
+    state.videoTail.maxPts = Math.max(state.videoTail.maxPts, timestamp + compositionTime(tag, offset));
+    const delta = timestamp - state.videoTail.timestamp;
+    if (delta > 0 && delta <= 250) state.videoTail.frameMs = delta;
     state.videoTail.packets++;
     state.videoTail.timestamp = timestamp;
   }
 }
 
 export function compatibleFlv(previous: FlvJoinState, next: FlvJoinState): boolean {
-  return previous.flags === next.flags && Boolean(previous.video && next.video?.equals(previous.video)) &&
-    (previous.audio ? Boolean(next.audio?.equals(previous.audio)) : !next.audio && !(next.flags! & 4));
+  return previous.flags === next.flags && Boolean(previous.video && next.video && sameVideoConfig(previous.video, next.video)) &&
+    (previous.audio ? Boolean(next.audio && sameAudioConfig(previous.audio, next.audio)) : !next.audio && !(next.flags! & 4));
 }
 
 export interface FlvAlignment {
   offsetMs: number;
   videoThroughMs: number;
   audioThroughMs?: number;
+  /** Verified intermediate tags with timestamps already mapped to the recording. */
+  bridge?: Buffer[];
 }
 
 /** Select only decodable data. An inter-frame join requires an exact match of
@@ -98,6 +197,7 @@ export async function inspectFlv(
   body: ReadableStream<Uint8Array>, signal: AbortSignal,
   previous?: { state: FlvJoinState; endTimestampMs: number },
   received?: (bytes: number) => void,
+  collectBoundary = false,
 ) {
   const reader = body.getReader();
   const state: FlvJoinState = { keyframes: [] };
@@ -116,6 +216,8 @@ export async function inspectFlv(
   let alignment: FlvAlignment | undefined;
   let ready = false;
   let sawKeyframe = false;
+  let audioOffsetMs: number | undefined;
+  const boundaryAudio: Buffer[] = [];
   const cancel = () => { void reader.cancel().catch(() => undefined); };
   signal.addEventListener("abort", cancel, { once: true });
 
@@ -134,6 +236,21 @@ export async function inspectFlv(
   function select(tag: Buffer): void {
     if (ready) {
       keep(tag);
+      const old = previous?.state;
+      if (collectBoundary && !alignment && tag[0] === 8 && tag[12] === 1 && old?.audio &&
+          state.audio && sameAudioConfig(old.audio, state.audio)) {
+        boundaryAudio.push(tag);
+        if (boundaryAudio.length === 3 && offsetMs === undefined) {
+          const delta = audioOffset(old, boundaryAudio);
+          if (delta !== undefined) {
+            audioOffsetMs = offsetMs = delta;
+            ready = false;
+            pending = [];
+            pendingBytes = 0;
+            boundaryAudio.length = 0;
+          }
+        }
+      }
       return;
     }
     const keyframe = isFlvVideoKeyframe(tag);
@@ -146,7 +263,7 @@ export async function inspectFlv(
       pendingBytes = 0;
     }
     if (!alignment && keyframe && previous && old && compatibleFlv(old, state)) {
-      const hash = keyframeHash(tag, 0);
+      const hash = keyframeHash(tag, 0, state);
       const matches = old.keyframes.filter(frame => frame.hash === hash);
       if (matches.length === 1) {
         const anchor = matches[0]!;
@@ -174,7 +291,7 @@ export async function inspectFlv(
     }
     if (proof && tail && offsetMs !== undefined) {
       if (isVideoPacket(tag, 0)) {
-        hashVideoPacket(proof.hash, tag, 0);
+        hashVideoPacket(proof.hash, tag, 0, state);
         if (++proof.packets === tail.packets) {
           if (timestamp + offsetMs === tail.timestamp && proof.hash.digest("base64") === tail.hash.copy().digest("base64")) {
             alignment = { offsetMs, videoThroughMs: tail.timestamp,
@@ -203,7 +320,11 @@ export async function inspectFlv(
   }
 
   try {
-    while (!ready) {
+    // A TS bridge needs an audio anchor on the live side as well as its IDR.
+    const needsBoundary = () => collectBoundary && ready && !alignment && state.audio &&
+      pending.length < 12 && pendingBytes < MAX_PREFIX_BYTES / 2 &&
+      boundaryAudio.length < 3;
+    while (!ready || needsBoundary()) {
       signal.throwIfAborted();
       const { value, done } = await reader.read();
       signal.throwIfAborted();
@@ -218,17 +339,22 @@ export async function inspectFlv(
         prefix = prefix.subarray(13);
       }
       let offset = 0;
-      while (!ready && offset + 15 <= prefix.length) {
+      while ((!ready || needsBoundary()) && offset + 15 <= prefix.length) {
         const length = prefix.readUIntBE(offset + 1, 3) + 15;
         if (length > MAX_PREFIX_BYTES) throw probeError("probe_buffer_limit");
         if (offset + length > prefix.length) break;
         const tag = prefix.subarray(offset, offset + length);
+        if (ready && isFlvSequenceHeader(tag)) { collectBoundary = false; break; }
         offset += length;
         if (isFlvSequenceHeader(tag)) {
           const oldConfig = configs.get(tag[0]!);
-          if (configured && oldConfig && !payload(oldConfig, 0).equals(payload(tag, 0))) {
+          const oldData = oldConfig && payload(oldConfig, 0);
+          const newData = payload(tag, 0);
+          const compare = tag[0] === 8 ? sameAudioConfig : sameVideoConfig;
+          if (configured && oldData && !compare(oldData, newData)) {
             proof = alignment = undefined;
-            offsetMs = undefined;
+            offsetMs = audioOffsetMs = undefined;
+            boundaryAudio.length = 0;
             pending = [];
             pendingBytes = 0;
           }
@@ -282,7 +408,10 @@ export async function inspectFlv(
     },
     cancel() { return reader.cancel(); },
   }, { highWaterMark: 0 });
-  return { state, replay, alignment };
+  const keyframe = !alignment && pending.find(packet => isFlvVideoKeyframe(packet));
+  const firstVideo = pending.find(packet => isVideoPacket(packet, 0));
+  const firstAudio = pending.find(packet => packet[0] === 8 && packet[12] === 1);
+  return { state, replay, alignment, audioOffsetMs, firstVideo, firstAudio, firstCompositionMs: keyframe ? compositionTime(keyframe, 0) : 0 };
 }
 
 function probeError(trigger: "probe_buffer_limit" | "no_join_point" | "no_keyframe"): AppError {
