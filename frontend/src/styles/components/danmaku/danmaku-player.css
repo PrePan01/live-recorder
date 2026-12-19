@@ -40,36 +40,14 @@
   border: 0;
 }
 
-.lr-danmaku-player-modal .lr-recording-track__toolbar {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  min-width: 0;
-}
-
-.lr-danmaku-player__section-title {
-  font-size: 13px;
-  font-weight: 700;
-}
-
 .lr-danmaku-player-modal .lr-recording-track__canvas {
   --lr-recording-track-rail-top: 41px;
   --lr-recording-track-rail-height: 12px;
 }
 
-.lr-danmaku-player-modal .lr-recording-track__summary {
-  padding-top: 4px;
-}
-
 .lr-danmaku-player-modal .lr-recording-track__toggle.ant-btn {
   width: 24px;
   min-width: 24px;
-}
-
-.lr-danmaku-player-modal .lr-recording-track__preview-legend {
-  margin-left: 0;
 }
 
 .lr-danmaku-player-modal .lr-danmaku-settings {

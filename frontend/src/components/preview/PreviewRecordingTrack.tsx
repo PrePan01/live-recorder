@@ -10,7 +10,6 @@ import { useMarkerRangeEditor } from "../../hooks/useMarkerRangeEditor";
 import { useSegmentMarking } from "../../hooks/useSegmentMarking";
 import { useSegmentExport } from "../../hooks/useSegmentExport";
 import type { useRecordingMediaPosition } from "../../hooks/useRecordingMediaPosition";
-import { SegmentExportActions } from "../SegmentExportActions";
 import { SegmentMarkActions } from "../SegmentMarkActions";
 
 import { usePreviewDanmaku } from "./usePreviewDanmaku.ts";
@@ -170,19 +169,15 @@ export function PreviewRecordingTrack({
                 trackClosing || marking.saving || marking.start != null
               }
               onSelectionChange={setSelectingRange}
+              segmentExport={exports}
+              segmentExportDisabled={trackClosing || editingRange}
               segmentActions={
                 !editingRange ? (
                   <SegmentMarkActions
                     marking={marking}
-                    current={media.current}
                     disabled={segmentDisabled}
                     shortcut={previewBinding(shortcutOverrides, "markSegment")}
-                  >
-                    <SegmentExportActions
-                      exports={exports}
-                      disabled={trackClosing || editingRange}
-                    />
-                  </SegmentMarkActions>
+                  />
                 ) : null
               }
               temporarySegment={

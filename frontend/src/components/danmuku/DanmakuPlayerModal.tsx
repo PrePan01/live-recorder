@@ -18,7 +18,6 @@ import {
 } from "../../hooks/useRecordingMarkers";
 import { useSegmentExport } from "../../hooks/useSegmentExport";
 import { useVideoScreenshot } from "../../hooks/useVideoScreenshot";
-import { SegmentExportActions } from "../SegmentExportActions";
 import { SegmentMarkActions } from "../SegmentMarkActions";
 import { VideoScreenshotButton } from "../VideoScreenshotButton";
 import { fetchDanmakuWindow } from "../../api/danmakuWindow";
@@ -420,10 +419,11 @@ export function DanmakuPlayerModal({
             marking.start != null
           }
           onSelectionChange={setSelectingRange}
+          segmentExport={exports}
+          segmentExportDisabled={failed || duration <= 0 || editingRange}
           segmentActions={
             <SegmentMarkActions
               marking={marking}
-              current={current}
               disabled={
                 failed ||
                 positionUnavailable ||
@@ -431,12 +431,7 @@ export function DanmakuPlayerModal({
                 editingRange ||
                 selectingRange
               }
-            >
-              <SegmentExportActions
-                exports={exports}
-                disabled={failed || duration <= 0 || editingRange}
-              />
-            </SegmentMarkActions>
+            />
           }
           temporarySegment={
             marking.start != null
@@ -474,19 +469,15 @@ export function DanmakuPlayerModal({
           seekDisabled={seekDisabled}
           externalPlayheadKeyboard
           toolbar={
-            <>
-              <span className="lr-danmaku-player__section-title">播放进度</span>
-              <div className="lr-danmaku-player__rate">
-                <span>播放倍速</span>
-                <Select
-                  size="small"
-                  aria-label="播放倍速"
-                  value={rate}
-                  options={PLAYBACK_RATES}
-                  onChange={changeRate}
-                />
-              </div>
-            </>
+            <div className="lr-danmaku-player__rate" title="播放倍速">
+              <Select
+                size="small"
+                aria-label="播放倍速"
+                value={rate}
+                options={PLAYBACK_RATES}
+                onChange={changeRate}
+              />
+            </div>
           }
           onSeekCommit={(target) => {
             if (typeof target === "number") seek(target);
