@@ -118,7 +118,7 @@ export default function RoomPolicyFields({
         : String(value[key]);
   const booleanField = (
     key:
-      "enabled" | "autoRecord" | "danmakuEnabled" | "liveNotificationEnabled",
+      "enabled" | "autoRecord" | "danmakuEnabled" | "liveNotificationEnabled" | "uploadEnabled",
     label: string,
     inherited?: boolean,
     suffix?: ReactNode,
@@ -239,6 +239,8 @@ export default function RoomPolicyFields({
             )}
           </div>
         </Tooltip>
+        {settings?.autoUpload === true &&
+          booleanField("uploadEnabled", "自动上传", true)}
       </div>
     </section>
   );

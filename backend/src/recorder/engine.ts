@@ -2,7 +2,7 @@ import type { ErrorObject } from "../types/index.js";
 import type { StreamUrlResult } from "../platform/adapter.js";
 import type { FlvJoinState } from "./flv-handoff.js";
 
-export type StreamInput = Pick<StreamUrlResult, "url" | "format" | "youtube" | "headers" | "streamSessionId" | "alternateUrls">;
+export type StreamInput = Pick<StreamUrlResult, "url" | "format" | "youtube" | "headers" | "streamSessionId" | "alternateUrls" | "recoveryPlaylists">;
 
 /**
  * 续录选项：中断恢复后接着写同一个文件，而不是另开一个文件。
@@ -23,7 +23,10 @@ export interface RecordingResumeOptions {
     sameUrlWithoutId?: string;
     /** All candidates in this invocation have already been issued for this broadcast. */
     fast?: boolean;
-    rotate(): Promise<{ filePath: string; recordingId: string }>;
+    bilibili?: boolean;
+    elapsedMs?(): number;
+    /** Retry the prior CDN alongside its alternate only after a dropped socket. */
+    retryUrl?: string;
     attempt(event: FlvSourceAttempt): void;
   };
 }
@@ -38,7 +41,16 @@ export interface FlvSourceAttempt {
   willTryNext?: boolean;
 }
 
+export interface MediaRecovery {
+  method: "overlap" | "hls" | "source_clock" | "audio_clock" | "unverified";
+  missingMs: number | null;
+  restoredFrames?: number;
+  early?: boolean;
+}
+
 export type RecordingEvent =
+  | { type: "media_recovery"; recovery: MediaRecovery }
+  | { type: "flv_audio_changed" }
   | { type: "media_info"; source: { width: number; height: number; videoCodec: string; audioCodec: string } }
   | { type: "file_created"; filePath: string }
   | { type: "data"; chunk: Buffer; previewForwarded?: boolean; mediaTimestampMs?: number; receivedAt?: number }

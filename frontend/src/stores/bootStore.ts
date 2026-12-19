@@ -275,17 +275,9 @@ export function subscribeBridgeEvents(openDiagnostics?: () => void) {
   );
   disposers.push(
     bridge.onTray((action) => {
-      if (action === 'restart') void restart();
-      if (action === 'diagnostics') openDiagnostics?.();
-      if (action === 'quit') {
-        const active = useServiceStore.getState().status?.activeRecordings ?? 0;
-        const message =
-          active > 0
-            ? `当前有 ${active} 个录制任务进行中，退出将停止服务并中断录制，确定退出吗？`
-            : '确定退出应用吗？退出将停止本地服务。';
-        // eslint-disable-next-line no-alert
-        if (window.confirm(message)) void bridge.quit();
-      }
+      if (action === 'diagnostics') return openDiagnostics?.();
+      if (action === 'restart' && !EndpointResolver.instanceId) return void restart();
+      window.dispatchEvent(new CustomEvent('lr:exit-request', { detail: action }));
     }),
   );
 

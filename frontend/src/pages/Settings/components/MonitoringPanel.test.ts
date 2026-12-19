@@ -23,6 +23,11 @@ vi.mock("../model/SettingsContext", () => ({
 
 it("wraps the existing interval table after five columns and preserves its controls", () => {
   const markup = renderToStaticMarkup(createElement(MonitoringPanel));
+  const help = markup.indexOf('class="lr-settings-row__help"');
+  const table = markup.indexOf('class="lr-monitoring-table-container"');
+  expect(help).toBeGreaterThanOrEqual(0);
+  expect(table).toBeGreaterThan(help);
+  expect(markup.slice(table)).not.toContain("lr-settings-row__help");
   expect(markup).toContain('class="lr-monitoring-table"');
   const groups = markup.match(/<tbody>.*?<\/tbody>/g) ?? [];
   expect(groups.map((group) => group.match(/<td /g)?.length)).toEqual([5, 2]);

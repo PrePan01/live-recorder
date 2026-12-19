@@ -877,8 +877,9 @@ fn install_platform(app: &AppHandle, path: &Path) -> Result<(), String> {
     // 打包进安装目录的 node.exe 仍在运行时安装目录被占用，覆盖会失败；
     // 同时安装就意味着录制结束，所以先把服务停干净（与「退出应用」同一套收尾逻辑）。
     let state = app.state::<crate::ShellState>();
-    let was_running = state.backend.stop()
-        .map_err(|error| format!("后端未能停止，已取消更新：{error}"))?;
+    let was_running = state.backend.stop_for_update()
+        .map_err(|error| format!("后端未能停止，已取消更新：{error}"))?
+        .ok_or("仍有录制、处理或上传任务，请完成后重试更新")?;
     if let Err(error) = std::process::Command::new(path)
         .args(["/P", "/UPDATE", "/R", "/ARGS"])
         .spawn()

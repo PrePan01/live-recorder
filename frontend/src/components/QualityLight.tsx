@@ -101,9 +101,7 @@ export function QualityLight({
         aria-label={`录制健康：${label}`}
       >
         <i style={{ background: STATE_COLOR[state] }} aria-hidden="true" />
-        {!compact && (state === "degraded" || state === "empty") ? (
-          <span>{label}</span>
-        ) : null}
+        {!compact && <span>{label}</span>}
         {!compact && health?.qualityFallback ? (
           <span className="lr-quality-light__fallback">清晰度降低</span>
         ) : null}

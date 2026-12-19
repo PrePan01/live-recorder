@@ -6,12 +6,15 @@ import { stat, mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { BufferedRecordingWriter, type BufferedWriterOptions, recoverRecordingBuffer } from "./buffered-writer.js";
+import { EarlyProbe, measureJoin, selectFlv, type Candidate } from "./flv-recovery.js";
+import { repairHls } from "./hls-repair.js";
 import { StreamHealth, STREAM_IDLE_MS, MEDIA_IDLE_MS } from "./stream-health.js";
 import { trackFfmpeg } from "./ffmpeg-registry.js";
 import { resolveBin } from "../utils/ffmpeg.js";
+import { sameAudioConfig, sameVideoFraming, withParameterSets } from "./flv-config.js";
 import { FlvAssembler } from "./flv-assembler.js";
 import { isFlvSequenceHeader, isFlvVideoKeyframe } from "./flv-tags.js";
-import { canTryAlternate, compatibleFlv, flvTagTimestamp, inspectFlv, rememberFlvTag, type FlvAlignment, type FlvJoinState } from "./flv-handoff.js";
+import { canTryAlternate, flvTagTimestamp, inspectFlv, rememberFlvTag, type FlvAlignment, type FlvJoinState } from "./flv-handoff.js";
 import { AppError } from "../types/error.js";
 import type { ErrorObject } from "../types/index.js";
 import { SeekIndexWriter, endSeekWriter, removeSeekIndexSidecar } from "../storage/seek-index.js";
@@ -167,9 +170,26 @@ export class FlvTimestampNormalizer {
 
   push(chunk: Buffer): Buffer[] {
     const parts = this.assembler.push(chunk);
+    const bridge = this.options.alignment?.bridge;
+    if (bridge?.length && !this.headerEmitted && parts.length) {
+      // The replay starts with an FLV header. Emit the independently verified
+      // patch before its first live packet, through the same writer and index.
+      delete this.options.alignment!.bridge;
+      this.headerEmitted = true;
+      parts.shift();
+      for (const tag of bridge) {
+        const stamp = flvTagTimestamp(tag, 0);
+        const type = tag[0]!;
+        if (this.options.joinState) rememberFlvTag(this.options.joinState, tag, 0, stamp);
+        this.notifyTag(type, tag, stamp);
+        this.emittedBytes += tag.length;
+        this.lastByTrack.set(type, stamp);
+        this.maxTs = Math.max(this.maxTs, stamp);
+      }
+    }
     // 就地保留通过续录和关键帧筛选的标签，写指针不会超过读指针。
     let written = 0;
-    for (const tag of parts) {
+    for (let tag of parts) {
       if (!this.headerEmitted) {
         this.headerEmitted = true;
         if (this.options.joinState) this.options.joinState.flags = tag[4]! & 5;
@@ -201,15 +221,22 @@ export class FlvTimestampNormalizer {
         }
       }
       if (tagType === 8 || tagType === 9) {
+        if (this.options.joinState && tagType === 9 && !isFlvSequenceHeader(tag) && tag[12] === 1)
+          this.options.joinState.rawVideoMs = flvTagTimestamp(tag, 0);
         const timestamp = this.mediaTag(tagType, tag);
-        if (this.options.joinState) rememberFlvTag(this.options.joinState, tag, 0, timestamp);
+        const state = this.options.joinState;
+        if (state) {
+          // Hash the original packet for future overlap checks, then index the bytes actually written.
+          rememberFlvTag(state, tag, 0, timestamp);
+          if (state.parameterSets && isFlvVideoKeyframe(tag)) tag = withParameterSets(tag, state.parameterSets);
+        }
         this.notifyTag(tagType, tag, timestamp);
       }
       parts[written++] = tag;
       this.emittedBytes += tag.length;
     }
     if (written < parts.length) parts.length = written;
-    return parts;
+    return bridge?.length && this.headerEmitted ? bridge.concat(parts) : parts;
   }
 
   /** push 已交付所有完整标签，收尾只需丢弃未完成的分片。 */
@@ -304,6 +331,14 @@ export class StreamRecordingEngine implements RecordingEngine {
     }
     const parent = this.controller!.signal;
     const urls = [...new Set([input.url, ...(input.alternateUrls ?? [])])].slice(0, 3);
+    if (join.bilibili) join.state.audioHistory ??= [];
+    if (join.bilibili && resume.append && join.sameBroadcast && join.state.videoTail) {
+      const candidates = join.retryUrl ? [...new Set([urls[0]!, join.retryUrl, ...urls])] : urls;
+      join.attempt({ url: input.url, remaining: [], stage: "connecting", elapsedMs: 0 });
+      const selected = await this.selectBili(input, resume, candidates, parent);
+      yield* this.recordBili(input, outputPath, resume, selected, candidates);
+      return;
+    }
     let deadline = join.fast ? performance.now() + 6_000 : undefined;
     for (const [index, url] of urls.entries()) {
       const started = performance.now();
@@ -338,24 +373,40 @@ export class StreamRecordingEngine implements RecordingEngine {
         }
         clearTimeout(timer);
         parent.throwIfAborted();
-        let target = outputPath;
-        let options = resume;
-        let alignment: FlvAlignment | undefined;
-        if (append && inspected) {
-          if (sameBroadcast && compatibleFlv(join.state, inspected.state)) {
-            alignment = inspected.alignment;
-            if (!alignment) this.lastTimestampMs += 1;
-          } else {
-            const rotated = await join.rotate();
-            target = rotated.filePath;
-            options = { ...resume, recordingId: rotated.recordingId, append: false, timestampOffsetMs: 0 };
-            this.lastTimestampMs = 0;
+        // 只有同场、配置一致且逐帧验证通过时，inspectFlv 才允许从 GOP 内接上。
+        // 其他情况从新的序列头和关键帧开始，沿用原文件、索引和时间线。
+        const alignment = inspected?.alignment;
+        if (append && inspected && join.bilibili) {
+          yield { type: "media_recovery", recovery: sameBroadcast
+            ? measureJoin(join.state, inspected, join.elapsedMs?.() ?? 0)
+            : { method: "unverified", missingMs: null } };
+        }
+        if (append && inspected && !alignment) {
+          const old = join.state;
+          const next = inspected.state;
+          if (old.video && next.video && !sameVideoFraming(old.video, next.video)) {
+            throw new AppError("NETWORK_UNAVAILABLE", "直播线路视频编码类型变化，正在重试其他线路", {
+              retryable: true, details: { trigger: "incompatible_video_codec" },
+            });
           }
+          if (old.audio && next.audio && !sameAudioConfig(old.audio, next.audio)) yield { type: "flv_audio_changed" };
+          // Without a shared clock the new keyframe must also clear the last frame's duration.
+          const tail = old.videoTail;
+          // B frames may leave a presentation timestamp beyond the final DTS.
+          const nextFrame = tail
+            ? Math.max(tail.timestamp, tail.maxPts - inspected.firstCompositionMs) + (tail.frameMs ?? 1)
+            : 0;
+          this.lastTimestampMs = Math.max(this.lastTimestampMs + 1, nextFrame);
         }
         admitted = true;
-        yield* this.runFlv(body, target, options, undefined, inspected !== undefined, alignment);
+        if (join.bilibili && input.streamSessionId && remaining.length && !append) {
+          yield* this.recordBili(input, outputPath, resume, { url, body, probed: !!inspected }, [url, ...remaining]);
+        } else {
+          yield* this.runFlv(body, outputPath, resume, undefined, inspected !== undefined, alignment);
+        }
         return;
       } catch (error) {
+        if (admitted && join.bilibili) throw error;
         const cause = this.toErrorObject(request.signal.reason instanceof AppError ? request.signal.reason : error);
         const willTryNext = !admitted && !parent.aborted && remaining.length > 0 && canTryAlternate(cause);
         join.attempt({ url, remaining, stage: "failed", elapsedMs: Math.round(performance.now() - started), error: cause, willTryNext });
@@ -367,6 +418,71 @@ export class StreamRecordingEngine implements RecordingEngine {
         parent.removeEventListener("abort", abort);
         request.abort();
         if (body && !body.locked) await body.cancel().catch(() => undefined);
+      }
+    }
+  }
+
+  private selectBili(input: StreamInput, resume: RecordingResumeOptions, urls: string[], signal: AbortSignal) {
+    const timeout = Math.min(6000, this.stallTimeoutMs);
+    return selectFlv(urls, resume.flvJoin!.state, signal,
+      (url, request) => this.fetchResponse(url, input.headers, "直播恢复", request, timeout),
+      timeout, Boolean(input.recoveryPlaylists?.length), this.downloadObserver);
+  }
+
+  private async *recordBili(input: StreamInput, path: string, resume: RecordingResumeOptions,
+    first: Candidate | { url: string; body: ReadableStream<Uint8Array>; probed: boolean },
+    urls: string[]): AsyncIterable<RecordingEvent> {
+    const parent = this.controller!.signal;
+    const join = resume.flvJoin!;
+    let current = first;
+    let early = false;
+    while (true) {
+      const source = current;
+      const remaining = urls.filter(url => url !== source.url);
+      const abort = () => { if ("probe" in source) source.close(); };
+      parent.addEventListener("abort", abort, { once: true });
+      const watch = remaining.length ? new EarlyProbe(signal =>
+        this.selectBili(input, resume, remaining.slice(0, 1), AbortSignal.any([parent, signal]))) : undefined;
+      let transferred = false;
+      try {
+        parent.throwIfAborted();
+        if ("probe" in source) {
+          const probe = source.probe;
+          const old = join.state;
+          join.attempt({ url: source.url, remaining: [], stage: "connected", elapsedMs: 0, httpStatus: 200 });
+          let recovery = measureJoin(old, probe, join.elapsedMs?.() ?? 0);
+          if (!probe.alignment && probe.audioOffsetMs === undefined && recovery.missingMs !== 0) {
+            const patch = await repairHls(input, old, probe, this.fetcher, parent);
+            parent.throwIfAborted();
+            if (patch && "missingMs" in patch) {
+              recovery = { method: "audio_clock", missingMs: patch.missingMs };
+            } else if (patch) {
+              probe.alignment = patch.alignment;
+              recovery = { method: "hls", missingMs: 0, restoredFrames: patch.frames };
+            }
+          }
+          if (!probe.alignment) {
+            if (old.audio && probe.state.audio && !sameAudioConfig(old.audio, probe.state.audio))
+              yield { type: "flv_audio_changed" };
+            if (old.audioHistory) old.audioHistory.length = 0;
+            const tail = old.videoTail!;
+            this.lastTimestampMs = Math.max(this.lastTimestampMs + 1,
+              Math.max(tail.timestamp, tail.maxPts - probe.firstCompositionMs) + (tail.frameMs ?? 1));
+          }
+          console.log(`[recording-join] method=${recovery.method} early=${early} missingMs=${recovery.missingMs ?? "unknown"} restoredFrames=${recovery.restoredFrames ?? 0}`);
+          yield { type: "media_recovery", recovery: { ...recovery, early } };
+          yield* this.runFlv(probe.replay, path, { ...resume, append: true }, undefined, true, probe.alignment, watch);
+        } else {
+          yield* this.runFlv(source.body, path, resume, undefined, source.probed, undefined, watch);
+        }
+        if (!watch?.ready || this.stopped) return;
+        current = watch.ready;
+        early = transferred = true;
+      } finally {
+        watch?.progress();
+        if (!transferred) watch?.ready?.close();
+        parent.removeEventListener("abort", abort);
+        abort();
       }
     }
   }
@@ -435,6 +551,7 @@ export class StreamRecordingEngine implements RecordingEngine {
     checkEnd?: (hasMedia: boolean) => Promise<void>,
     probed = false,
     alignment?: FlvAlignment,
+    early?: EarlyProbe,
   ): AsyncIterable<RecordingEvent> {
     // 续录：追加写入已有文件；文件里已有 FLV 头时不再重复写入（首段 0 字节时仍需补头）。
     const append = Boolean(resume?.append);
@@ -485,16 +602,17 @@ export class StreamRecordingEngine implements RecordingEngine {
     const health = new StreamHealth(this.stallTimeoutMs, this.stallTimeoutMs === STREAM_IDLE_MS ? MEDIA_IDLE_MS : this.stallTimeoutMs, () => {
       void reader.cancel().catch(() => undefined);
       this.controller?.abort();
-    });
+    }, early ? () => early.stalled(() => { void reader.cancel().catch(() => {}); }) : undefined);
     // The first body read needs the same deadline as every subsequent read.
     health.received(false);
     try {
       if (outputPath) yield { type: "file_created", filePath: outputPath };
       while (!this.stopped) {
+        early?.begin();
         health.begin();
         let result: ReadableStreamReadResult<Uint8Array>;
         try { result = await reader.read(); } catch (error) { health.check(); throw error; }
-        finally { health.pause(); }
+        finally { health.pause(); early?.pause(); }
         health.check();
         const { done, value } = result;
         if (done) break;
@@ -513,6 +631,7 @@ export class StreamRecordingEngine implements RecordingEngine {
           const recordingOffsetMs = fileOffset == null || previewOffset == null ? null : fileOffset - previewOffset;
           for (const part of previewParts) yield { type: "preview_data", chunk: part, recordingOffsetMs };
         }
+        if (normalizer.lastTimestampMs > previousTs) early?.progress();
         health.received(normalizer.lastTimestampMs > previousTs, Boolean(outputPath || this.recordingActive) && normalizer.hasMedia);
         const normalized = Buffer.concat(parts);
         const tags = pendingTags.splice(0);
@@ -531,6 +650,7 @@ export class StreamRecordingEngine implements RecordingEngine {
       }
     } finally {
       health.pause();
+      early?.progress();
       await reader.cancel().catch(() => undefined);
       // 收尾仅保留完整标签，残缺标签不写入文件。
       const previewRest = previewNormalizer?.remaining();
@@ -555,6 +675,7 @@ export class StreamRecordingEngine implements RecordingEngine {
         `[recording ${new Date().toISOString()}] capture-end file=${outputPath ?? "preview-upstream"} ${this.stopped ? "stop-requested" : "source-exhausted"}`,
       );
     }
+    if (early?.ready) return;
     if (!this.stopped && checkEnd) await checkEnd(normalizer.hasMedia);
     if (this.stopped) return;
     yield {

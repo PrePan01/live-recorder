@@ -11,6 +11,7 @@ export class ClipQueueManager {
     string,
     { abort: AbortController; job: Promise<void> }
   >();
+  get busy() { return this.active.size > 0 || !!this.wakeTimer || !!this.repo.nextQueued(); }
   private stopping = false;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   constructor(private readonly services: Services) {}

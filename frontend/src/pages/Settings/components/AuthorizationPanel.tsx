@@ -18,7 +18,7 @@ export function AuthorizationPanel() {
           title: "清除平台授权？",
           content: "清除后需要重新登录",
           onOk: () => {
-            model.change(`${platform}-cookie`, "");
+            model.clearPlatformCookie(platform);
           },
         })
       }
@@ -68,20 +68,9 @@ export function AuthorizationPanel() {
               {config.label} Cookie
             </label>
             <div className="lr-authorization-credential-editor">
-              <SettingControl
-                id={config.anchor}
-                manualGroup={`${config.anchor}-manual`}
-              />
-
-              <Button
-                onClick={() =>
-                  model.submit(`${config.anchor}-manual`, [config.anchor])
-                }
-              >
-                保存
-              </Button>
+              <SettingControl id={config.anchor} />
             </div>
-            <SaveStatus id={`${config.anchor}-manual`} />
+            <SaveStatus id={config.anchor} />
           </div>
         </details>
       )}

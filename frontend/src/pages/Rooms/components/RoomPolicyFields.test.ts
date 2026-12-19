@@ -47,6 +47,31 @@ describe("room live reminder", () => {
   );
 });
 
+describe("room auto upload", () => {
+  const markup = (autoUpload?: boolean, uploadEnabled?: boolean | null, batch = false) =>
+    renderToStaticMarkup(
+      createElement(RoomPolicyFields, {
+        value: { uploadEnabled },
+        settings: { autoUpload } as Settings,
+        presentation: batch ? "form" : "console",
+        hideEnabled: !batch,
+        batch,
+        onChange: () => {},
+      }),
+    );
+
+  it.each([false, true])("requires the global switch even for legacy opt-ins (batch=%s)", (batch) => {
+    expect(markup(undefined, true, batch)).not.toContain("自动上传");
+    expect(markup(false, true, batch)).not.toContain("自动上传");
+    expect(markup(true, undefined, batch)).toMatch(/aria-label="开播提醒".*aria-label="自动上传"/);
+  });
+  it.each([undefined, null, true, false])("defaults to on unless explicitly disabled (%s)", (value) => {
+    expect(markup(true, value)).toMatch(
+      new RegExp('aria-label="自动上传"[^>]*aria-checked="' + String(value !== false) + '"'),
+    );
+  });
+});
+
 describe("effective policy updates", () => {
   it("updates inherited switches and values when a refreshed room arrives", () => {
     const settings = {

@@ -435,7 +435,8 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
   },
   patchRecordingUpload(recordingId, upload) {
     scheduleGroupedHistoryRefresh();
-    const apply = (item: Recording) => ({ ...item, upload });
+    const apply = (item: Recording) => item.upload?.updatedAt && upload?.updatedAt &&
+      Date.parse(item.upload.updatedAt) > Date.parse(upload.updatedAt) ? item : { ...item, upload };
     patchCachedRecording(recordingId, apply);
     set((s) => ({ items: patchRecordingRows(s.items, recordingId, apply) }));
   },

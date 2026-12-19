@@ -1,24 +1,13 @@
 import { useEffect, useState } from "react";
-import {
-  App,
-  Button,
-  Popconfirm,
-  Progress,
-  Space,
-  Tag,
-  Typography,
-} from "antd";
-import {
-  fetchUploads,
-  cancelUpload,
-  uploadRecording,
-} from "../../../api/openlist";
+import { App, Button, Progress, Space, Tag, Tooltip, Typography } from "antd";
+import { fetchUploads, uploadRecording } from "../../../api/openlist";
 import type { UploadJob } from "../../../api/openlist";
 import { describeError } from "../../../utils/error/errorMap";
 import { ApiError } from "../../../types/error";
 import { formatRelative } from "../../../utils/format";
 import { useShallow } from "zustand/react/shallow";
-import { retryUploadAndSync, useUploadStore } from "../../../stores/uploadStore";
+import { useServiceStore } from "../../../stores/serviceStore";
+import { useUploadStore } from "../../../stores/uploadStore";
 import {
   describeUploadError,
   classifyUploadError,
@@ -28,9 +17,15 @@ import {
   uploadPhaseLabel,
   uploadPhaseText,
 } from "../../../utils/upload/uploadProgress";
+import { UploadActions } from "../../../components/UploadActions";
+import {
+  transferView,
+  redactUploadError,
+} from "../../../utils/upload/transfer";
 import { bridge } from "../../../stores/bootStore";
 
 const STATUS_COLOR: Record<string, string> = {
+  unconfirmed: "orange",
   queued: "default",
   running: "processing",
   ok: "green",
@@ -39,6 +34,7 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 const STATUS_TEXT: Record<UploadJob["status"], string> = {
+  unconfirmed: "待确认",
   queued: "等待上传",
   running: "上传中",
   ok: "已上传",
@@ -48,61 +44,54 @@ const STATUS_TEXT: Record<UploadJob["status"], string> = {
 
 export default function UploadStatus({ recordingId }: { recordingId: string }) {
   const { message } = App.useApp();
-  const [jobs, setJobs] = useState<UploadJob[]>([]);
   const [loading, setLoading] = useState(false);
-  const liveJobs = useUploadStore(
+  const jobs = useUploadStore(
     useShallow((s) => s.jobs.filter((j) => j.recordingId === recordingId)),
   );
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const all = await fetchUploads(50);
-      const mine = all.filter((u) => u.recordingId === recordingId);
-      setJobs(mine);
-      // 逐条合并进全局，不再整表覆写：覆写会让同屏其他行的任务瞬间丢失
-      const store = useUploadStore.getState();
-      mine.forEach((j) => store.upsert(j));
-    } catch (e) {
-      message.error(
-        e instanceof ApiError
-          ? describeError(e.code, e.message)
-          : "上传列表加载失败",
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void load();
-  }, [recordingId]);
-
-  useEffect(() => {
-    if (liveJobs.length > 0) {
-      // 内容一致时返回旧引用，不触发重渲染，避免同步回写引发更新循环
-      setJobs((prev) =>
-        prev.length === liveJobs.length &&
-        prev.every((p, i) => p === liveJobs[i])
-          ? prev
-          : liveJobs,
-      );
-    }
-  }, [liveJobs]);
+    let disposed = false;
+    const refresh = () =>
+      void fetchUploads(1, recordingId)
+        .then((list) => {
+          if (!disposed)
+            list.forEach((job) => useUploadStore.getState().upsert(job));
+        })
+        .catch(() => {
+          if (!disposed) message.error("上传列表加载失败");
+        });
+    refresh();
+    const visible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", visible);
+    const off = useServiceStore.subscribe((current, previous) => {
+      if (current.sseConnected && !previous.sseConnected) refresh();
+    });
+    return () => {
+      document.removeEventListener("visibilitychange", visible);
+      off();
+      disposed = true;
+    };
+  }, [recordingId, message]);
 
   // 99%（云端收尾）阶段实时刷新等待时长，避免进度停在 99 看起来卡死（PrePan：上传卡 99 无状态）。
   const [, setTick] = useState(0);
   useEffect(() => {
-    if (loading || jobs.length === 0) return;
+    if (
+      loading ||
+      !jobs.some((j) => j.status === "running" || j.status === "queued")
+    )
+      return;
     const timer = setInterval(() => {
       // 仅在有在役任务且前台时滴答（进度文案无人看时不必每秒重渲）。
       if (document.visibilityState !== "visible") return;
       setTick((t) => t + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [loading, jobs.length]);
+  }, [loading, jobs]);
 
-  if (!loading && jobs.length === 0) {
+  if (jobs.length === 0) {
     return (
       <Space orientation="vertical" size={8} className="pipeline-upload-empty">
         <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
@@ -112,11 +101,13 @@ export default function UploadStatus({ recordingId }: { recordingId: string }) {
           size="small"
           type="primary"
           className="pipeline-upload-action"
-          onClick={() =>
-            uploadRecording(recordingId)
-              .then(() => {
+          loading={loading}
+          onClick={() => {
+            setLoading(true);
+            void uploadRecording(recordingId)
+              .then((job) => {
                 message.success("已触发上传");
-                void load();
+                useUploadStore.getState().upsert(job);
               })
               .catch((e) =>
                 message.error(
@@ -125,7 +116,8 @@ export default function UploadStatus({ recordingId }: { recordingId: string }) {
                     : "上传失败",
                 ),
               )
-          }
+              .finally(() => setLoading(false));
+          }}
         >
           手动上传
         </Button>
@@ -135,94 +127,96 @@ export default function UploadStatus({ recordingId }: { recordingId: string }) {
 
   return (
     <Space orientation="vertical" className="pipeline-upload-list" size={10}>
-      {jobs.map((j) => (
-        <div key={j.id} className={`pipeline-upload-job pipeline-upload-${j.status}`}>
-          <Space size={8} wrap className="pipeline-upload-topline">
-            <Tag color={STATUS_COLOR[j.status]}>{STATUS_TEXT[j.status]}</Tag>
-            {j.status === "running" ? (
-              <Progress
-                percent={j.progress}
-                size="small"
-                style={{ width: 140 }}
-              />
-            ) : null}
-            {j.status === "running" ? (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {uploadPhaseLabel(phaseOfUpload(j.progress), j.progress)} ·{" "}
-                {uploadPhaseText(phaseOfUpload(j.progress), j.progress, j.updatedAt)}
-              </Typography.Text>
-            ) : null}
-            {j.status === "ok" && j.remotePath ? (
-              <Typography.Link
-                href={j.remotePath}
-                target="_blank"
-                rel="noopener noreferrer"
-                ellipsis
-                onClick={(e) => {
-                  // Tauri webview 内 <a target=_blank> 不会打开外部浏览器，改由原生 shell 打开。
-                  e.preventDefault();
-                  const url = j.remotePath;
-                  if (!url) return;
-                  void bridge.openPath(url).catch(() => {
-                    window.open(url, "_blank", "noopener,noreferrer");
-                  });
-                }}
-              >
-                {j.remotePath}
-              </Typography.Link>
-            ) : null}
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {formatRelative(j.updatedAt)}
-            </Typography.Text>
-            {j.status === "failed" ? (
-              <Space size={4}>
-                <Button
+      {jobs.map((j) => {
+        const view = j.transfer ? transferView(j.transfer) : null;
+        const error = redactUploadError(j.error ?? "");
+        return (
+          <div
+            key={j.id}
+            className={`pipeline-upload-job pipeline-upload-${j.status}`}
+          >
+            <div className="pipeline-upload-topline">
+              <Tag color={STATUS_COLOR[j.status]}>
+                {view?.label ?? STATUS_TEXT[j.status]}
+              </Tag>
+              {j.status === "running" &&
+              (!view || view.percent !== undefined) ? (
+                <Progress
+                  percent={view?.percent ?? j.progress}
+                  status="active"
                   size="small"
-                  onClick={() =>
-                    void retryUploadAndSync(j.id)
-                      .then(() => load())
-                      .catch((e) =>
-                        message.error(describeError(e.code, e.message)),
-                      )
-                  }
-                >
-                  重试
-                </Button>
-                <Popconfirm
-                  title="取消上传？本地文件不受影响"
-                  onConfirm={() =>
-                    void cancelUpload(j.id)
-                      .then(() => void load())
-                      .catch((e) =>
-                        message.error(describeError(e.code, e.message)),
-                      )
-                  }
-                >
-                  <Button size="small" danger>
-                    取消
-                  </Button>
-                </Popconfirm>
-              </Space>
-            ) : null}
-          </Space>
-          {j.error ? (
-            <div>
-              <Space size={6} style={{ marginBottom: 2 }}>
-                <Tag color="red">{classifyUploadError(j.error).code}</Tag>
-                <Typography.Text type="danger" style={{ fontSize: 12 }}>
-                  {describeUploadError(j.error) ?? j.error}
+                  style={{ width: 140 }}
+                />
+              ) : null}
+              {view ? (
+                <Typography.Text type="secondary">
+                  {view.description}
                 </Typography.Text>
-              </Space>
-              <Typography.Text
-                type="secondary"
-                style={{ display: "block", fontSize: 11 }}
-              >
-                {j.error}
+              ) : j.status === "running" ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {uploadPhaseLabel(phaseOfUpload(j.progress), j.progress)} ·{" "}
+                  {uploadPhaseText(
+                    phaseOfUpload(j.progress),
+                    j.progress,
+                    j.updatedAt,
+                  )}
+                </Typography.Text>
+              ) : null}
+              {j.status === "ok" && j.remotePath ? (
+                <Tooltip
+                  title={j.remotePath}
+                  styles={{
+                    root: { maxWidth: "min(560px, 85vw)" },
+                    container: {
+                      overflowWrap: "anywhere",
+                      maxHeight: "55vh",
+                      overflowY: "auto",
+                    },
+                  }}
+                >
+                  <Typography.Link
+                    className="pipeline-upload-path"
+                    href={j.remotePath}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    ellipsis
+                    onClick={(e) => {
+                      // Tauri webview 内 <a target=_blank> 不会打开外部浏览器，改由原生 shell 打开。
+                      e.preventDefault();
+                      const url = j.remotePath;
+                      if (!url) return;
+                      void bridge.openPath(url).catch(() => {
+                        window.open(url, "_blank", "noopener,noreferrer");
+                      });
+                    }}
+                  >
+                    {j.remotePath}
+                  </Typography.Link>
+                </Tooltip>
+              ) : null}
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {formatRelative(j.updatedAt)}
               </Typography.Text>
+              <UploadActions id={j.id} status={j.status} error={j.error} />
             </div>
-          ) : null}
-        </div>
-      ))}
+            {error && j.status !== "queued" ? (
+              <div>
+                {j.status === "failed" && (
+                  <Typography.Text type="danger">
+                    {classifyUploadError(error).code === "UNKNOWN"
+                      ? "上传未完成，请检查网络和目标目录后重试。"
+                      : describeUploadError(error)}
+                  </Typography.Text>
+                )}
+                <details>
+                  <summary>详情</summary>
+                  <Typography.Text copyable>{error}</Typography.Text>
+                </details>
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
     </Space>
   );
 }

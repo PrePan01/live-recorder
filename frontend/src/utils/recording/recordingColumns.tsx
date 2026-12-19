@@ -41,6 +41,7 @@ import GapDetail from "../../pages/History/components/GapDetail";
 import EditableRecordingTitle from "../../pages/History/components/EditableRecordingTitle";
 import { QUALITY_LABEL } from "../../constant/recordingQualityConstants";
 import { UPLOAD_VERIFY_PROGRESS } from "../../constant/uploadConstants";
+import { UploadProgressTag } from "../../components/UploadProgressTag";
 import { openExternalUrl } from "./historyUtils";
 
 type MessageApi = ReturnType<typeof import("antd").App.useApp>["message"];
@@ -286,10 +287,18 @@ export function buildRecordingColumns(
             </Tooltip>
           );
         }
+        if (u.transfer && ['queued','running','unconfirmed'].includes(u.status)) {
+          return <UploadProgressTag transfer={u.transfer} onOpen={() => setPipelineRec(r)} />;
+        }
+        if (u.status === "failed" && u.error?.includes("已变化")) {
+          return <Button size="small" type="link" onClick={() => setPipelineRec(r)}>
+            核对文件与上传目标
+          </Button>;
+        }
         const info = classifyUploadError(u.error);
         const detail =
           (u.status === "failed" && u.error
-            ? info.action
+            ? info.code==="UNKNOWN"?"请检查网络、OpenList 服务和目标目录权限，再重试上传。":info.action
             : describeUploadError(u.error)) ??
           (u.status === "running" && u.progress >= UPLOAD_VERIFY_PROGRESS
             ? uploadPhaseText(

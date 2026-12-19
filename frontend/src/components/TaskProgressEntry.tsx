@@ -1,102 +1,138 @@
-import { useEffect, useState } from 'react';
-import { Badge, Button, Popover } from 'antd';
-import { FieldTimeOutlined } from '@ant-design/icons';
-import { selectVisibleTasks, useTasksStore } from '../stores/tasksStore';
-import { useServiceStore } from '../stores/serviceStore';
-import { useRecordingStore } from '../stores/recordingStore';
-import { usePipelineStore } from '../stores/pipelineStore';
-import { useUploadStore } from '../stores/uploadStore';
-import { useDiagnosticStore } from '../stores/diagnosticStore';
-import type { TaskItem } from '../types/tasks';
-import { pipelineStepText } from '../utils/pipelineStepText';
-import { encoderLabel } from '../utils/encoderText';
+import { useDisplayClock } from "../hooks/useDisplayClock";
+import {
+  cloudSummary,
+  liveSpeed,
+  transferView,
+} from "../utils/upload/transfer";
+import { formatBytes } from "../utils/format";
+import { useExitWait, cancelWait } from "../stores/uploadExitStore";
+import { UploadActions } from "./UploadActions";
+import { classifyUploadError } from "../utils/upload/uploadError";
+import { useEffect, useState } from "react";
+import { Badge, Button, Popover } from "antd";
+import { FieldTimeOutlined } from "@ant-design/icons";
+import { selectVisibleTasks, useTasksStore } from "../stores/tasksStore";
+import { useServiceStore } from "../stores/serviceStore";
+import { useRecordingStore } from "../stores/recordingStore";
+import { usePipelineStore } from "../stores/pipelineStore";
+import { useUploadStore } from "../stores/uploadStore";
+import { useDiagnosticStore } from "../stores/diagnosticStore";
+import type { TaskItem } from "../types/tasks";
+import { pipelineStepText } from "../utils/pipelineStepText";
+import { encoderLabel } from "../utils/encoderText";
 
-/**
- * 任务进度入口：告警按钮右侧同构三件套——按钮＋右上角小角标＋点击弹层。
- * 无任务 = 入口完全不存在（非禁用）；角标 = 在途清单长度（宽限期内仍计数）。
- * 数据 = GET /api/v1/tasks 聚合 + 听现有四类 store 变化 debounce 重拉（不新增事件契约）。
- */
-
-const KIND_LABEL: Record<TaskItem['kind'], string> = {
-  clip: '片段导出',
-  pipeline: '后处理',
-  upload: '上传',
-  export: '诊断导出',
+const KIND_LABEL: Record<TaskItem["kind"], string> = {
+  clip: "片段导出",
+  pipeline: "后处理",
+  upload: "上传",
+  export: "诊断导出",
 };
 
-/** 卡面「处理阶段」：clip 单卡两相位——后处理相位随 state 换段名。 */
+const STATE_LABEL: Record<TaskItem["state"], string> = {
+  completed: "完成",
+  failed: "失败",
+  partial: "部分完成",
+  cancelled: "已取消",
+  unavailable: "任务已移除",
+  queued: "排队中",
+  exporting: "导出中",
+  post_processing: "后处理中",
+};
+
 function stageText(task: TaskItem): string {
-  if (task.kind === 'clip' && task.state === 'post_processing') return '后处理';
+  if (task.kind === "clip" && task.state === "post_processing") return "后处理";
   return KIND_LABEL[task.kind];
 }
 
-function stateText(task: TaskItem): string {
-  if (task.error) return task.error;
-  switch (task.state) {
-    case 'completed':
-      return '完成';
-    case 'failed':
-      return '失败';
-    case 'partial':
-      return '部分完成';
-    case 'cancelled':
-      return '已取消';
-    case 'unavailable':
-      return '任务已移除';
-    case 'queued':
-      return '排队中';
-    case 'exporting':
-      return '导出中';
-    case 'post_processing':
-      return '后处理中';
-    case 'running':
-    case 'processing':
-    default:
-      return '进行中';
+function stateText({ kind, state, error }: TaskItem): string {
+  if (kind === "upload" && state === "failed") {
+    const info = classifyUploadError(error);
+    return info.code === "UNKNOWN" ? "上传失败，请查看录制历史" : info.action;
   }
+  if (error) return error;
+  return Object.hasOwn(STATE_LABEL, state) ? STATE_LABEL[state] : "进行中";
+}
+
+function getCloudLabel(uploads: TaskItem[]): string | null {
+  const transfers = uploads.flatMap(({ transfer }) =>
+    transfer?.phase === "cloud" ? [transfer] : [],
+  );
+  if (!transfers.length) {
+    const verifying = uploads.some((t) => t.transfer?.phase === "verifying");
+    return verifying ? "确认中" : null;
+  }
+
+  const summary = cloudSummary(transfers);
+  if (!summary) return "云端处理中";
+  return summary.percent === 100 ? "确认中" : `云端${summary.percent}%`;
 }
 
 function TaskCard({ task }: { task: TaskItem }) {
-  const percent =
-    typeof task.progressPercent === 'number'
+  const view =
+    task.transfer && task.state !== "unavailable"
+      ? transferView(task.transfer, undefined, "popover")
+      : null;
+  const percent = view
+    ? view.percent
+    : typeof task.progressPercent === "number"
       ? Math.max(0, Math.min(100, task.progressPercent))
       : null;
   return (
-    <div
-      className="lr-task-card"
-      data-testid="task-card"
-    >
-      <div className="lr-task-card__title">
-        {task.title}
-      </div>
+    <div className="lr-task-card" data-testid="task-card">
+      <div className="lr-task-card__title">{task.title}</div>
       {task.actualEncoder ? (
         <div className="lr-task-card__encoder">
           编码方式：{encoderLabel(task.actualEncoder)}
-          {task.fallbackReason ? `（${task.fallbackReason}）` : ''}
+          {task.fallbackReason ? `（${task.fallbackReason}）` : ""}
         </div>
       ) : null}
-      {/* 第二行两端对齐：左=状态（百分比）、右=处理阶段-步骤 */}
       <div className="lr-task-card__status">
         <span className="lr-task-card__state">
-          {stateText(task)}
-          {percent != null ? `（${Math.round(percent)}%）` : ''}
+          {view?.label ?? stateText(task)}
+          {!view && percent != null ? `（${Math.round(percent)}%）` : ""}
         </span>
         <span className="lr-task-card__stage">
           {stageText(task)}
-          {task.step ? ` - ${pipelineStepText(task.step)}` : ''}
+          {task.step ? ` - ${pipelineStepText(task.step)}` : ""}
         </span>
       </div>
+      {view?.description && (
+        <div className="lr-task-card__encoder">{view.description}</div>
+      )}
       {percent != null ? (
         <div className="lr-task-card__progress">
-          <div className="lr-task-card__fill" style={{ width: `${percent}%` }} />
+          <div
+            className="lr-task-card__fill"
+            style={{ width: `${percent}%` }}
+          />
         </div>
       ) : null}
+      {task.kind === "upload" &&
+        ["running", "queued", "failed", "unconfirmed"].includes(task.state) && (
+          <div className="lr-task-card__actions">
+            <UploadActions
+              id={task.id}
+              status={task.state as import("../api/openlist").UploadStatus}
+              error={task.error ?? null}
+            />
+          </div>
+        )}
     </div>
   );
 }
 
 export function TaskProgressEntry() {
+  const waiting = useExitWait((s) => s.waiting);
   const active = useTasksStore((state) => state.active);
+  useDisplayClock(
+    active.some(
+      (t) =>
+        t.transfer &&
+        ["sending", "cloud", "verifying", "retrying"].includes(
+          t.transfer.phase,
+        ),
+    ),
+  );
   const grace = useTasksStore((state) => state.grace);
   const refresh = useTasksStore((state) => state.refresh);
   const scheduleRefresh = useTasksStore((state) => state.scheduleRefresh);
@@ -104,18 +140,17 @@ export function TaskProgressEntry() {
 
   const tasks = selectVisibleTasks({ active, grace });
 
-  // 挂载首拉（刷新页面首屏即对）+ 四类源变化 debounce 重拉 + SSE 重连校准。
   useEffect(() => {
     const refreshVisible = () => {
-      if (document.visibilityState !== 'hidden') void refresh();
+      if (document.visibilityState !== "hidden") void refresh();
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === "hidden") return;
       useTasksStore.getState().pruneGrace(Date.now());
       refreshVisible();
     };
     refreshVisible();
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     const unsubs = [
       useRecordingStore.subscribe(() => void scheduleRefresh()),
       usePipelineStore.subscribe(() => void scheduleRefresh()),
@@ -127,45 +162,73 @@ export function TaskProgressEntry() {
       if (state.sseConnected && !wasConnected) refreshVisible(); // 重连校准（断线期间不冻结）
       wasConnected = state.sseConnected;
     });
-    // 真轮询兑底：直调 refresh()、绝不经 debounce（密集事件会无限重置 debounce，
-    // 任务变化的时刻恰恰拉不成）。
-    // 后台不驱动 React 更新；回到前台立即校准，前台轮询不经 debounce。
     const poll = setInterval(refreshVisible, 1200);
     return () => {
       clearInterval(poll);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       for (const unsub of unsubs) unsub();
       unsubConn();
     };
   }, [refresh, scheduleRefresh]);
 
-  // 无任务 = 入口完全不存在（非禁用）。
-  if (tasks.length === 0) return null;
+  const cancelButton = waiting ? (
+    <Button
+      size="small"
+      title="上传完成后将自动退出"
+      onClick={() => void cancelWait()}
+    >
+      取消自动退出
+    </Button>
+  ) : null;
+  if (tasks.length === 0) return cancelButton;
+  const uploads = active.filter((t) => t.kind === "upload");
+  const speed = uploads.reduce((sum, t) => sum + liveSpeed(t.transfer), 0);
+  const cloudLabel = getCloudLabel(uploads);
+  const offline =
+    uploads.length > 0 && uploads.every((t) => t.transfer?.phase === "offline");
 
   return (
-    <Popover
-      trigger="click"
-      placement="topRight"
-      open={open}
-      onOpenChange={setOpen}
-      arrow={false}
-      title={<div className="lr-task-progress__title">任务进度</div>}
-      content={
-        <div className="lr-task-progress__list">
-          {tasks.map((task) => (
-            <TaskCard key={task.id} task={task} />
-          ))}
-        </div>
-      }
-    >
-      <Badge count={tasks.length} size="small" offset={[-4, 4]}>
-        <Button
-          type="text"
-          aria-label="任务进度"
-          icon={<FieldTimeOutlined className="lr-task-progress__icon" />}
-          className="lr-task-progress__trigger"
-        />
-      </Badge>
-    </Popover>
+    <>
+      {cancelButton}
+      <Popover
+        trigger="click"
+        placement="topRight"
+        open={open}
+        onOpenChange={setOpen}
+        arrow={false}
+        title={<div className="lr-task-progress__title">任务进度</div>}
+        content={
+          <div className="lr-task-progress__list">
+            {tasks.map((task) => (
+              <TaskCard key={task.id} task={task} />
+            ))}
+          </div>
+        }
+      >
+        <Badge count={tasks.length} size="small" offset={[-4, 4]}>
+          <Button
+            type="text"
+            aria-label="任务进度"
+            icon={<FieldTimeOutlined className="lr-task-progress__icon" />}
+            className={
+              "lr-task-progress__trigger" +
+              (uploads.length ? " has-uploads" : "")
+            }
+          >
+            {uploads.length > 0 ? (
+              <span>
+                {offline ? "等待网络" : "上传"} {uploads.length}
+                {speed > 0 && (
+                  <span className="lr-upload-speed">
+                    （{formatBytes(speed)}/s）
+                  </span>
+                )}
+                {cloudLabel && <span>({cloudLabel})</span>}
+              </span>
+            ) : null}
+          </Button>
+        </Badge>
+      </Popover>
+    </>
   );
 }

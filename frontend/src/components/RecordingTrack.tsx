@@ -3,12 +3,9 @@ import {
   CaretUpOutlined,
   DeleteOutlined,
   ForwardOutlined,
-  BackwardOutlined,
-  ExportOutlined,
-  TagOutlined,
-  PushpinOutlined,
 } from "@ant-design/icons";
 import { Button, Input, Modal, Popconfirm, Tooltip } from "antd";
+import { gapDurationText } from "../utils/recording/recordingGapSummary";
 import { recordingGapText } from "../utils/recording/recordingGapText";
 
 import {
@@ -21,7 +18,9 @@ import type { RecordingTrackProps } from "./recording-track/types";
 import { useRecordingTrack } from "./recording-track/useRecordingTrack";
 import { useTimelineZoom } from "./recording-track/useTimelineZoom";
 import { TIMELINE_VISUAL_OVERFLOW } from "../utils/timeline/timelineZoom";
-import { shortcutTitle } from "../utils/keyboardShortcuts";
+import { LabelInput } from "./recording-track/LabelInput";
+import { TrackActions } from "./recording-track/TrackActions";
+
 export default function RecordingTrack(props: RecordingTrackProps) {
   const {
     mode = "recording",
@@ -30,20 +29,9 @@ export default function RecordingTrack(props: RecordingTrackProps) {
     children,
     markers,
     editable = false,
-    busy = false,
-    selectionDisabled = false,
-    onQuickAdd,
-    addingMarker = false,
-    quickAddDisabled = false,
-    quickAddTitle = shortcutTitle("标记当前位置", { code: "KeyM", alt: true }),
     onDelete,
-    segmentActions,
     temporarySegment,
-    onSaveRange,
     onExport,
-    rangeSelection,
-    showRangeNudge = false,
-    onCancelRange,
     onSeekIntent,
     onSeekCommit,
     onReturnToLive,
@@ -51,7 +39,6 @@ export default function RecordingTrack(props: RecordingTrackProps) {
     externalPlayheadKeyboard = false,
     previewPlayheadTitle,
     previewMode,
-    previewSecond,
     previewLoading = false,
     seekHint,
     gaps = [],
@@ -64,8 +51,12 @@ export default function RecordingTrack(props: RecordingTrackProps) {
     setDraft,
     editing,
     setEditing,
-    editorOpen,
-    setEditorOpen,
+    editDraft,
+    setEditDraft,
+    labelPosition,
+    openLabel,
+    cancelLabel,
+    saving,
     collapsed,
     movedRef,
     markerClickTimer,
@@ -94,6 +85,28 @@ export default function RecordingTrack(props: RecordingTrackProps) {
   const { viewportRef, rulerRef, zoom, onScroll, ticks } = useTimelineZoom(
     timelineEnd,
     dragging != null,
+  );
+  const labelInput = labelPosition != null ? (
+    <LabelInput
+      position={labelPosition}
+      value={draft}
+      onChange={setDraft}
+      onSave={submit}
+      onCancel={cancelLabel}
+      saving={saving}
+    />
+  ) : null;
+  const actions = (
+    <TrackActions
+      track={props}
+      labelInput={labelInput}
+      range={range}
+      collapsed={collapsed}
+      toggleCollapsed={toggleCollapsed}
+      openLabel={openLabel}
+      nudgeRange={nudgeRange}
+      selectionSeconds={selectionSeconds}
+    />
   );
   const handle = (kind: "start" | "end", value: number) => (
     <div
@@ -139,106 +152,30 @@ export default function RecordingTrack(props: RecordingTrackProps) {
             icon={<CaretUpOutlined />}
             onClick={toggleCollapsed}
           />
-          {seekHint ? (
+          {previewMode && (
+            <span className="lr-recording-track__current-time" role="timer" aria-label="当前播放时间">
+              {positionSecond == null ? "--:--" : clock(positionSecond)}
+            </span>
+          )}
+          {previewMode === "history" && (
+            <span className="lr-recording-track__total">/ {clock(recordingEnd)}</span>
+          )}
+          {previewMode && (mode === "recording" || previewLoading) && (
+            <span className={`lr-recording-track__state lr-recording-track__state--${previewMode}`}>
+              {previewLoading ? "加载中…" : previewMode === "live" ? "直播中" : "回看中"}
+            </span>
+          )}
+          {seekHint && !previewLoading && (
             <span className="lr-recording-track__hint">{seekHint}</span>
-          ) : null}
+          )}
         </div>
-        {toolbar && (
-          <div className="lr-recording-track__toolbar">{toolbar}</div>
+        {toolbar && <div className="lr-recording-track__toolbar">{toolbar}</div>}
+        {onReturnToLive && (
+          <Button size="small" icon={<ForwardOutlined />} onClick={onReturnToLive} title={returnToLiveTitle}>
+            返回直播
+          </Button>
         )}
-        {(editable || showSelection || segmentActions || onExport) && (
-          <span className="lr-recording-track__actions">
-            {onReturnToLive && (
-              <Button
-                size="small"
-                icon={<ForwardOutlined />}
-                onClick={onReturnToLive}
-                title={returnToLiveTitle}
-              >
-                直播
-              </Button>
-            )}
-            {onQuickAdd && (
-              <Tooltip title={quickAddTitle}>
-                <Button
-                  size="small"
-                  icon={<PushpinOutlined />}
-                  loading={addingMarker}
-                  disabled={quickAddDisabled}
-                  onClick={onQuickAdd}
-                >
-                  标记
-                </Button>
-              </Tooltip>
-            )}
-            {editable && (
-              <Button
-                size="small"
-                icon={<TagOutlined />}
-                disabled={quickAddDisabled}
-                onClick={() => openEdit()}
-              >
-                标签
-              </Button>
-            )}
-            {segmentActions}
-            {rangeSelection != null ? (
-              <>
-                {showRangeNudge && (["start", "end"] as const).map((kind) => (
-                  <Button
-                    key={kind}
-                    size="small"
-                    className="lr-recording-track__range-nudge"
-                    aria-label={kind === "start" ? "起始手柄向前1秒或5秒" : "终止手柄向后1秒或5秒"}
-                    title={`${kind === "start" ? "起始手柄向前" : "终止手柄向后"}：点击对应秒数；键盘 Enter 移动1秒，Shift+Enter 移动5秒`}
-                    disabled={
-                      busy || recordingEnd <= 0 ||
-                      (kind === "start" ? range[0] <= 0 : range[1] >= recordingEnd)
-                    }
-                    onClick={(event) => {
-                      const targetStep = (event.target as Element)
-                        .closest("[data-step]")?.getAttribute("data-step");
-                      const step = targetStep === "5" || event.shiftKey ? 5 : 1;
-                      nudgeRange(kind, kind === "start" ? -step : step);
-                    }}
-                  >
-                    <span className="lr-recording-track__nudge-option" data-step="1">
-                      {kind === "start" ? <BackwardOutlined /> : <ForwardOutlined />}
-                      1秒
-                    </span>
-                    <span className="lr-recording-track__nudge-option" data-step="5">5秒</span>
-                  </Button>
-                ))}
-                <Button
-                  size="small"
-                  type="primary"
-                  disabled={selectionSeconds < 1 || busy}
-                  onClick={() => void onSaveRange?.(range[0], range[1])}
-                >
-                  保存范围
-                </Button>
-                <Button size="small" disabled={busy} onClick={onCancelRange}>
-                  取消调整
-                </Button>
-              </>
-            ) : null}
-            {onExport ? (
-              <Button
-                size="small"
-                icon={<ExportOutlined />}
-                disabled={
-                  selectionSeconds < 1 ||
-                  busy ||
-                  selectionDisabled ||
-                  rangeSelection != null
-                }
-                onClick={() => onExport(range[0], range[1])}
-              >
-                导出选区
-              </Button>
-            ) : null}
-          </span>
-        )}
+        {collapsed && (labelInput ?? actions)}
       </div>
       <div
         className="lr-recording-track__body"
@@ -273,7 +210,6 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                   if (gap.positionMs == null) return null;
                   const posSec = gap.positionMs / 1000;
                   const atTail = posSec >= recordingEnd - 1;
-                  const secs = Math.round(gap.missingMs / 1000);
                   const reason = recordingGapText(gap).reason;
                   return (
                     <Tooltip
@@ -281,7 +217,7 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                       title={
                         <div style={{ fontSize: 12 }}>
                           <div>
-                            {gap.estimated ? "约 " : ""}缺失 {secs} 秒
+                            {gap.estimated ? "约 " : ""}{gap.missingMs ? "缺失 " : ""}{gapDurationText(gap.missingMs)}
                           </div>
                           <div style={{ opacity: 0.8 }}>
                             发生于 {new Date(gap.startedAt).toLocaleString()}
@@ -318,6 +254,9 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                       width: `${Math.max(0, endPosition - startPosition)}%`,
                     }}
                   />
+                )}
+                {previewMode === "history" && positionSecond != null && (
+                  <div className="lr-recording-track__played" style={{ width: `${pct(positionSecond)}%` }} />
                 )}
                 {previewMode && positionSecond != null && (
                   <div
@@ -457,44 +396,16 @@ export default function RecordingTrack(props: RecordingTrackProps) {
               </div>
             </div>
           </div>
-          <div className="lr-recording-track__summary">
-            {showSelection && (
-              <span className="lr-recording-track__range-summary">
-                <i aria-hidden="true" />
-                选区{" "}
-                <span>
-                  {clock(range[0])} — {clock(range[1])}
-                </span>
-              </span>
-            )}
-            {previewMode && (
-              <span
-                className={`lr-recording-track__preview-legend lr-recording-track__preview-legend--${previewMode}`}
-              >
-                <i aria-hidden="true" />{" "}
-                {mode === "playback" ? "播放位置" : "预览位置"}
-              </span>
-            )}
-            <span className="lr-recording-track__duration">
-              {previewLoading
-                ? "加载中..."
-                : previewMode === "live"
-                  ? "直播中"
-                  : `回看${previewSecond != null ? ` ${clock(Math.floor(previewSecond))}` : ""}`}
-            </span>
-          </div>
+          {!collapsed && actions}
           {children}
         </div>
       </div>
       <Modal
-        title={editing ? "编辑标记" : "添加标记"}
-        open={editorOpen}
+        title="编辑标记"
+        open={!!editing}
         onOk={() => void submit()}
-        onCancel={() => {
-          setDraft("");
-          setEditing(null);
-          setEditorOpen(false);
-        }}
+        onCancel={() => setEditing(null)}
+        confirmLoading={saving && !!editing}
         okText="保存"
         cancelText="取消"
         destroyOnHidden
@@ -503,19 +414,15 @@ export default function RecordingTrack(props: RecordingTrackProps) {
           autoFocus
           maxLength={200}
           placeholder="输入标记文字"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          value={editDraft}
+          onChange={(event) => setEditDraft(event.target.value)}
           onPressEnter={() => void submit()}
         />
         {editing && (
           <Popconfirm
             title="删除这条标记？"
             onConfirm={() =>
-              void onDelete?.(editing.id).then(() => {
-                setDraft("");
-                setEditing(null);
-                setEditorOpen(false);
-              })
+              void onDelete?.(editing.id).then(() => setEditing(null))
             }
           >
             <Button danger icon={<DeleteOutlined />} style={{ marginTop: 12 }}>

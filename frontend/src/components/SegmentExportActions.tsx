@@ -4,26 +4,31 @@ import type { useSegmentExport } from "../hooks/useSegmentExport";
 
 export function SegmentExportActions({
   exports,
-  disabled = false,
+  disabled,
+  compact,
 }: {
   exports: ReturnType<typeof useSegmentExport>;
   disabled?: boolean;
+  compact: boolean;
 }) {
-  if (!exports.segmentIds.length) return null;
+  const count = exports.selectedIds.length;
   return (
     <>
-      <Button
-        size="small"
-        icon={<ExportOutlined />}
-        disabled={disabled || exports.busy}
-        onClick={exports.selectOrSubmit}
-      >
-        {exports.selecting
-          ? exports.selectedIds.length
-            ? `导出${exports.selectedIds.length}条选中片段`
-            : "取消导出"
-          : "导出选中片段"}
-      </Button>
+      {!compact && <span>已选择 {count} 个片段</span>}
+      <div className="lr-recording-track__action-end">
+        <Button size="small" disabled={exports.busy} onClick={exports.cancel}>
+          取消导出
+        </Button>
+        <Button
+          size="small"
+          type="primary"
+          icon={<ExportOutlined />}
+          disabled={disabled || exports.busy || !count}
+          onClick={exports.selectOrSubmit}
+        >
+          {compact ? `导出 ${count} 条` : "导出选中片段"}
+        </Button>
+      </div>
     </>
   );
 }

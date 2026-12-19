@@ -24,6 +24,7 @@ export type ErrorCode =
   | 'NETWORK_UNAVAILABLE'
   | 'RECORDING_FILE_CORRUPTED'
   | 'CONFIG_LOAD_FAILED'
+  | 'OPENLIST_RATE_LIMITED'
   | 'STREAM_FORMAT_CHANGED'
   | 'PREVIEW_LIMIT_REACHED'
   | 'RESOURCE_NOT_FOUND'
@@ -150,6 +151,8 @@ export function httpStatusFor(code: ErrorCode): number {
     case 'DIRECTORY_NOT_WRITABLE':
     case 'RECORDING_DIRECTORY_INVALID':
       return 422;
+    case 'OPENLIST_RATE_LIMITED':
+      return 429;
     case 'SMTP_SEND_FAILED':
       return 502;
     case 'SEARCH_TIMEOUT':

@@ -2,10 +2,9 @@
 import { mkdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { type RoomPolicySettings } from "../../config/room-policy.js";
-import type { StreamInput } from "../../recorder/engine.js";
+import type { MediaRecovery, StreamInput } from "../../recorder/engine.js";
 import { mediaHost } from "../../recorder/flv-handoff.js";
 import { finalizeYoutube, youtubeSize } from "../../recorder/youtube-media.js";
-import { reserveRecordingPath } from "../../storage/file-organizer.js";
 import { AppError } from "../../types/error.js";
 import type {
   AppSettings,
@@ -136,13 +135,14 @@ export class RecordingSessions {
     );
   }
 
-  settleRecordingGap(session: ActiveSession, now: number): void {
+  settleRecordingGap(session: ActiveSession, now: number, recovery?: MediaRecovery): void {
     if (session.gapStartAt === null) return;
-    session.missingMs += this.persistRecordingGap(session, now);
+    session.missingMs += this.persistRecordingGap(session, now, recovery);
     this.clearRecordingGap(session);
     // 取到地址或打开文件不代表恢复；收到媒体后再同步记录与监控卡片。
     const recording = this.services.recordings.update(session.recordingId, {
       state: "recording",
+      missingMs: session.missingMs,
       failureReason: null,
     });
     this.services.rooms.setState(session.roomId, "recording", {
@@ -157,21 +157,25 @@ export class RecordingSessions {
     this.services.events.emit({ type: "recording:updated", data: recording });
   }
 
-  private persistRecordingGap(session: ActiveSession, now: number): number {
+  private persistRecordingGap(session: ActiveSession, now: number, recovery?: MediaRecovery): number {
     const start = session.gapStartAt;
     if (start === null) return 0;
-    const gapMs = Math.max(0, now - start);
+    const networkMs = Math.max(0, now - start);
+    const sleep = this.isSystemSleepGap(start, now);
+    const gapMs = recovery && !sleep ? recovery.missingMs ?? 0 : networkMs;
+    if (!sleep && recovery?.missingMs === 0) return 0;
     if (gapMs >= GAP_ROW_MIN_MS) {
       this.services.recordings.insertGap({
         recordingId: session.recordingId,
         startedAt: new Date(start).toISOString(),
         endedAt: new Date(now).toISOString(),
         missingMs: gapMs,
-        kind: this.isSystemSleepGap(start, now)
+        kind: sleep
           ? "system_sleep"
           : isStallCause(session.gapCause) ? "source_stall" : "stream_disconnect",
         evidence: JSON.stringify({
           gapStartAt: start,
+          networkMs, recovery,
           size: session.size,
           cause: session.gapCause,
           mediaPositionMs: session.mediaPositionMs,
@@ -401,6 +405,7 @@ export class RecordingSessions {
         return;
       }
       const input = { ...stream };
+      let recovery: MediaRecovery | undefined;
       // 第 2 段起接着写同一个文件：追加写入 + 时间戳顺延到上一段结尾之后。
       const resume = {
         append: session.segments > 0,
@@ -415,6 +420,10 @@ export class RecordingSessions {
             ...(!stream.streamSessionId && !previousBroadcast && previousSource?.url
               ? { sameUrlWithoutId: previousSource.url } : {}),
             fast,
+            bilibili: room.platform === "bilibili",
+            elapsedMs: () => Math.max(0, this.services.clock.now() - session.lastDataAt),
+            ...(previousSource && session.gapCause?.details?.trigger === "read_error"
+              ? { retryUrl: previousSource.url } : {}),
             attempt: (event: import("../../recorder/engine.js").FlvSourceAttempt) => {
               if (session.generation !== generation || session.stopRequested) return;
               session.lastSource = { url: event.url, ...(streamSessionId ? { streamSessionId } : {}) };
@@ -434,12 +443,6 @@ export class RecordingSessions {
                 console.log(`[recording-recovery-media] id=${recordingId} platform=${room.platform} generation=${generation} host=${mediaHost(event.url)} stage=${event.stage} elapsedMs=${event.elapsedMs} status=${event.error?.details?.httpStatus ?? event.httpStatus ?? "-"} cause=${event.error?.code ?? "-"} trigger=${event.error?.details?.trigger ?? "-"}`);
               }
             },
-            rotate: async () => {
-              const next = await this.rotateFlvRecording(room, session, recordingId, filePath, generation);
-              recordingId = next.recordingId;
-              filePath = next.filePath;
-              return next;
-            },
           },
         } : {}),
       };
@@ -449,6 +452,11 @@ export class RecordingSessions {
         if (session.generation !== generation) return;
         if (session.stopRequested) break;
         switch (event.type) {
+          case "media_recovery":
+            recovery = event.recovery;
+            if (recovery.early) session.gapStartAt ??= session.lastDataAt;
+            break;
+          case "flv_audio_changed":
           case "media_info": {
             const current = this.services.recordings.get(recordingId);
             if (current) {
@@ -459,7 +467,7 @@ export class RecordingSessions {
                   quality: current.quality ?? null,
                   size: session.size,
                   ...current.metadata,
-                  source: event.source,
+                  ...(event.type === "media_info" ? { source: event.source } : { flvAudioChanged: true }),
                 },
               });
               this.services.events.emit({
@@ -530,7 +538,8 @@ export class RecordingSessions {
               this.services.mode === "fake" ||
               stream.format === "hls"
             ) {
-              this.settleRecordingGap(session, now);
+              this.settleRecordingGap(session, now, recovery);
+              recovery = undefined;
             }
             if (event.mediaTimestampMs !== undefined) {
               session.mediaPositionMs = event.mediaTimestampMs;
@@ -641,80 +650,6 @@ export class RecordingSessions {
     }
   }
 
-  /** An incompatible stream gets its own file and history entry in the same broadcast. */
-  private async rotateFlvRecording(
-    room: Room, session: ActiveSession, recordingId: string, oldPath: string, generation: number,
-  ): Promise<{ filePath: string; recordingId: string }> {
-    const saved = this.services.recordings.get(recordingId);
-    if (!saved) throw new AppError("RECORDING_START_FAILED", "找不到需要分段的录像");
-    const original = path.parse(session.rotationBasePath ?? oldPath);
-    let filePath: string;
-    try {
-      filePath = await reserveRecordingPath(path.join(original.dir, `${original.name}_续录${original.ext}`));
-    } catch {
-      throw new AppError("RECORDING_WRITE_FAILED", "无法创建续录分段", { retryable: false });
-    }
-    let nextId: string;
-    const now = this.services.clock.now();
-    const gapMs = session.gapStartAt === null ? 0 : Math.max(0, now - session.gapStartAt);
-    try {
-      const size = (await stat(oldPath)).size;
-      await this.services.danmaku.stopForRecording(recordingId, session.mediaPositionMs);
-      if (this.active.get(room.id) !== session || session.recordingId !== recordingId ||
-          session.stopRequested || session.generation !== generation || this.host.shuttingDown)
-        throw new AppError("RECORDING_START_FAILED", "录制分段已取消");
-      // No asynchronous handoff between closing the old row and publishing the new one.
-      const next = this.services.db.transaction(() => {
-        const next = this.services.recordings.create({
-          roomId: room.id, roomName: saved.roomName, platform: room.platform,
-          streamSessionId: saved.streamSessionId, streamTitle: saved.streamTitle,
-          ...(saved.quality ? { quality: saved.quality } : {}),
-          expectedQuality: session.expectedQuality, ...(saved.origin ? { origin: saved.origin } : {}),
-        });
-        this.services.recordings.update(next.id, { state: "recording", filePath });
-        const gapMs = this.persistRecordingGap(session, now);
-        this.services.recordings.update(recordingId, {
-          state: "completed", fileSizeBytes: size, endedAt: new Date(now).toISOString(),
-          endReason: "interrupted", missingMs: Math.round(session.missingMs + gapMs), failureReason: null,
-        });
-        return next;
-      })();
-      nextId = next.id;
-    } catch (error) {
-      await unlink(filePath).catch(() => undefined);
-      throw error;
-    }
-    session.recordingId = nextId;
-    session.rotationBasePath ??= oldPath;
-    session.filePath = filePath;
-    session.startedAt = new Date(now).toISOString();
-    session.size = 0;
-    session.segments = 0;
-    session.timestampOffsetMs = 0;
-    session.mediaPositionMs = 0;
-    session.lastDataAt = now;
-    session.missingMs = 0;
-    this.clearRecordingGap(session);
-    delete session.hlsCursor;
-    if (session.flvJoinState) {
-      delete session.flvJoinState.video;
-      delete session.flvJoinState.audio;
-      delete session.flvJoinState.audioTimestamp;
-      delete session.flvJoinState.videoTail;
-      session.flvJoinState.keyframes.length = 0;
-    }
-    this.services.rooms.setState(room.id, "recording", { lastError: null });
-    const current = this.services.rooms.get(room.id);
-    if (current) this.services.events.emit({ type: "room:updated", data: this.host.enrichRoom(current) });
-    console.log(`[recording-recovery-media] id=${recordingId} next=${nextId} platform=${room.platform} stage=rotate reason=incompatible_flv gapMs=${gapMs}`);
-    if (!this.host.settings().confirmAfterComplete) {
-      const completed = this.services.recordings.get(recordingId);
-      if (completed) this.services.events.emit({ type: "recording:updated", data: completed });
-    }
-    this.host.finishOrConfirm(recordingId);
-    return { filePath, recordingId: nextId };
-  }
-
   /**
    * 中断收尾（重连耗尽 / 写盘失败 / 一直拿不到数据）：
    * 文件里有数据 → 标"已完成"并注明中断——几小时的有效录像不该因为最后一段网络中断被整条判失败；
@@ -762,6 +697,7 @@ export class RecordingSessions {
     );
   }
 
+  finishing = 0;
   async completeRecording(
     room: Room,
     recordingId: string,
@@ -885,33 +821,39 @@ export class RecordingSessions {
         endReason === "stream_lost" ? 4004 : 1000,
         endReason,
       );
-    this.active.delete(room.id);
-    if (continueYoutubePreview && !this.host.previewSessions.has(room.id)) {
-      this.host.preview?.resetRoom(room.id);
-      void this.host.ensurePreviewStream(room.id);
-    }
-    this.host.emitServiceStatus();
-    this.services.rooms.setState(room.id, "completed", {
-      lastCheckedAt: this.services.clock.iso(),
-      lastError: null,
-    });
-    // #222：confirmAfterComplete 开启时不发中间 completed 事件（只发最终 awaiting_confirmation），避免「已保存通知 + 确认框」弹两次。
-    if (!this.host.settings().confirmAfterComplete)
-      this.services.events.emit({ type: "recording:updated", data: rec });
-    this.services.events.emit({
-      type: "room:updated",
-      data: this.host.enrichRoom(this.services.rooms.get(room.id)!),
-    });
-    session?.resolveDone?.();
-    // 中断收尾由 finishInterrupted 发"录制失败"通知；这里不能再发一次"录制已结束"，否则用户收到两条互相打架的提醒。
-    if (!options.failure)
-      await this.notifier.notify("recording_ended", room.id, {
-        title: room.displayName,
+    // Keep the hand-off visible while notifications and the retention decision are pending.
+    this.finishing++;
+    try {
+      this.active.delete(room.id);
+      if (continueYoutubePreview && !this.host.previewSessions.has(room.id)) {
+        this.host.preview?.resetRoom(room.id);
+        void this.host.ensurePreviewStream(room.id);
+      }
+      this.host.emitServiceStatus();
+      this.services.rooms.setState(room.id, "completed", {
+        lastCheckedAt: this.services.clock.iso(),
+        lastError: null,
       });
-    // 异步校验文件完整性，不阻塞录制完成响应（#220 询问保留时进入待确认态挂起管线/上传）。
-    // A selection export explicitly asks for the completion dialog even when the
-    // global "confirm after complete" preference is normally disabled.
-    this.host.finishOrConfirm(recordingId, options.endReason === "clip_export");
+      // #222：confirmAfterComplete 开启时不发中间 completed 事件（只发最终 awaiting_confirmation），避免「已保存通知 + 确认框」弹两次。
+      if (!this.host.settings().confirmAfterComplete)
+        this.services.events.emit({ type: "recording:updated", data: rec });
+      this.services.events.emit({
+        type: "room:updated",
+        data: this.host.enrichRoom(this.services.rooms.get(room.id)!),
+      });
+      session?.resolveDone?.();
+      // 中断收尾由 finishInterrupted 发"录制失败"通知；这里不能再发一次"录制已结束"，否则用户收到两条互相打架的提醒。
+      if (!options.failure)
+        await this.notifier.notify("recording_ended", room.id, {
+          title: room.displayName,
+        });
+      // 异步校验文件完整性，不阻塞录制完成响应（#220 询问保留时进入待确认态挂起管线/上传）。
+      // A selection export explicitly asks for the completion dialog even when the
+      // global "confirm after complete" preference is normally disabled.
+      this.host.finishOrConfirm(recordingId, options.endReason === "clip_export");
+    } finally {
+      this.finishing--;
+    }
   }
 
   async failRecording(

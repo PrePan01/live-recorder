@@ -1,8 +1,23 @@
 import { http } from './client';
 
-export type UploadStatus = 'queued' | 'running' | 'ok' | 'failed' | 'cancelled';
+export type UploadStatus = 'queued' | 'running' | 'ok' | 'failed' | 'cancelled' | 'unconfirmed';
+
+export interface UploadTransfer {
+  phase:
+    'preparing' | 'sending' | 'cloud' | 'verifying' | 'resuming' | 'offline' | 'retrying' | 'unconfirmed';
+  since: string;
+  bytes: number;
+  total: number;
+  /** Bytes/s for the current phase only. Cloud speed is estimated from storage progress. */
+  speed?: number;
+  sampleAt?: number;
+  cloudPercent?: number;
+  retryAt?: number;
+  notice?: string;
+}
 
 export interface UploadJob {
+  transfer?: UploadTransfer;
   id: string;
   recordingId: string;
   status: UploadStatus;
@@ -42,18 +57,25 @@ export async function testOpenList(): Promise<{ ok: boolean }> {
 }
 
 /** 提交 OpenList 2FA 一次性码换取短期 token（#13）。 */
-export async function submitOpenList2fa(otpCode: string): Promise<{ ok: boolean }> {
+export async function submitOpenList2fa(otpCode: string): Promise<{ ok: boolean; resumed?: number }> {
   const { data } = await http.post<{ ok: boolean }>('/settings/openlist/2fa', { otpCode });
   return data;
 }
 
-export async function fetchUploads(limit = 20): Promise<UploadJob[]> {
-  const { data } = await http.get<{ uploads: UploadJob[] }>('/uploads', { params: { limit } });
+export async function fetchChallenges(): Promise<UploadJob[]> {
+  return (await http.get<{ uploads: UploadJob[] }>('/uploads', { params: { challenges: 1 } })).data.uploads;
+}
+
+export async function fetchUploads(limit = 20, recordingId?: string): Promise<UploadJob[]> {
+  const { data } = await http.get<{ uploads: UploadJob[] }>('/uploads', { params: { limit, recordingId } });
   return data.uploads;
 }
 
-export async function retryUpload(id: string): Promise<UploadJob> {
-  const { data } = await http.post<{ upload: UploadJob }>(`/uploads/${id}/retry`);
+export async function retryUpload(id: string, action?: 'verify' | 'restart' | 'continue'): Promise<UploadJob> {
+  const { data } = await http.post<{ upload: UploadJob }>(
+    `/uploads/${id}/retry`,
+    action ? { action } : undefined,
+  );
   return data.upload;
 }
 

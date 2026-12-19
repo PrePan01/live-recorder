@@ -84,6 +84,7 @@ export function registerSettingsRoutes(app: FastifyInstance, services: Services)
     if (body.danmaku !== undefined && (!body.danmaku || typeof body.danmaku !== 'object' || Array.isArray(body.danmaku) || (body.danmaku.enabled !== undefined && typeof body.danmaku.enabled !== 'boolean'))) {
       throw new AppError('CONFIG_INVALID', '弹幕配置必须为对象，enabled 必须为布尔值');
     }
+    delete (incoming as { autoUpload?: boolean }).autoUpload;
     if (incoming.mail) delete incoming.mail.password;
     delete (incoming as { youtubeCookie?: string }).youtubeCookie;
     delete (incoming as { douyinCookie?: string }).douyinCookie;

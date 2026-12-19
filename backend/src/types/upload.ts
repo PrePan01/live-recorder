@@ -1,6 +1,21 @@
-export type UploadJobStatus = 'queued' | 'running' | 'ok' | 'failed' | 'cancelled';
+export type UploadJobStatus = 'queued' | 'running' | 'ok' | 'failed' | 'cancelled' | 'unconfirmed';
+
+export interface UploadTransfer {
+  phase: 'preparing' | 'sending' | 'cloud' | 'verifying' | 'resuming' | 'offline' | 'retrying' | 'unconfirmed';
+  since: string;
+  bytes: number;
+  total: number;
+  /** Bytes/s for the current phase only. Cloud speed is estimated from storage progress. */
+  speed?: number;
+  sampleAt?: number;
+  cloudPercent?: number;
+  retryAt?: number;
+  notice?: string;
+}
+
 
 export interface UploadJob {
+  transfer?: UploadTransfer;
   id: string;
   recordingId: string;
   status: UploadJobStatus;

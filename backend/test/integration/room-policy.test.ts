@@ -66,6 +66,25 @@ describe("room policy persistence and compatibility", () => {
     await source.app.close();
     await target.app.close();
   });
+  it("restores upload opt-outs and keeps them when merging legacy room defaults", async () => {
+    const source = setup();
+    const target = setup();
+    const room = { platform: "bilibili", url: "https://live.bilibili.com/912", displayName: "private" } as const;
+    source.services.rooms.create({ ...room, uploadEnabled: false });
+    const config = (await source.app.inject({ method: "GET", url: "/api/v1/config/export", headers })).json().config;
+    expect(config.rooms[0].uploadEnabled).toBe(false);
+    for (const backup of [config, { rooms: [room] }, { rooms: [{ ...room, uploadEnabled: null }] }]) {
+      const result = await target.app.inject({
+        method: "POST", url: "/api/v1/config/import", headers, payload: { config: backup },
+      });
+      expect(result.statusCode).toBe(200);
+      expect(target.services.rooms.list()).toMatchObject([{ uploadEnabled: false }]);
+      expect(target.services.settings.load()).not.toHaveProperty("autoUpload");
+    }
+    await source.app.close();
+    await target.app.close();
+  });
+
   it("upgrades historical rows idempotently without freezing inherited values", async () => {
     const { services, app } = setup();
     const room = services.rooms.create({

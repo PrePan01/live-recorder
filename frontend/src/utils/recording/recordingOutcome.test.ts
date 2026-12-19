@@ -12,6 +12,10 @@ describe("录制结果摘要", () => {
       ),
     ).toBe("完整录制");
   });
+  it("区分未确认的中断和不足一秒的实际缺口", () => {
+    expect(recordingOutcome(recording({ gapCount: 1, missingMs: 0 }))).toBe("1 次中断，缺失时长未知");
+    expect(recordingOutcome(recording({ gapCount: 1, missingMs: 167 }))).toBe("1 次中断，累计缺失 167 毫秒");
+  });
   it("校验通过也不能抹掉缺失", () => {
     expect(
       recordingOutcome(

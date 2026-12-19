@@ -36,6 +36,8 @@ export interface StreamUrlResult {
   headers?: Record<string, string>;
   /** Equivalent media URLs issued alongside the primary for this broadcast. */
   alternateUrls?: readonly string[];
+  /** Same broadcast, same granted quality MPEG-TS playlists for on-demand repair. */
+  recoveryPlaylists?: readonly string[];
 }
 
 export type RecordingSourceResult =

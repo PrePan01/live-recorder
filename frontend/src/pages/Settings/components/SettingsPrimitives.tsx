@@ -1,7 +1,7 @@
 import { Button, InputNumber, Select, Switch, Input, Popconfirm } from "antd";
 import type { ReactNode } from "react";
 import { QUALITY_OPTIONS } from "../../../constant/recordingQualityConstants";
-import { BY_ID, ORIGINAL_HELP } from "../model/catalog";
+import { BY_ID } from "../model/catalog";
 import { useSettingsModelContext } from "../model/SettingsContext";
 export function SaveStatus({ id }: { id?: string }) {
   const { states, queue } = useSettingsModelContext();
@@ -79,13 +79,11 @@ export function SettingsRow({
   children,
   wide = false,
   anchor = true,
-  help = ORIGINAL_HELP[id],
 }: {
   id: string;
   children: ReactNode;
   wide?: boolean;
   anchor?: boolean;
-  help?: string;
 }) {
   const def = BY_ID[id]!;
   return (
@@ -101,7 +99,9 @@ export function SettingsRow({
         >
           {def.label}
         </label>
-        {help && <p className="lr-settings-row__help">{help}</p>}
+        {def.description && (
+          <p className="lr-settings-row__help">{def.description}</p>
+        )}
       </div>
       <div className="lr-settings-row__control">{children}</div>
       <div className="lr-settings-row__status">
@@ -130,13 +130,7 @@ const OPTIONS: Record<string, Array<{ value: string; label: string }>> = {
     { value: "mp4", label: "无损转换为 MP4" },
   ],
 };
-export function SettingControl({
-  id,
-  manualGroup,
-}: {
-  id: string;
-  manualGroup?: string;
-}) {
+export function SettingControl({ id }: { id: string }) {
   const model = useSettingsModelContext();
   const def = BY_ID[id]!;
   const value = model.value(id);
@@ -150,24 +144,14 @@ export function SettingControl({
           "upload-token",
           "upload-directoryTemplate",
         ])
-      : id === "email-enabled" && manualGroup
-        ? model.isDraft([
-            "email-host",
-            "email-port",
-            "email-secure",
-            "email-username",
-            "email-from",
-            "email-recipients",
-            "email-password",
-          ])
-        : false;
+      : false;
   const disabled =
     !model.loaded(id) ||
     !!dependent ||
     (!!connectionDraft && value !== true) ||
     (id === "upload-enabled" &&
       value !== true &&
-      model.connection.phase === "checking") ||
+      ["checking", "waiting"].includes(model.connection.phase)) ||
     (id === "pipeline-delete" && model.value("pipeline-enabled") !== true);
   const common = {
     id: `${id}-control`,
@@ -175,7 +159,7 @@ export function SettingControl({
     disabled,
   };
   const change = (next: unknown, delay = 0) =>
-    model.change(id, next, delay, manualGroup);
+    model.change(id, next, delay);
   let control: ReactNode;
   if (OPTIONS[id])
     control = (
@@ -257,22 +241,39 @@ export function SettingControl({
       ) : (
         switchControl
       );
-  } else if (def.secret)
+  } else if (def.secret) {
+    const phase = model.states[id]?.phase;
+    const saved =
+      (id === "upload-token" && model.models.openlist?.hasToken) ||
+      (id === "email-password" && model.models.email?.passwordSet);
+    const save = () => model.saveSecret(id);
     control = (
-      <Input.Password
-        {...common}
-        value={typeof value === "string" ? value : ""}
-        autoComplete="new-password"
-        placeholder="留空将不会修改"
-        onChange={(e) => change(e.target.value, manualGroup ? 0 : 500)}
-      />
+      <>
+        <Input.Password
+          {...common}
+          value={typeof value === "string" ? value : ""}
+          autoComplete="new-password"
+          placeholder={saved ? "已保存，留空不修改" : "留空将不会修改"}
+          onPressEnter={(e) => {
+            if (!e.nativeEvent.isComposing) save();
+          }}
+          onChange={(e) => change(e.target.value)}
+        />
+        <Button
+          disabled={disabled || phase !== "draft"}
+          loading={phase === "saving" || phase === "pending"}
+          onClick={save}
+        >
+          保存
+        </Button>
+      </>
     );
-  else
+  } else
     control = (
       <Input
         {...common}
         value={Array.isArray(value) ? value.join(", ") : String(value ?? "")}
-        onChange={(e) => change(e.target.value, manualGroup ? 0 : 500)}
+        onChange={(e) => change(e.target.value, 500)}
       />
     );
   return control;

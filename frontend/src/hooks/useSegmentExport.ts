@@ -66,11 +66,13 @@ export function useSegmentExport(
       setBusy(false);
     }
   };
+  const cancel = () => {
+    if (!busy) setSelection({ recordingId, enabled: false, ids: [] });
+  };
   const selectOrSubmit = () => {
     if (busy) return;
     if (!selecting) setSelection({ recordingId, enabled: true, ids: [] });
-    else if (!selectedIds.length)
-      setSelection({ recordingId, enabled: false, ids: [] });
+    else if (!selectedIds.length) cancel();
     else void submit(selectedIds);
   };
   return {
@@ -81,6 +83,7 @@ export function useSegmentExport(
     selectedIds,
     selectedSet,
     select,
+    cancel,
     selectOrSubmit,
   };
 }
