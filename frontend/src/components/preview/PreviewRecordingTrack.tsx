@@ -1,7 +1,6 @@
 import { promptRangeExport } from "../../utils/timeline/promptRangeExport";
 import { playbackClock } from "../../utils/player/playbackClock";
 import { MarkerNavPanel } from "../MarkerNavPanel";
-import { QualityLight } from "../QualityLight";
 
 import RecordingTrack from "../RecordingTrack";
 import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
@@ -38,7 +37,7 @@ type Props = Pick<
     ReturnType<typeof usePreviewLayout>,
     "trackRevealRef" | "setTrackCollapsed"
   > &
-  Pick<ReturnType<typeof usePreviewDanmaku>, "trackGaps" | "streamHealth"> &
+  Pick<ReturnType<typeof usePreviewDanmaku>, "trackGaps"> &
   Pick<
     ReturnType<typeof usePreviewMarkers>,
     "markers" | "quickAddMarker" | "addingMarker" | "markerActions"
@@ -71,7 +70,6 @@ export function PreviewRecordingTrack({
   addingMarker,
   displayPreview,
   recording,
-  streamHealth,
   handleSeekIntent,
   handleSeekCommit,
   seekPlayback,
@@ -201,11 +199,6 @@ export function PreviewRecordingTrack({
               quickAddTitle={shortcutTitle("标记当前位置", previewBinding(shortcutOverrides, "mark"))}
               addingMarker={addingMarker}
               quickAddDisabled={markDisabled}
-              toolbar={
-                recording && !trackClosing ? (
-                  <QualityLight health={streamHealth} />
-                ) : undefined
-              }
               onSeekIntent={handleSeekIntent}
               onSeekCommit={handleSeekCommit}
               onReturnToLive={returnToLive}
