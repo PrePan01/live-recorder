@@ -24,6 +24,7 @@ import {
   roomPolicy,
   DEFAULT_ROOM_POLICY,
   isDefaultPolicy,
+  roomPolicyPatch,
   type RoomPolicy,
 } from "../utils/roomPolicy";
 import RoomPolicyFields, { RoomEnabledControl } from "./RoomPolicyFields";
@@ -77,6 +78,7 @@ export default memo(function RoomManagementCard({
     room.id,
     "management",
   );
+  const showUpload = settings?.autoUpload === true;
   const policy: RoomPolicy = { ...roomPolicy(room), ...draft };
   useEffect(() => {
     if (
@@ -128,7 +130,7 @@ export default memo(function RoomManagementCard({
   const hiddenTags = room.tags.slice(visibleTagCount);
   const save = async (patch: RoomPolicy) => {
     const version = ++policySaveVersion.current;
-    const next = { ...pendingDraft.current, ...patch };
+    const next = roomPolicyPatch({ ...pendingDraft.current, ...patch }, showUpload);
     pendingDraft.current = next;
     setDraft(next);
     setSaving(true);
@@ -382,7 +384,7 @@ export default memo(function RoomManagementCard({
             ) : undefined
           }
         />
-        {(!isDefaultPolicy(policy) || (recordingDirectory && !directoryLocked)) && (
+        {(!isDefaultPolicy(policy, showUpload) || (recordingDirectory && !directoryLocked)) && (
           <div className="lr-room-policy-reset">
             <Button
               type="text"
@@ -394,7 +396,7 @@ export default memo(function RoomManagementCard({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 if (recordingDirectory && !directoryLocked) void saveDirectory(null);
-                if (!isDefaultPolicy({ ...roomPolicy(room), ...pendingDraft.current })) {
+                if (!isDefaultPolicy({ ...roomPolicy(room), ...pendingDraft.current }, showUpload)) {
                   void save(DEFAULT_ROOM_POLICY);
                 }
               }}

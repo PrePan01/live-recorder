@@ -186,6 +186,7 @@ export const DEFAULT_PIPELINE_CONFIG: PipelineConfig = {
 };
 
 export interface SettingsView {
+  autoUpload: boolean;
   recordingDirectory: string;
   recordingPlatformSubfolder: boolean;
   recordingRoomSubfolder: boolean;

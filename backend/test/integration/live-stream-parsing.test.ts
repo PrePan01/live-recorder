@@ -2,12 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
+import { convertToMp4 } from '../../src/recorder/pipeline-ffmpeg.js';
 import { StreamRecordingEngine } from '../../src/recorder/stream-recorder.js';
+import { videoParameterSets, withParameterSets } from '../../src/recorder/flv-config.js';
 import { flvTagTimestamp, type FlvJoinState } from '../../src/recorder/flv-handoff.js';
 import { isFlvSequenceHeader, isFlvVideoKeyframe } from '../../src/recorder/flv-tags.js';
 import type { RecordingResumeOptions } from '../../src/recorder/engine.js';
@@ -32,7 +34,7 @@ function flvFixture(directory: string, name: string, dimensions: string, sampleR
 }
 
 it.each([
-  'keyframe boundary', 'mid-GOP', 'late AAC configuration', '12 Mbps with 4 second GOPs',
+  'keyframe boundary', 'mid-GOP', 'equivalent AVC packets', 'equivalent AAC headers', 'late AAC configuration', '12 Mbps with 4 second GOPs',
 ] as const)('preserves decoded video and audio through a FLV handoff at %s', async scenario => {
   const directory = await mkdtemp(path.join(tmpdir(), 'lr-flv-handoff-'));
   try {
@@ -41,7 +43,6 @@ it.each([
     const source = flvFixture(directory, 'source.flv', longGop ? '1920x1080' : '160x90', 44100, longGop);
     const changed = boundary ? await readFile(flvFixture(directory, 'changed.flv', '192x108', 48000)) : null;
     const recording = path.join(directory, 'recording.flv');
-    const segment = path.join(directory, 'segment.flv');
     const bytes = await readFile(source);
     const tags: Buffer[] = [];
     for (let offset = 13; offset + 15 <= bytes.length;) {
@@ -59,6 +60,34 @@ it.each([
     const config = tags.filter(tag => isFlvSequenceHeader(tag));
     const lateAudio = scenario === 'late AAC configuration';
     const replay = tags.slice(repeatedKey);
+    if (scenario === 'equivalent AVC packets') {
+      // Mirror the CDN repeating SPS/PPS, inserting a timing SEI and rounding CTS
+      // while replaying the same compressed pictures before the first new frame.
+      const header = config.find(tag => tag[0] === 9)!;
+      const sets = videoParameterSets(header.subarray(11, -4))!;
+      replay[0] = withParameterSets(replay[0]!, sets);
+      const at = replay.indexOf(video[joinFrame - 2]!);
+      const packet = Buffer.from(replay[at]!);
+      packet.writeUIntBE(1, 13, 3);
+      const padded = Buffer.concat([packet.subarray(0, 16), Buffer.from('00000003068000', 'hex'), packet.subarray(16)]);
+      padded.writeUIntBE(padded.length - 15, 1, 3);
+      padded.writeUInt32BE(padded.length - 4, padded.length - 4);
+      replay[at] = padded;
+    }
+    if (scenario === 'equivalent AAC headers') {
+      const index = config.findIndex(tag => tag[0] === 8);
+      const original = config[index]!;
+      // Switch to the other representation on reconnect, then repeat the original
+      // header mid-GOP while inspectFlv is still checking overlapping packets.
+      const size = original.readUIntBE(1, 3) === 4 ? 7 : 4;
+      const alternate = Buffer.alloc(15 + size);
+      original.copy(alternate, 0, 0, 15);
+      alternate.writeUIntBE(size, 1, 3);
+      if (size === 7) alternate.writeUIntBE(0x56e500, 15, 3);
+      alternate.writeUInt32BE(11 + size, 11 + size);
+      config[index] = alternate;
+      replay.splice(3, 0, original);
+    }
     if (lateAudio) replay.splice(3, 0, config.find(tag => tag[0] === 8)!);
     const lateHeader = lateAudio ? replay[3] : undefined;
     const backup = Buffer.concat([
@@ -85,7 +114,11 @@ it.each([
       if (name === '/limited') return new Response(null, { status: 429 });
       if (name === '/bad-gateway') return new Response(null, { status: 502 });
       if (name === '/unavailable') return new Response(null, { status: 503 });
-      const data = name === '/original' ? primary : name === '/backup' ? backup : changed!;
+      let data = name === '/original' ? primary : name === '/backup' ? backup : name === '/return' ? bytes : changed!;
+      if (name === '/other-codec') {
+        data = Buffer.from(bytes);
+        data[data.indexOf(config.find(tag => tag[0] === 9)!) + 11] = 0x1c; // legacy HEVC
+      }
       return new Response(new ReadableStream({
         start(controller) {
           // Make the keyframe and delayed AAC header arrive on different reads.
@@ -102,21 +135,11 @@ it.each([
     }) as typeof fetch;
     const state: FlvJoinState = { keyframes: [] };
     let end = 0;
-    let rotations = 0;
     const attempts: string[] = [];
     const flvJoin: NonNullable<RecordingResumeOptions['flvJoin']> = {
       state,
       sameBroadcast: true,
       attempt: event => attempts.push(`${new URL(event.url).pathname}:${event.stage}:${event.error?.details?.httpStatus ?? ''}`),
-      async rotate() {
-        rotations++;
-        delete state.video;
-        delete state.audio;
-        delete state.audioTimestamp;
-        delete state.videoTail;
-        state.keyframes.length = 0;
-        return { filePath: segment, recordingId: 'segment' };
-      },
     };
     async function pull(name: string, append: boolean, alternates: string[] = []) {
       const events = [];
@@ -135,10 +158,11 @@ it.each([
     await pull('/original', false);
     const failedRoute = scenario === 'mid-GOP' ? '/bad-gateway' : lateAudio ? '/unavailable' : '/missing';
     const errorStatus = failedRoute === '/bad-gateway' ? 502 : failedRoute === '/unavailable' ? 503 : 404;
-    expect((await pull(failedRoute, true, ['/backup'])).at(-1)?.type).toBe('completed');
+    const recovered = await pull(failedRoute, true, ['/backup']);
+    expect(recovered.at(-1)?.type).toBe('completed');
+    expect(recovered.some(event => event.type === 'flv_audio_changed')).toBe(false);
     expect(requests).toEqual(['/original', failedRoute, '/backup']);
     expect(attempts).toContain(`${failedRoute}:failed:${errorStatus}`);
-    expect(rotations).toBe(0);
     const joined = await readFile(recording);
 
     const frameHashes = (file: string) => execFileSync(resolveBin('ffmpeg'), [
@@ -175,24 +199,60 @@ it.each([
     expect((await pull('/limited', true, ['/backup'])).at(-1)).toMatchObject({ type: 'error', error: { details: { httpStatus: 429 } } });
     expect(requests.at(-1)).toBe('/limited');
     expect((await pull('/missing', true, ['/missing?second'])).at(-1)).toMatchObject({ type: 'error', error: { details: { httpStatus: 404 } } });
-    expect((await pull('/changed', true)).at(-1)?.type).toBe('completed');
-    expect(rotations).toBe(1);
-    expect(await readFile(recording)).toEqual(joined);
-    expect(frameHashes(segment)).toEqual(frameHashes(path.join(directory, 'changed.flv')));
+    // A different codec needs another line, never a second file or mixed codec bytes.
+    const events = await pull('/other-codec', true, ['/changed']);
+    expect(attempts).toContain('/other-codec:failed:');
+    expect(events.at(-1)?.type).toBe('completed');
+    expect(events.some(event => event.type === 'flv_audio_changed')).toBe(true);
+    // Once the platform omits the broadcast ID, resume at a keyframe without guessing an overlap.
+    flvJoin.sameBroadcast = false;
+    expect((await pull('/return', true)).at(-1)?.type).toBe('completed');
+    const resumed = await readFile(recording);
+    expect(resumed.subarray(0, joined.length).equals(joined)).toBe(true);
+    for (let at = 13; at < resumed.length;) {
+      expect([8, 9, 18]).toContain(resumed[at]);
+      const size = resumed.readUIntBE(at + 1, 3) + 11;
+      expect(resumed.readUInt32BE(at + size)).toBe(size);
+      at += size + 4;
+    }
+    // In-band parameter sets alter keyframe bytes. Compare decoded pixels across both
+    // transitions and verify the same result after the normal conversion pipeline.
+    const pixels = (file: string) => execFileSync(resolveBin('ffmpeg'), [
+      '-v', 'error', '-xerror', '-i', file, '-map', '0:v', '-vf', 'scale=160:90',
+      '-enc_time_base', '1:1000', '-f', 'framemd5', '-',
+    ], { encoding: 'utf8', timeout: 10_000 }).split('\n')
+      .filter(line => /^0,/.test(line)).map(line => line.split(',').at(-1)?.trim());
+    const expected = [...pixels(source), ...pixels(path.join(directory, 'changed.flv')), ...pixels(source)];
+    expect(expected).toHaveLength(180);
+    const converted = await convertToMp4(recording, { normalizeAudio: true });
+    expect(converted).not.toBeNull();
+    for (const file of [recording, converted!.outPath]) {
+      expect(pixels(file)).toEqual(expected);
+      const media = packets(file);
+      const ends = ['video', 'audio'].map(kind => {
+        const times = media.filter(packet => packet.codec_type === kind).map(packet => Number(packet.dts_time));
+        expect(times.length).toBeGreaterThan(170);
+        expect(times.slice(1).every((time, i) => time > times[i]!)).toBe(true);
+        return times.at(-1)!;
+      });
+      expect(Math.abs(ends[0]! - ends[1]!)).toBeLessThan(0.1);
+      execFileSync(resolveBin('ffmpeg'), ['-v', 'error', '-xerror', '-i', file, '-f', 'null', '-'], { timeout: 10_000 });
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }, 20_000);
 
-it('keeps the room active and saves both parts when the cached Bilibili line needs a new file', async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'lr-recording-rotation-'));
+it.each(['bilibili', 'douyin'] as const)('keeps one recording and history entry when a cached %s line changes AVC and AAC settings', async platform => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'lr-recording-resume-'));
   const services = buildServices({ dbPath: ':memory:', mode: 'fake' });
   try {
     const primary = await readFile(flvFixture(directory, 'source.flv', '160x90', 44100));
     const backup = await readFile(flvFixture(directory, 'changed.flv', '192x108', 48000));
     services.settings.save({ ...structuredClone(DEFAULT_SETTINGS), recordingDirectory: directory });
-    const room = services.rooms.create({ platform: 'bilibili', url: 'https://live.bilibili.com/123', displayName: 'handoff' });
-    const adapter = services.adapterFor('bilibili');
+    const url = platform === 'bilibili' ? 'https://live.bilibili.com/123' : 'https://live.douyin.com/123';
+    const room = services.rooms.create({ platform, url, displayName: 'handoff' });
+    const adapter = services.adapterFor(platform);
     const resolve = vi.spyOn(adapter, 'getStreamUrl').mockResolvedValue({
       url: 'https://primary.test/live.flv', alternateUrls: ['https://backup.test/live.flv?token=private-test'],
       format: 'flv', actualQuality: 'original', streamSessionId: 'same-broadcast',
@@ -214,7 +274,7 @@ it('keeps the room active and saves both parts when the cached Bilibili line nee
       expect(await services.manager.maybeStartRecording(room, { streamSessionId: 'same-broadcast' })).toBe(true);
       await vi.waitFor(() => {
         const records = services.recordings.list({ roomId: room.id }).items;
-        expect(records).toHaveLength(2);
+        expect(records).toHaveLength(1);
         expect(records.filter(record => record.state === 'recording')).toHaveLength(1);
         expect(log.mock.calls.some(call => String(call[0]).includes('host=backup.test stage=first_media'))).toBe(true);
       });
@@ -222,13 +282,20 @@ it('keeps the room active and saves both parts when the cached Bilibili line nee
       expect(requests).toEqual(['primary.test', 'backup.test']);
       expect(resolve).toHaveBeenCalledTimes(1);
       expect(log.mock.calls.every(call => !String(call[0]).includes('private-test'))).toBe(true);
+      const original = services.recordings.list({ roomId: room.id }).items[0]!;
+      expect(original.metadata?.flvAudioChanged).toBe(true);
       await services.manager.stopRecording(room.id);
       const records = services.recordings.list({ roomId: room.id }).items;
-      expect(new Set(records.map(record => record.streamSessionId))).toEqual(new Set(['same-broadcast']));
-      expect(new Set(records.map(record => record.filePath)).size).toBe(2);
-      expect(records.every(record => record.fileSizeBytes > 0)).toBe(true);
-      for (const record of records)
-        execFileSync(resolveBin('ffmpeg'), ['-v', 'error', '-xerror', '-i', record.filePath!, '-f', 'null', '-'], { timeout: 10_000 });
+      expect(records).toHaveLength(1);
+      const file = original.filePath!;
+      expect(records[0]).toMatchObject({
+        id: original.id, filePath: file, streamSessionId: 'same-broadcast',
+        state: 'completed', fileSizeBytes: (await stat(file)).size,
+      });
+      expect(file).not.toContain('续录');
+      expect((await readdir(path.dirname(file))).filter(name => name.endsWith('.flv'))).toEqual([path.basename(file)]);
+      expect(records[0]!.fileSizeBytes).toBeGreaterThan(primary.length);
+      execFileSync(resolveBin('ffmpeg'), ['-v', 'error', '-xerror', '-i', file, '-f', 'null', '-'], { timeout: 10_000 });
     } finally {
       log.mockRestore();
     }

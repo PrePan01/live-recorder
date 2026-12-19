@@ -7,7 +7,7 @@ const hooks = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0,
   effects: [] as Array<() => void>,
   store: { editRoom: vi.fn(), favoriteRoom: vi.fn() },
-  settings: null as { recordingDirectory: string } | null,
+  settings: null as { recordingDirectory: string; autoUpload?: boolean } | null,
   message: { error: vi.fn() },
 }));
 vi.mock("react", async (original) => ({
@@ -135,6 +135,22 @@ it.each([
   expect(elements(state.props.children as ReactNode).map(el =>
     el.type === "tag" ? el.props.children : el.type,
   )).toEqual(["status", ...labels]);
+});
+
+it("resets an upload opt-out only when the global switch is on", async () => {
+  const room = { id: "upload-room", displayName: "测试房间", tags: [], ...DEFAULT_ROOM_POLICY, uploadEnabled: false } as unknown as Room;
+  hooks.settings = { recordingDirectory: "/tmp", autoUpload: false };
+  expect(render(room).reset).toBeUndefined();
+  render({ ...room, autoRecord: true }).reset!();
+  expect(hooks.store.editRoom.mock.calls[0][1]).not.toHaveProperty("uploadEnabled");
+  await Promise.resolve();
+  render(room);
+  hooks.settings.autoUpload = true;
+  render(room).reset!();
+  expect(hooks.store.editRoom.mock.calls[1][1]).toMatchObject({ uploadEnabled: null });
+  await Promise.resolve();
+  expect(render({ ...room, uploadEnabled: null }).reset).toBeUndefined();
+  expect(render(room).fields.value.uploadEnabled).toBe(false);
 });
 
 describe("room policy reset with overlapping saves", () => {

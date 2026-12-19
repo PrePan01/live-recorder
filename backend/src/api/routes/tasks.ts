@@ -11,6 +11,7 @@ export interface TaskItem {
   recordingId?: string;
   title: string;
   state: string;
+  transfer?: import('../../types/upload.js').UploadTransfer;
   progressPercent?: number;
   step?: string | null;
   etaSeconds?: number | null;
@@ -114,13 +115,15 @@ export function registerTaskRoutes(
       }
 
       // ③ 上传在途。
-      for (const job of services.uploader.uploadRepo.list({ limit: 100 })) {
+      for (const job of services.uploader.uploadRepo.active()) {
         if (job.status !== "queued" && job.status !== "running") continue;
         const rec = services.recordings.get(job.recordingId);
         tasks.push({
           id: job.id,
           kind: "upload",
-          title: rec?.streamTitle ?? "",
+          title: rec?.streamTitle || rec?.roomName || "录制文件",
+          recordingId: job.recordingId,
+          ...(job.transfer ? {transfer: job.transfer} : {}),
           state: job.status,
           progressPercent: job.progress,
           error: job.error ?? null,
@@ -224,7 +227,9 @@ export function registerTaskRoutes(
               kind: "upload",
               title:
                 services.recordings.get(upload.recordingId)?.streamTitle ?? "",
-              state: upload.status === "ok" ? "completed" : upload.status,
+              recordingId: upload.recordingId,
+              ...(upload.transfer ? {transfer:upload.transfer} : {}),
+              state: upload.status === "ok"  ? "completed" : upload.status,
               progressPercent: upload.progress,
               error: upload.error,
               updatedAt: upload.updatedAt,

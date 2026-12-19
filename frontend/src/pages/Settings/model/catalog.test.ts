@@ -8,6 +8,14 @@ import {
   validateValue,
 } from "./catalog";
 describe("settings catalog", () => {
+  it("省略描述时保留关键词检索，不把缺失的描述作为文本索引", () => {
+    expect(BY_ID.theme.description).toBeUndefined();
+    expect(searchSettings("浅色", false, () => false)).toContain(BY_ID.theme);
+    expect(searchSettings("undefined", false, () => false)).toEqual([]);
+    expect(searchSettings("最高支持 600 秒", false, () => false)).toContain(
+      BY_ID["highlight-enabled"],
+    );
+  });
   it("小红书设置项与抖音/B站同口径可搜可校验", () => {
     expect(
       searchSettings("cookie", false, () => false).map((d) => d.id),

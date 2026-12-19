@@ -45,6 +45,15 @@
   padding-block: 0;
 }
 
+.lr-history-page .ant-table-tbody .ant-btn.ant-btn-sm.lr-upload-history-progress {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  height: auto;
+  padding-inline: 4px;
+  text-align: left;
+}
+
 .lr-history-title-cell {
   display: flex;
   width: 100%;

@@ -36,9 +36,10 @@ describe('cloudFinalizingText', () => {
     expect(t).toContain('正在确认远端文件');
   });
 
-  it('超 3 分钟 → 无需手动重传', () => {
+  it('超 3 分钟仍显示自动确认状态与已等待时长', () => {
     const t = cloudFinalizingText(new Date(NOW - 5 * 60_000).toISOString(), NOW);
-    expect(t).toContain('无需手动重传');
+    expect(t).toContain('仍在自动确认');
+    expect(t).toContain('已等待 5 分钟');
   });
 });
 

@@ -52,6 +52,7 @@ import {
   useDanmakuListVisibility,
 } from "./danmuku/DanmakuListModalLayout";
 import DanmakuSettings from "./danmuku/DanmakuSettings";
+import { QualityLight } from "./QualityLight";
 import RecordingStopIcon from "./RecordingStopIcon";
 import VideoPlayer from "./VideoPlayer";
 
@@ -394,17 +395,22 @@ export default function PreviewModal({
         title={
           <div ref={shortcutAnchor} className="lr-preview-modal__header">
             <div className="lr-preview-modal__heading">
-              {streamTitle && (
-                <Typography.Text ellipsis={{ tooltip: streamTitle }}>
-                  {streamTitle}
+              <div className="lr-preview-modal__titles">
+                {streamTitle && (
+                  <Typography.Text ellipsis={{ tooltip: streamTitle }}>
+                    {streamTitle}
+                  </Typography.Text>
+                )}
+                <Typography.Text
+                  className="lr-preview-modal__name"
+                  ellipsis={{ tooltip: live.displayName }}
+                >
+                  {live.displayName}
                 </Typography.Text>
+              </div>
+              {displayedTrack && recording && !trackClosing && (
+                <QualityLight health={streamHealth} compact={portrait} />
               )}
-              <Typography.Text
-                className="lr-preview-modal__name"
-                ellipsis={{ tooltip: live.displayName }}
-              >
-                {live.displayName}
-              </Typography.Text>
             </div>
             <Space className="lr-preview-modal__header-actions" size={4}>
               <VideoScreenshotButton
@@ -515,7 +521,6 @@ export default function PreviewModal({
               addingMarker={addingMarker}
               displayPreview={displayPreview}
               recording={recording}
-              streamHealth={streamHealth}
               handleSeekIntent={handleSeekIntent}
               handleSeekCommit={seekManually}
               seekPlayback={seekPlayback}

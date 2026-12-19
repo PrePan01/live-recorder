@@ -73,6 +73,11 @@ export class RecorderManager {
   /** Prevent manual and scheduler starts from both passing the async preflight. */
   private starting = new Set<string>();
   private backgroundTasks = 0;
+  recordingStarts = 0;
+  get finishingForExit(): boolean {
+    return this.sessionController.finishing > 0 || this.confirmTimers.size > 0 ||
+      this.highlightExportJobs.size > 0 || this.services.clipQueueManager.busy;
+  }
   /** 正在退出：只等写流落盘，不再收尾/通知/跑后处理（状态交给下次启动的恢复流程）。 */
   private shuttingDown = false;
   wallRecorder: import("../recorder/wall-recording.js").WallRecorder | null = null;
@@ -80,8 +85,18 @@ export class RecorderManager {
   private updateReservedUntil = 0;
   get preparingUpdate(): boolean { return this.services.clock.now() < this.updateReservedUntil; }
 
-  reserveIdleForUpdate(): boolean {
-    if (this.busy) return false;
+  private exitOwner: string | undefined;
+
+  releaseExit(owner: string): boolean {
+    if (!owner || this.exitOwner !== owner) return false;
+    this.updateReservedUntil = 0;
+    this.exitOwner = undefined;
+    return true;
+  }
+
+  reserveIdleForUpdate(owner?: string): boolean {
+    if (this.busy || (this.preparingUpdate && this.exitOwner !== owner)) return false;
+    this.exitOwner = owner;
     // A shell that disappears between reservation and shutdown must not block future recordings.
     this.updateReservedUntil = this.services.clock.now() + 15_000;
     return true;
@@ -1029,6 +1044,7 @@ export class RecorderManager {
       session.resolveDone = resolveDone;
       session.startupTrace = startupTrace;
       this.active.set(room.id, session);
+      this.recordingStarts++;
       this.services.events.emit({
         type: "room:updated",
         data: this.enrichRoom(this.services.rooms.get(room.id)!),

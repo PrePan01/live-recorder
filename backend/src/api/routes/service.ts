@@ -33,14 +33,38 @@ export async function isDirectoryAvailable(directory: string | undefined | null)
   }
 }
 
-export function registerServiceRoutes(app: FastifyInstance, services: Services): void {
+export function registerServiceRoutes(app: FastifyInstance, services: Services, writingTasks = () => false): void {
   // 高频轻量采样，不触发磁盘检测或数据库查询。
   app.get('/api/v1/service/download-speed', async (_req, reply) => reply.send({
     bytesPerSecond: services.manager.recordingDownloadBytesPerSecond(),
   }));
+  // The native shell polls independently of WebView visibility. A new recording
+  // or a failed upload remains observable even if it ended between two polls.
+  const exitState = () => ({
+    starts: services.manager.recordingStarts,
+    failures: services.uploader.failures,
+    recordings: services.manager.activeRecordingCount,
+    uploads: services.uploader.uploadRepo.active().length,
+    finishing: writingTasks() || services.uploader.finishing || (services.manager.busy && !services.manager.activeRecordingCount) || services.pipeline.busy || services.exporter.busy || services.manager.finishingForExit,
+  });
+  const canReserve = (owner?:string) => !writingTasks() && !services.uploader.busy && !services.uploader.uploadRepo.active().length &&
+    !services.pipeline.busy && !services.exporter.busy && !services.manager.finishingForExit &&
+    services.manager.reserveIdleForUpdate(owner);
+  app.get('/api/v1/service/exit-status', async () => exitState());
+  app.post('/api/v1/service/prepare-exit', async (req) => {
+    const { starts, failures, owner } = req.body as {starts?:number; failures?:number;owner?:string} ?? {};
+    const state = exitState();
+    if (starts !== state.starts) return { ready:false, reason:'有新录制开始，已取消自动退出' };
+    if (failures !== state.failures) return { ready:false, reason:'上传失败、被取消或结果待确认，已取消自动退出，请查看录制历史' };
+    return { ready: canReserve(typeof owner === 'string' && owner ? owner : 'legacy-exit') };
+  });
+  app.post('/api/v1/service/release-exit', async (req) => {
+    const owner = (req.body as {owner?:unknown})?.owner;
+    return { released: typeof owner === 'string' && services.manager.releaseExit(owner) };
+  });
   // 桌面原生电源控制使用独立轻量端点，不依赖磁盘检测或 WebView 是否可见。
   app.post('/api/v1/service/prepare-update', async (_req, reply) => reply.send({
-    ready: !services.pipeline.busy && !services.exporter.busy && services.manager.reserveIdleForUpdate(),
+    ready: canReserve(),
   }));
   app.get('/api/v1/service/power', async (_req, reply) => reply.send({
     preventSleep: services.manager.shouldPreventSystemSleep(),
@@ -65,7 +89,7 @@ export function registerServiceRoutes(app: FastifyInstance, services: Services):
     return reply.send({
       serviceStatus: {
         state: 'running',
-        version: '1.7.3',
+        version: '1.7.4',
         uptimeSeconds: Math.round((services.clock.now() - services.startedAt) / 1000),
         setupCompleted: Boolean(directory?.length),
         directoryAvailable,

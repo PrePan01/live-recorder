@@ -6,6 +6,7 @@ export const MEDIA_IDLE_MS = 30_000;
 /** Measures only time spent waiting on the upstream. Local writer admission,
  * preview consumers and generator suspension never count as network silence. */
 export class StreamHealth {
+  private earlyTimer: ReturnType<typeof setTimeout> | undefined;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private waitingSince: number | null = null;
   private mediaWaitMs = 0;
@@ -16,6 +17,7 @@ export class StreamHealth {
     private readonly idleMs: number,
     private readonly mediaMs: number,
     private readonly interrupt: () => void,
+    private readonly early?: () => void,
   ) {}
   received(progress: boolean, observeMedia = false): void {
     this.started = true;
@@ -28,6 +30,10 @@ export class StreamHealth {
     const remaining = this.media
       ? this.mediaMs - this.mediaWaitMs
       : this.idleMs;
+    if (this.media && this.early) {
+      this.earlyTimer = setTimeout(this.early, Math.max(1, 1500 - this.mediaWaitMs));
+      this.earlyTimer.unref();
+    }
     const timeout = Math.max(1, Math.min(this.idleMs, remaining));
     this.timer = setTimeout(() => {
       // Give queued I/O one turn to resolve a read after an event-loop pause.
@@ -64,6 +70,7 @@ export class StreamHealth {
     this.timer.unref();
   }
   pause(): void {
+    clearTimeout(this.earlyTimer);
     if (this.waitingSince !== null)
       this.mediaWaitMs +=
         performance.now() - (this.waitingSince ?? performance.now());

@@ -664,3 +664,22 @@ describe("live cover metadata", () => {
     ).toBeUndefined();
   });
 });
+
+it("exposes only same-quality AVC transport streams as Bilibili repair sources", async () => {
+  const codec = (codec_name: string, current_qn: number, base_url: string) => ({
+    codec_name, current_qn, base_url, url_info: [{ host: "https://cdn.test", extra: "?id=1" }],
+  });
+  const adapter = new BilibiliAdapter(mockFetcher(() => livePayload({
+    live_time: 1700000000, playurl_info: { playurl: { stream: [
+      { protocol_name: "http_stream", format: [
+        { format_name: "flv", codec: [codec("avc", 10000, "/a.flv")] },
+      ] },
+      { protocol_name: "http_hls", format: [
+        { format_name: "ts", codec: [codec("avc", 400, "/low"), codec("hevc", 10000, "/hevc"), codec("avc", 10000, "/ts")] },
+        { format_name: "fmp4", codec: [codec("avc", 10000, "/mp4")] },
+      ] },
+    ] } },
+  })));
+  const source = await adapter.getStreamUrl("https://live.bilibili.com/123", "original");
+  expect(source.recoveryPlaylists).toEqual(["https://cdn.test/ts?id=1"]);
+});

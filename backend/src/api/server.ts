@@ -52,9 +52,15 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   const app = Fastify({ logger: false, forceCloseConnections: true });
   const writes = new Set<string>();
   const recordingWrites = new Set<string>();
+  const taskWrites = new Set<string>();
   app.addHook('preHandler', async (req, reply) => {
     if (services.resetting) throw new AppError('DIAGNOSTIC_CONFLICT', '正在重置，请稍后重试');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const affectsTasks = /^\/api\/v1\/(?:uploads|recordings|pipeline|clips|exports|settings\/openlist\/2fa)(?:\/|\?|$)/.test(req.url);
+      if (services.manager.preparingUpdate && affectsTasks) {
+        throw new AppError('DIAGNOSTIC_CONFLICT', '服务即将退出，请稍后再试');
+      }
+      if (affectsTasks) taskWrites.add(req.id);
       writes.add(req.id);
       // An aborted insight request can close the socket before onResponse.
       if (req.routeOptions.url === '/api/v1/rooms/insights/batch') {
@@ -65,6 +71,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   });
   app.addHook('onResponse', async (req) => {
     writes.delete(req.id);
+    taskWrites.delete(req.id);
     recordingWrites.delete(req.id);
   });
   const sse = new SSEBroadcaster();
@@ -185,7 +192,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   registerSettingsRoutes(app, services);
   registerRecordingCacheRoutes(app, services, () => recordingWrites.size > 0);
   registerAlertRoutes(app, services);
-  registerServiceRoutes(app, services);
+  registerServiceRoutes(app, services, () => taskWrites.size > 0);
   registerConfigRoutes(app, services, () => analytics.invalidate());
   registerTagRoutes(app, services);
   registerSearchRoutes(app, services);
@@ -220,6 +227,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
     // 关库之前先把正在录制的会话收尾：停拉流并等写流落盘关闭。
     // 否则退出时最后几秒数据还在缓冲里就没了，记录也会留在"录制中"。
     await services.manager.shutdown();
+    await services.uploader.shutdown();
     sse.stop();
     services.db.close();
   });

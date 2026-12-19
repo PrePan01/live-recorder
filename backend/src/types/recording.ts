@@ -32,6 +32,8 @@ export type PipelineStatus = 'not_required' | 'queued' | 'running' | 'ok' | 'par
 
 /** 后处理 sidecar 元数据（V5）：录制完成后由管线写入，供历史页展示真实时长/断流次数/清晰度/大小。 */
 export interface RecordingMetadata {
+  /** AAC 配置在重连后变化，转 MP4 时须统一音频采样参数。 */
+  flvAudioChanged?: boolean;
   source?: { width: number; height: number; videoCodec: string; audioCodec: string };
   durationMs: number | null;
   segmentCount: number;
@@ -79,7 +81,7 @@ export interface Recording {
   /** V5 封面帧路径（可选，媒体封面占位 404）。 */
   coverPath?: string;
   /** V5 最近上传任务快照（历史页上传状态列，无任务时缺省）。 */
-  upload?: { status: UploadJobStatus; progress: number; remotePath: string | null; error: string | null };
+  upload?: { transfer?: import('./upload.js').UploadTransfer; status: UploadJobStatus; progress: number; remotePath: string | null; error: string | null };
   /** 结束原因（录制收尾时写入；进行中的录制缺省）。 */
   endReason?: RecordingEndReason;
   /** 录制中途累计缺失时长（毫秒）：中断恢复后未录到的时间总和，历史页标注"中途缺失 N 秒"。 */

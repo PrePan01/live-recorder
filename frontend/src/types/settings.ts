@@ -43,6 +43,7 @@ export interface MailSettings {
 }
 
 export interface Settings {
+  autoUpload?: boolean;
   recordingDirectory: string;
   recordingPlatformSubfolder?: boolean;
   recordingRoomSubfolder?: boolean;

@@ -40,6 +40,8 @@ export interface NativeBridge {
   startBilibiliAuthorization(): Promise<void>;
   onBilibiliAuthorized(cb: () => void): () => void;
   quit(): Promise<void>;
+  waitForUploads?(instanceId:string,starts:number,failures:number):Promise<void>;
+  cancelUploadExit?():Promise<void>;
   notify(title: string, body: string): Promise<void>;
   pickDirectory(): Promise<string | null>;
   openPath(path: string): Promise<void>;
@@ -211,6 +213,14 @@ class TauriBridge implements NativeBridge {
       if (disposed) off(); else unlisten = off;
     });
     return () => { disposed = true; unlisten?.(); };
+  }
+
+  waitForUploads(instanceId: string, starts: number, failures: number) {
+    return this.invoke<void>('wait_for_uploads', { instanceId, starts, failures });
+  }
+
+  cancelUploadExit() {
+    return this.invoke<void>('cancel_upload_exit');
   }
 
   async quit(): Promise<void> {

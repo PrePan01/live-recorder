@@ -70,8 +70,10 @@ export function useRecordingTrack({
   >({});
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<RecordingMarker | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const addPositionRef = useRef(0);
+  const [editDraft, setEditDraft] = useState("");
+  const [labelPosition, setLabelPosition] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const openingLabel = useRef(false);
   const submitLock = useRef(false);
   const [collapsed, setCollapsed] = useLocalPref<boolean>(
     LOCAL_STORAGE_KEYS.recordingTrackCollapsed,
@@ -387,42 +389,51 @@ export function useRecordingTrack({
           : marker.endPositionSeconds - marker.positionSeconds,
     });
   };
+  const cancelLabel = () => {
+    if (submitLock.current) return;
+    setDraft("");
+    setLabelPosition(null);
+  };
   const submit = async () => {
-    const text = draft.trim();
-    if (!text || submitLock.current) return;
+    const text = (editing ? editDraft : draft).trim();
+    if (!text || submitLock.current || (!editing && labelPosition == null)) return;
     submitLock.current = true;
+    setSaving(true);
     try {
-      if (editing) await onEdit?.(editing.id, text);
-      else await onAdd?.(text, addPositionRef.current);
+      if (editing) {
+        await onEdit?.(editing.id, text);
+        setEditing(null);
+      } else if (labelPosition != null) {
+        await onAdd?.(text, labelPosition);
+        setDraft("");
+        setLabelPosition(null);
+      }
     } catch {
-      // 宿主展示保存错误，保留草稿以便重试。
-      return;
+      // 宿主展示保存错误，保留草稿和点击位置以便重试。
     } finally {
       submitLock.current = false;
+      setSaving(false);
     }
-    setDraft("");
-    setEditing(null);
-    setEditorOpen(false);
   };
-  const openEdit = async (marker?: RecordingMarker) => {
+  const openEdit = (marker: RecordingMarker) => {
     if (submitLock.current) return;
-    // 锁定打开标签编辑器时的位置，输入文字和保存期间时间轴仍会推进。
-    if (!marker) {
-      try {
-        addPositionRef.current = getMarkerPosition
-          ? await getMarkerPosition()
-          : Math.max(
-              0,
-              Math.floor(markerPositionSecond ?? positionSecond ?? 0),
-            );
-      } catch {
-        message.error("播放位置尚未就绪，请稍后重试");
-        return;
-      }
+    setEditing(marker);
+    setEditDraft(marker.text);
+  };
+  const openLabel = async () => {
+    if (openingLabel.current || labelPosition != null || submitLock.current) return;
+    openingLabel.current = true;
+    try {
+      // 输入期间仍可播放和拖动，标签始终使用点击时的位置。
+      const second = getMarkerPosition
+        ? await getMarkerPosition()
+        : Math.max(0, Math.floor(markerPositionSecond ?? positionSecond ?? 0));
+      setLabelPosition(second);
+    } catch {
+      message.error("播放位置尚未就绪，请稍后重试");
+    } finally {
+      openingLabel.current = false;
     }
-    setEditing(marker ?? null);
-    setDraft(marker?.text ?? "");
-    setEditorOpen(true);
   };
   const railJump = (event: React.PointerEvent) => {
     if (mode === "playback" || !rangeSelection) {
@@ -538,8 +549,12 @@ export function useRecordingTrack({
     setDraft,
     editing,
     setEditing,
-    editorOpen,
-    setEditorOpen,
+    editDraft,
+    setEditDraft,
+    labelPosition,
+    openLabel,
+    cancelLabel,
+    saving,
     collapsed,
     movedRef,
     markerClickTimer,

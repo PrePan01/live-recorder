@@ -6,6 +6,7 @@ export interface TaskItem {
   recordingId?: string;
   title: string;
   state: string;
+  transfer?: import("../api/openlist").UploadTransfer;
   progressPercent?: number;
   step?: string | null;
   etaSeconds?: number | null;

@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS } from '../../src/config/defaults.js';
 import { DEFAULT_PIPELINE_CONFIG } from '../../src/types/settings.js';
 import { recoverOrphanPipelineRuns } from '../../src/core/recovery.js';
 import { resolveBaseName } from '../../src/storage/file-organizer.js';
+import { resolveRemotePath } from '../../src/core/upload/files.js';
 import { OPENLIST_2FA_REQUIRED, OPENLIST_AUTH_FAILED, UploadManager, RealWebDavClient } from '../../src/core/upload-manager.js';
 
 async function waitFor(fn: () => boolean, timeoutMs = 8000): Promise<void> {
@@ -717,7 +718,7 @@ describe('OpenList 成功后删除本地源文件', () => {
     services.recordings.update(rec.id, { filePath: output });
     const run = services.pipeline.repo.createRun({ recordingId: rec.id, configSnapshot: {} });
     const sidecar = services.pipeline.repo.createArtifact({ runId: run.id, step: 'sidecar' });
-    services.pipeline.repo.setArtifact(sidecar.id, { status: 'ok', path: source });
+    services.pipeline.repo.setArtifact(sidecar.id, { status: 'ok', path: source, sourceIdentity: (await import('../../src/core/upload/transfer.js')).identity(source) });
     const coverArtifact = services.pipeline.repo.createArtifact({ runId: run.id, step: 'cover' });
     services.pipeline.repo.setArtifact(coverArtifact.id, { status: 'ok', path: cover });
     const archiveArtifact = services.pipeline.repo.createArtifact({ runId: run.id, step: 'archive' });
@@ -827,7 +828,7 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
       [207, true, null],
       [200, true, null],
       [401, false, '认证失败'],
-      [403, false, '认证失败'],
+      [403, false, '访问被拒绝'],
       [404, false, '地址路径无效'],
       [500, false, 'HTTP 500'],
     ] as const) {
@@ -935,7 +936,7 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     const job = await um1.enqueue(rec.id);
     expect(job).not.toBeNull();
     await waitFor(() => um1.uploadRepo.get(job!.id)?.status === 'ok');
-    um1.uploadRepo.update(job!.id, { status: 'queued' });
+    um1.uploadRepo.update(job!.id, { status: 'queued', progress: 0, remotePath: null });
 
     // 重启：新 UploadManager（内存队列空），resumePending 应从 DB 恢复并续传完成。
     const um2 = new UploadManager(services, { async put() { puts += 1; } });
@@ -943,13 +944,13 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     await waitFor(() => um2.uploadRepo.get(job!.id)?.status === 'ok');
     expect(puts).toBeGreaterThanOrEqual(2);
 
-    // running（进程中断于上传中）也应被恢复为 queued 续传。
+    // 旧版 running 任务没有会话，可能已交付，不得自动重发。
     const job2 = await um2.enqueue(rec.id);
     um2.uploadRepo.update(job2!.id, { status: 'running' });
     const um3 = new UploadManager(services, { async put() { puts += 1; } });
     expect(um3.resumePending()).toBe(1);
-    expect(um3.uploadRepo.get(job2!.id)?.status).toBe('queued');
-    await waitFor(() => um3.uploadRepo.get(job2!.id)?.status === 'ok');
+    expect(um3.uploadRepo.get(job2!.id)?.status).toBe('unconfirmed');
+    expect(puts).toBe(2);
   });
 
   it('GET /recordings attaches latest upload snapshot (#190)', async () => {
@@ -1231,7 +1232,7 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     await expect(access(file)).resolves.toBeUndefined();
   });
 
-  it('treats an ambiguous PUT 504 as success when PROPFIND confirms the complete remote file', async () => {
+  it('does not accept length alone after a lost PUT response', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'lr-dav-verify-'));
     const file = path.join(dir, 'verified.flv');
     await writeFile(file, 'flvdata');
@@ -1256,16 +1257,16 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
       return new Response('', { status: 504 });
     }) as typeof fetch;
     try {
-      await client.put('https://dav.example.com/dav/verified.flv', file, 'u', 'tok', (pct) => progress.push(pct));
+      await expect(client.put('https://dav.example.com/dav/verified.flv', file, 'u', 'tok', (pct) => progress.push(pct))).rejects.toThrow('待确认');
     } finally {
       globalThis.fetch = orig;
     }
     expect(putCalls).toBe(1);
-    expect(verifyCalls).toBe(1);
-    expect(progress.at(-1)).toBe(100);
+    expect(verifyCalls).toBe(0);
+    expect(progress.at(-1)).not.toBe(100);
   });
 
-  it('#24: 云盘写入完成（serverPct=100）但任务未翻 succeeded → 立即远端核验判定成功，不再等卡滞窗口', async () => {
+  it('云端进度 100 仍需等待本次任务明确完成', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'lr-task-verify-'));
     const file = path.join(dir, 'v.flv');
     const bytes = Buffer.alloc(64, 7);
@@ -1287,7 +1288,7 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
       }
       if (url.includes('/api/task/upload/info')) {
         pollCalls += 1;
-        return new Response(JSON.stringify({ code: 200, data: { id: 't-verify', state: 'running', progress: 100 } }), { status: 200 });
+        return new Response(JSON.stringify({ code: 200, data: { id: 't-verify', state: pollCalls>1 ? 2 : 'running', progress: 100 } }), { status: 200 });
       }
       if (init?.method === 'PROPFIND') {
         propfindCalls += 1;
@@ -1301,9 +1302,8 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
       globalThis.fetch = orig;
     }
     expect(progress.at(-1)).toBe(100);
-    // 立即核验命中（远小于 taskStallTimeoutMs=60s），而非等卡滞窗口。
-    expect(pollCalls).toBeLessThanOrEqual(5);
-    expect(propfindCalls).toBeGreaterThan(0);
+    expect(pollCalls).toBe(2);
+    expect(propfindCalls).toBe(0);
   });
 
   it('uses the OpenList background task API and reports its server-side progress', async () => {
@@ -1364,7 +1364,7 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     expect(progress).toEqual(expect.arrayContaining([50, 59, 86, 100]));
   });
 
-  it('#229 multipart 分片并发上传：分片→complete(As-Task)→任务轮询成功', async () => {
+  it('#229 multipart 分片并发上传：分片→complete 确认完成', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'lr-multipart-'));
     const file = path.join(dir, 'big.flv');
     await writeFile(file, Buffer.alloc(40)); // 40B，配合小阈值/小 chunk 触发分片
@@ -1377,17 +1377,18 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     globalThis.fetch = (async (input, init) => {
       const url = String(input);
       if (init?.method === 'MKCOL') return new Response('', { status: 201 });
-      if (url.includes('/api/fs/multipart')) {
-        if (url.includes('action=complete')) {
-          completeCalls += 1;
-          return new Response(JSON.stringify({ code: 200, data: { task: { id: 'mt-task', state: 'running', progress: 100 } } }), { status: 200 });
-        }
-        chunkCalls.push((init?.headers as Record<string, string>)['X-Chunk-Index'] ?? '');
-        return new Response(JSON.stringify({ code: 200, data: { upload_id: 'sess-1' } }), { status: 200 });
+      if(url.endsWith('/auth/login'))return Response.json({code:200,data:{token:'jwt'}});
+      const snap={upload_id:'sess-1',chunk_size:16,size:40,total_chunks:3,state:'receiving',received_bytes:0,received:[]};
+      if(url.endsWith('/init'))return Response.json({code:200,data:snap});
+      if(url.endsWith('/chunk')){
+        const index=Number((init!.headers as Record<string,string>)['X-Chunk-Index']);
+        chunkCalls.push(String(index));
+        for await(const _ of init!.body as unknown as AsyncIterable<Buffer>){ /* consume */ }
+        return Response.json({code:200,data:{...snap,received:[[index,index]]}});
       }
-      if (url.includes('/api/task/upload/info')) {
-        taskCalls += 1;
-        return new Response(JSON.stringify({ code: 200, data: { id: 'mt-task', state: 'succeeded', progress: 100 } }), { status: 200 });
+      if(url.endsWith('/complete')){
+        completeCalls++;
+        return Response.json({code:200,data:{...snap,state:'completed',received_bytes:40}});
       }
       return new Response('', { status: 500 });
     }) as typeof fetch;
@@ -1396,10 +1397,10 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     } finally {
       globalThis.fetch = orig;
     }
-    // 40B / 16B chunk = 3 片（0/1/2），分片 0 建立会话，其余并发。
+    // 初始化后按服务端给出的大小发送 3 片。
     expect(chunkCalls).toEqual(expect.arrayContaining(['0', '1', '2']));
     expect(completeCalls).toBe(1);
-    expect(taskCalls).toBeGreaterThan(0);
+    expect(taskCalls).toBe(0);
     expect(progress[progress.length - 1]).toBe(100);
   });
 
@@ -1410,11 +1411,14 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     const client = new RealWebDavClient({ multipartThresholdBytes: 1, multipartChunkSizeBytes: 16, taskPollIntervalMs: 1, taskPollTimeoutMs: 1_000 });
     const orig = globalThis.fetch;
     let singlePut = 0;
+    let initCalls = 0;
     globalThis.fetch = (async (input, init) => {
       const url = String(input);
       if (init?.method === 'MKCOL') return new Response('', { status: 201 });
-      if (url.includes('/api/fs/multipart')) return new Response('', { status: 404 });
-      if (init?.method === 'PUT') { singlePut += 1; return new Response('', { status: 200 }); }
+      if(url.endsWith('/auth/login'))return Response.json({code:200,data:{token:'jwt'}});
+      if (url.endsWith('/multipart/init')) {initCalls++;return new Response('', { status: 404 });}
+      if(url.includes('/task/upload/info'))return Response.json({code:200,data:{id:'fallback',state:2,total_bytes:40}});
+      if (init?.method === 'PUT') { for await(const _ of init.body as unknown as AsyncIterable<Buffer>){} singlePut += 1; return Response.json({code:200,data:{task:{id:'fallback'}}}); }
       return new Response('', { status: 500 });
     }) as typeof fetch;
     try {
@@ -1422,7 +1426,8 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     } finally {
       globalThis.fetch = orig;
     }
-    expect(singlePut).toBeGreaterThan(0);
+    expect(singlePut).toBe(1);
+    expect(initCalls).toBe(1);
   });
 
   // #23 覆盖补全：客户端 put() 内部各失败路径直接断言（PrePan：测试覆盖所有可能导致上传失败的情况）。
@@ -1456,7 +1461,10 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
       const url = String(input);
       if (init?.method === 'MKCOL') return new Response('', { status: 201 });
       if (url.endsWith('/api/auth/login')) return new Response(JSON.stringify({ code: 200, data: { token: 'jwt' } }), { status: 200 });
-      if (url.endsWith('/api/fs/put')) return new Response(JSON.stringify({ code: 200, data: { task: { id: 't1', state: 'pending', progress: 0 } } }), { status: 200 });
+      if (url.endsWith('/api/fs/put')) {
+        for await (const _chunk of init?.body as unknown as AsyncIterable<Buffer>) { /* consume */ }
+        return new Response(JSON.stringify({ code: 200, data: { task: { id: 't1', state: 'pending', progress: 0 } } }), { status: 200 });
+      }
       if (url.includes('/api/task/upload/info')) return new Response(JSON.stringify({ code: 200, data: { id: 't1', state: 'failed', error: '资源不存在(00010010)' } }), { status: 200 });
       return new Response('', { status: 500 });
     }) as typeof fetch;
@@ -1477,7 +1485,10 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
       const url = String(input);
       if (init?.method === 'MKCOL') return new Response('', { status: 201 });
       if (url.endsWith('/api/auth/login')) return new Response(JSON.stringify({ code: 200, data: { token: 'jwt' } }), { status: 200 });
-      if (url.endsWith('/api/fs/put')) return new Response(JSON.stringify({ code: 200, data: { task: { id: 't1', state: 'running', progress: 50 } } }), { status: 200 });
+      if (url.endsWith('/api/fs/put')) {
+        for await (const _chunk of init?.body as unknown as AsyncIterable<Buffer>) { /* consume */ }
+        return new Response(JSON.stringify({ code: 200, data: { task: { id: 't1', state: 'running', progress: 50 } } }), { status: 200 });
+      }
       if (url.includes('/api/task/upload/info')) return new Response(JSON.stringify({ code: 200, data: { id: 't1', state: 'running', progress: 60, error: '资源配额不足' } }), { status: 200 });
       return new Response('', { status: 500 });
     }) as typeof fetch;
@@ -1500,7 +1511,10 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
       const url = String(input);
       if (init?.method === 'MKCOL') return new Response('', { status: 201 });
       if (url.endsWith('/api/auth/login')) return new Response(JSON.stringify({ code: 200, data: { token: 'jwt' } }), { status: 200 });
-      if (url.endsWith('/api/fs/put')) return new Response(JSON.stringify({ code: 200, data: { task: { id: 't1', state: 'running', progress: 80 } } }), { status: 200 });
+      if (url.endsWith('/api/fs/put')) {
+        for await (const _chunk of init?.body as unknown as AsyncIterable<Buffer>) { /* consume */ }
+        return new Response(JSON.stringify({ code: 200, data: { task: { id: 't1', state: 'running', progress: 80 } } }), { status: 200 });
+      }
       if (url.includes('/api/task/upload/info')) return new Response(JSON.stringify({ code: 200, data: { id: 't1', state: 'running', progress: 80 } }), { status: 200 });
       if (init?.method === 'PROPFIND') return new Response('', { status: 404 });
       return new Response('', { status: 500 });
@@ -1586,7 +1600,7 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
         mkcolAttempts += 1;
         return new Response('', { status: 201 });
       }
-      if (init?.method === 'PUT') return new Response('', { status: 201 });
+      if (init?.method === 'PUT') {for await(const _ of init.body as unknown as AsyncIterable<Buffer>){} return new Response('', { status: 201 });}
       return new Response('', { status: 500 });
     }) as typeof fetch;
     try {
@@ -1622,7 +1636,7 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     expect(after.error).toContain('源文件已删除');
   });
 
-  it('put: multipart 分片 complete 返回失败状态 → 透传「分片合并/落盘失败」', async () => {
+  it('put: multipart 分片 complete 返回失败状态 → 透传「OpenList 后台上传失败」', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'lr-mt-fail-'));
     const file = path.join(dir, 'big.flv');
     await writeFile(file, Buffer.alloc(40));
@@ -1631,15 +1645,23 @@ describe('V5 Batch2 OpenList upload (#116)', () => {
     globalThis.fetch = (async (input, init) => {
       const url = String(input);
       if (init?.method === 'MKCOL') return new Response('', { status: 201 });
-      if (url.includes('/api/fs/multipart') && url.includes('action=complete')) {
-        return new Response(JSON.stringify({ code: 200, data: { task: { id: 'mt', state: 'failed', error: '资源不存在' } } }), { status: 200 });
+      if(url.endsWith('/auth/login'))return Response.json({code:200,data:{token:'jwt'}});
+      const snap={upload_id:'sess-1',chunk_size:16,size:40,total_chunks:3,state:'receiving',received_bytes:0,received:[]};
+      if(url.endsWith('/init'))return Response.json({code:200,data:snap});
+      if(url.endsWith('/chunk')){
+        const index=Number((init!.headers as Record<string,string>)['X-Chunk-Index']);
+
+        for await(const _ of init!.body as unknown as AsyncIterable<Buffer>){ /* consume */ }
+        return Response.json({code:200,data:{...snap,received:[[index,index]]}});
       }
-      if (url.includes('/api/fs/multipart')) return new Response(JSON.stringify({ code: 200, data: { upload_id: 'sess-1' } }), { status: 200 });
-      if (url.includes('/api/task/upload/info')) return new Response(JSON.stringify({ code: 200, data: { id: 'mt', state: 'failed', error: '资源不存在' } }), { status: 200 });
+      if(url.endsWith('/complete')){
+
+        return Response.json({code:200,data:{...snap,state:'failed_permanent',error:'资源不存在'}});
+      }
       return new Response('', { status: 500 });
     }) as typeof fetch;
     try {
-      await expect(client.put('https://dav.example.com/dav/archive/big.flv', file, 'u', 'p', () => undefined, 'https://dav.example.com/dav/archive')).rejects.toThrow('分片合并/落盘失败');
+      await expect(client.put('https://dav.example.com/dav/archive/big.flv', file, 'u', 'p', () => undefined, 'https://dav.example.com/dav/archive')).rejects.toThrow('OpenList 后台上传失败');
     } finally {
       globalThis.fetch = orig;
     }
@@ -1710,8 +1732,8 @@ describe('V5 OpenList 2FA (#13)', () => {
     await waitFor(() => putCalls === 1);
     expect(uploader.uploadRepo.get(job.id)?.status).toBe('ok');
 
-    // 验证成功后再次点击其他历史任务（仍带旧 2FA 错误标记）无需再次验证。
-    uploader.uploadRepo.update(job.id, { status: 'failed', error: OPENLIST_2FA_REQUIRED });
+    // 模拟未发送内容、仍带旧 2FA 错误标记的历史任务。
+    uploader.uploadRepo.update(job.id, { status: 'failed', remotePath: null, progress: 0, error: OPENLIST_2FA_REQUIRED });
     await uploader.retry(job.id);
     await waitFor(() => putCalls === 2);
     expect(uploader.uploadRepo.get(job.id)?.status).toBe('ok');
@@ -1962,7 +1984,7 @@ describe('V5 OpenList 2FA (#13)', () => {
     expect(after.retryCount).toBe(1); // 直接 failed，不进入自动退避重试（#22 fail-fast）
   });
 
-  it('run(): 服务端「任务等待超时」→ 直接 failed 不重试（#22）', async () => {
+  it('run(): 服务端「任务等待超时」→ 待确认 不重试（#22）', async () => {
     const services = newServices();
     const base = services.settings.load() ?? (structuredClone(DEFAULT_SETTINGS) as unknown as Parameters<typeof services.settings.save>[0]);
     services.settings.save({ ...base, openlist: { enabled: true, serverUrl: 'https://dav.example.com/dav/ydyun', directoryTemplate: '{room}/{date}', username: 'u', deleteSourceAfterUpload: false, hasToken: true } });
@@ -1980,14 +2002,14 @@ describe('V5 OpenList 2FA (#13)', () => {
       },
     });
     const job = await services.uploader.enqueue(rec.id);
-    await waitFor(() => services.uploader.uploadRepo.get(job!.id)?.status === 'failed');
+    await waitFor(() => services.uploader.uploadRepo.get(job!.id)?.status === 'unconfirmed');
     const after = services.uploader.uploadRepo.get(job!.id)!;
     expect(after.error).toContain('OpenList 后台上传任务等待超时');
-    expect(after.retryCount).toBe(1); // fail-fast
+    expect(after.retryCount).toBe(0);
   });
 
-  // #22 边界：瞬时网络类错误（无法读取进度/卡滞核验）仍应保留退避重试，不应误伤 fail-fast。
-  it('run(): 瞬时网络错误（无法读取 OpenList 后台上传进度）→ 保留退避重试（非永久性）', async () => {
+  // 查询原任务失败不能重新发送文件。
+  it('run(): 瞬时网络错误（无法读取 OpenList 后台上传进度）→ 等待用户核验', async () => {
     const services = newServices();
     const base = services.settings.load() ?? (structuredClone(DEFAULT_SETTINGS) as unknown as Parameters<typeof services.settings.save>[0]);
     services.settings.save({ ...base, openlist: { enabled: true, serverUrl: 'https://dav.example.com/dav/ydyun', directoryTemplate: '{room}/{date}', username: 'u', deleteSourceAfterUpload: false, hasToken: true } });
@@ -2008,8 +2030,8 @@ describe('V5 OpenList 2FA (#13)', () => {
     await waitFor(() => (services.uploader.uploadRepo.get(job!.id)?.error ?? '').includes('无法读取 OpenList 后台上传进度'));
     const after = services.uploader.uploadRepo.get(job!.id)!;
     expect(after.error).toContain('无法读取 OpenList 后台上传进度');
-    expect(after.retryCount).toBe(1); // 进入退避重试，非 fail-fast
-    expect(after.status).toBe('queued');
+    expect(after.retryCount).toBe(0);
+    expect(after.status).toBe('unconfirmed');
   });
 
   // #23 边界：入队后令牌被移除（如配置变更）→ run() 明确报「令牌未配置」，非误判其他错误。
@@ -2033,7 +2055,8 @@ describe('V5 OpenList 2FA (#13)', () => {
     await waitFor(() => services.uploader.uploadRepo.get(first!.id)?.status === 'ok');
 
     await services.secretStore.delete('openlist.token');
-    // 直接对已 ok 的任务 retry → run() 里令牌已缺失。
+    // 模拟可重试的历史失败任务，重试时令牌已缺失。
+    services.uploader.uploadRepo.update(first!.id, { status: 'failed', progress: 0, remotePath: null });
     const job = await services.uploader.retry(first!.id);
     await waitFor(() => services.uploader.uploadRepo.get(job!.id)?.status === 'failed');
     const after = services.uploader.uploadRepo.get(job!.id)!;
@@ -2052,7 +2075,7 @@ describe('V5 OpenList 2FA (#13)', () => {
     const file = path.join(dir, 'x.flv');
     await writeFile(file, Buffer.from([1, 2, 3]));
     services.recordings.update(rec.id, { state: 'completed', filePath: file });
-    const remote = (services.uploader as unknown as { resolveRemotePath(c: never, p: string, r: never): string }).resolveRemotePath(
+    const remote = resolveRemotePath(
       { serverUrl: 'https://dav.example.com/dav/ydyun', directoryTemplate: '{room}/{date}', username: 'u' } as never,
       file,
       rec as never,

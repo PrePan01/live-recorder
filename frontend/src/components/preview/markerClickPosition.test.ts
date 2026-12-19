@@ -203,7 +203,7 @@ describe("marker click position", () => {
     await track.openEdit(marker);
     track = RecordingTrackHarness({ editable: true });
     expect(track.editing).toEqual(marker);
-    expect(track.editorOpen).toBe(true);
+    expect(track.editDraft).toBe(marker.text);
   });
   it("adjusts the temporary selection without exporting or changing saved markers", () => {
     const onSelectionChange = vi.fn();
@@ -222,7 +222,7 @@ describe("marker click position", () => {
     const onAdd = vi.fn().mockResolvedValue(undefined);
     let track = RecordingTrackHarness({ onAdd, getMarkerPosition, previewSecond: 8 });
     expect(track.positionSecond).toBe(93);
-    const opened = track.openEdit();
+    const opened = track.openLabel();
     second = 20;
     await opened;
     track.setDraft("精确标签");
@@ -233,17 +233,40 @@ describe("marker click position", () => {
     expect(getMarkerPosition).toHaveBeenCalledOnce();
   });
 
+  it("keeps an inline label separate from edits and discards it only on cancel", async () => {
+    const marker = { id: "m", recordingId: "r", text: "原标记", positionSeconds: 4, createdAt: "", updatedAt: "" };
+    let track = RecordingTrackHarness({ previewMode: "history", previewSecond: 0 });
+    await track.openLabel();
+    track.setDraft("未保存的标签");
+    track.openEdit(marker);
+    track = RecordingTrackHarness();
+    expect(track.editDraft).toBe(marker.text);
+    track.setEditing(null);
+    track = RecordingTrackHarness();
+    expect(track.labelPosition).toBe(0);
+    expect(track.draft).toBe("未保存的标签");
+    track.cancelLabel();
+    track = RecordingTrackHarness();
+    expect(track.labelPosition).toBeNull();
+    expect(track.draft).toBe("");
+  });
+
   it("does not create two labels when Enter and Save submit the same pending editor", async () => {
     let release!: () => void;
     const onAdd = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
     let track = RecordingTrackHarness({ onAdd });
-    await track.openEdit();
+    await track.openLabel();
     track.setDraft("标签");
     track = RecordingTrackHarness({ onAdd });
     const first = track.submit();
+    expect(RecordingTrackHarness().saving).toBe(true);
+    track.cancelLabel();
+    expect(RecordingTrackHarness().draft).toBe("标签");
     await track.submit();
     expect(onAdd).toHaveBeenCalledOnce();
     release(); await first;
+    expect(RecordingTrackHarness().saving).toBe(false);
+    expect(RecordingTrackHarness().labelPosition).toBeNull();
   });
 
   it("quick marker saves the visible live tail even when the decoded video lags by two seconds", async () => {
@@ -348,7 +371,7 @@ describe("marker click position", () => {
         .mockRejectedValueOnce(new Error("save failed"))
         .mockResolvedValue(undefined);
       let track = RecordingTrackHarness({ onAdd, previewMode, previewSecond });
-      track.openEdit();
+      track.openLabel();
       track.setDraft("精彩时刻");
       track = RecordingTrackHarness({
         onAdd,
@@ -368,7 +391,9 @@ describe("marker click position", () => {
       await track.submit();
       expect(onAdd).toHaveBeenLastCalledWith("精彩时刻", expected);
       // A newly opened label captures its own position.
-      track.openEdit();
+      track = RecordingTrackHarness({ onAdd, elapsedSeconds: 130, previewMode, previewSecond: 70.5 });
+      expect(track.labelPosition).toBeNull();
+      await track.openLabel();
       track.setDraft("新标签");
       track = RecordingTrackHarness({
         onAdd,

@@ -148,14 +148,7 @@ export function registerRoomRoutes(
       platform?: string;
       url?: string;
       displayName?: string;
-      enabled?: boolean;
-      liveNotificationEnabled?: boolean;
-      liveEmailNotificationEnabled?: boolean;
-      checkIntervalSec?: number | null;
-      quality?: import("../../types/index.js").Quality | null;
-      autoRecord?: boolean | null;
-      danmakuEnabled?: boolean | null;
-    };
+    } & RoomPolicyPatch;
     if (typeof body.url !== "string" || body.url.trim().length === 0) {
       throw new AppError("ROOM_LINK_INVALID", "链接无效或平台不支持");
     }
@@ -291,25 +284,9 @@ export function registerRoomRoutes(
 
   app.patch("/api/v1/rooms/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as {
-      url?: string;
-      displayName?: string;
-      enabled?: boolean;
-      autoRecord?: boolean | null;
-      liveNotificationEnabled?: boolean;
-      uploadEnabled?: boolean | null;
-      danmakuEnabled?: boolean | null;
-    } & RoomPolicyPatch;
-    const policy = validateRoomPolicy(body);
-    const patch: {
-      url?: string;
-      displayName?: string;
-      enabled?: boolean;
-      autoRecord?: boolean | null;
-      liveNotificationEnabled?: boolean;
-      uploadEnabled?: boolean | null;
-      danmakuEnabled?: boolean | null;
-    } & RoomPolicyPatch = { ...policy };
+    type RoomEdit = { url?: string; displayName?: string } & RoomPolicyPatch;
+    const body = (req.body ?? {}) as RoomEdit;
+    const patch: RoomEdit = validateRoomPolicy(body);
     if (body.url !== undefined) {
       const existing = services.rooms.get(id);
       const adapter = services.adapterFor(existing?.platform ?? "bilibili");
@@ -326,20 +303,6 @@ export function registerRoomRoutes(
         : adapter.normalizeUrl(body.url);
     }
     if (body.displayName !== undefined) patch.displayName = body.displayName;
-    if (body.uploadEnabled !== undefined) {
-      // V5：null=继承全局 openlist.enabled；布尔=单独覆盖。
-      if (
-        body.uploadEnabled !== null &&
-        typeof body.uploadEnabled !== "boolean"
-      ) {
-        throw new AppError(
-          "ROOM_LINK_INVALID",
-          "uploadEnabled 必须为布尔值或 null",
-          { roomId: id },
-        );
-      }
-      patch.uploadEnabled = body.uploadEnabled;
-    }
     const previous = services.rooms.get(id);
     const settings = services.settings.load();
     if (patch.recordingDirectory !== undefined &&

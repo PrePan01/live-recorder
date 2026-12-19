@@ -25,6 +25,7 @@ export type RoomPolicyPatch = Partial<
     | "autoRecord"
     | "danmakuEnabled"
     | "liveNotificationEnabled"
+    | "uploadEnabled"
     | "liveEmailNotificationEnabled"
     | "checkIntervalSec"
     | "quality"
@@ -47,7 +48,7 @@ export function validateRoomPolicy(
       throw new AppError("ROOM_LINK_INVALID", `${key} 必须为布尔值`);
     patch[key] = input[key];
   }
-  for (const key of ["autoRecord", "danmakuEnabled"] as const) {
+  for (const key of ["autoRecord", "danmakuEnabled", "uploadEnabled"] as const) {
     if (input[key] === undefined) continue;
     if (input[key] !== null && typeof input[key] !== "boolean")
       throw new AppError("ROOM_LINK_INVALID", `${key} 必须为布尔值或 null`);

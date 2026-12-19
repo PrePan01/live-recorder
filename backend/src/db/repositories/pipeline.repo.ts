@@ -135,7 +135,12 @@ export class PipelineRepository {
     return row ? rowToArtifact(row) : null;
   }
 
-  setArtifact(id: string, patch: { status?: PipelineArtifactStatus; path?: string | null; outputFiles?: PipelineArtifact['outputFiles'] | null; sizeBytes?: number | null; error?: string | null; startedAt?: string | null; endedAt?: string | null; actualEncoder?: string | null; fallbackReason?: string | null }): void {
+  sourceIdentity(id: string): string | null {
+    const row = this.db.prepare('SELECT source_identity FROM pipeline_artifacts WHERE id = ?').get(id) as { source_identity: string | null } | undefined;
+    return row?.source_identity ?? null;
+  }
+
+  setArtifact(id: string, patch: { sourceIdentity?: string; status?: PipelineArtifactStatus; path?: string | null; outputFiles?: PipelineArtifact['outputFiles'] | null; sizeBytes?: number | null; error?: string | null; startedAt?: string | null; endedAt?: string | null; actualEncoder?: string | null; fallbackReason?: string | null }): void {
     const sets: string[] = [];
     const params: (string | number | null)[] = [];
     if (patch.status !== undefined) {
@@ -145,6 +150,10 @@ export class PipelineRepository {
     if (patch.path !== undefined) {
       sets.push('path = ?');
       params.push(patch.path);
+    }
+    if (patch.sourceIdentity !== undefined) {
+      sets.push('source_identity = ?');
+      params.push(patch.sourceIdentity);
     }
     if (patch.outputFiles !== undefined) {
       sets.push('output_files = ?');

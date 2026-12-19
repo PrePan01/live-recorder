@@ -21,6 +21,7 @@ export type ErrorCode =
   | 'NETWORK_UNAVAILABLE'
   | 'RECORDING_FILE_CORRUPTED'
   | 'CONFIG_LOAD_FAILED'
+  | 'OPENLIST_RATE_LIMITED'
   | 'RESOURCE_NOT_FOUND'
   | 'STREAM_FORMAT_CHANGED'
   | 'PREVIEW_LIMIT_REACHED'
@@ -46,6 +47,7 @@ export class ApiError extends Error {
   readonly occurredAt?: string;
   readonly retryable: boolean;
   readonly status?: number;
+  readonly details?: Record<string, unknown>;
 
   constructor(body: ApiErrorEnvelope, status?: number) {
     super(body.message);
@@ -56,5 +58,6 @@ export class ApiError extends Error {
     this.occurredAt = body.occurredAt;
     this.retryable = body.retryable;
     this.status = status;
+    this.details = body.details;
   }
 }

@@ -2,7 +2,11 @@ import type { DB } from '../connection.js';
 import type { UploadJob, UploadJobStatus } from '../../types/index.js';
 import { newId, nowIso } from '../../utils/id.js';
 
+import type { UploadCheckpoint } from '../../core/upload/transfer.js';
+
 interface UploadJobRow {
+  unconfirmed: number;
+  transfer: string | null;
   id: string;
   recording_id: string;
   status: string;
@@ -20,7 +24,8 @@ function rowToJob(row: UploadJobRow): UploadJob {
   return {
     id: row.id,
     recordingId: row.recording_id,
-    status: row.status as UploadJobStatus,
+    status: row.unconfirmed ? 'unconfirmed' : row.status as UploadJobStatus,
+    ...(row.transfer ? { transfer: JSON.parse(row.transfer) } : {}),
     progress: row.progress,
     remotePath: row.remote_path,
     error: row.error,
@@ -35,17 +40,17 @@ function rowToJob(row: UploadJobRow): UploadJob {
 export class UploadRepository {
   constructor(private db: DB) {}
 
-  create(input: { recordingId: string; idempotencyKey: string; deleteSourceAfterSuccess?: boolean }): UploadJob | null {
+  create(input: { recordingId: string; idempotencyKey: string; checkpoint?: UploadCheckpoint; remotePath?: string; deleteSourceAfterSuccess?: boolean }): UploadJob | null {
     const id = newId('upl');
     const now = nowIso();
     // INSERT OR IGNORE：idempotency_key 有 UNIQUE 约束，并发/重复插入时忽略而非抛 SQL 异常（QA #178 定位的 TOCTOU 竞态）。
     // 返回 null 表示未插入（同 key 已存在），调用方回查既有 job。
     const info = this.db
       .prepare(
-        `INSERT OR IGNORE INTO upload_jobs (id, recording_id, status, progress, remote_path, error, retry_count, idempotency_key, delete_source_after_success, created_at, updated_at)
-         VALUES (?, ?, 'queued', 0, NULL, NULL, 0, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO upload_jobs (id, recording_id, status, progress, remote_path, error, retry_count, idempotency_key, delete_source_after_success, created_at, updated_at, checkpoint)
+         VALUES (?, ?, 'queued', 0, ?, NULL, 0, ?, ?, ?, ?, ?)`,
       )
-      .run(id, input.recordingId, input.idempotencyKey, input.deleteSourceAfterSuccess ? 1 : 0, now, now);
+      .run(id, input.recordingId, input.remotePath ?? null, input.idempotencyKey, input.deleteSourceAfterSuccess ? 1 : 0, now, now, input.checkpoint ? JSON.stringify(input.checkpoint) : null);
     if (info.changes === 0) return null;
     return this.get(id)!;
   }
@@ -67,12 +72,31 @@ export class UploadRepository {
     return rows.map(rowToJob);
   }
 
-  update(id: string, patch: { status?: UploadJobStatus; progress?: number; remotePath?: string | null; error?: string | null; retryCount?: number }): void {
+  active(): UploadJob[] {
+    const rows = this.db.prepare("SELECT * FROM upload_jobs WHERE status IN ('running','queued') ORDER BY created_at,id").all() as UploadJobRow[];
+    return rows.map(rowToJob);
+  }
+
+  checkpoint(id: string): UploadCheckpoint | null {
+    const row = this.db.prepare('SELECT checkpoint FROM upload_jobs WHERE id = ?').get(id) as {checkpoint:string|null} | undefined;
+    return row?.checkpoint ? JSON.parse(row.checkpoint) as UploadCheckpoint : null;
+  }
+
+  update(id: string, patch: { transfer?: UploadJob['transfer'] | null; checkpoint?: UploadCheckpoint | null; status?: UploadJobStatus; progress?: number; remotePath?: string | null; error?: string | null; retryCount?: number }): void {
     const sets: string[] = [];
     const params: (string | number | null)[] = [];
     if (patch.status !== undefined) {
       sets.push('status = ?');
-      params.push(patch.status);
+      // Preserve the original CHECK and keep unconfirmed uploads out of startup replay.
+      params.push(patch.status === 'unconfirmed' ? 'failed' : patch.status);
+      sets.push('unconfirmed = ?');
+      params.push(patch.status === 'unconfirmed' ? 1 : 0);
+    }
+    for (const key of ['transfer', 'checkpoint'] as const) {
+      if (patch[key] !== undefined) {
+        sets.push(key + ' = ?');
+        params.push(patch[key] ? JSON.stringify(patch[key]) : null);
+      }
     }
     if (patch.progress !== undefined) {
       sets.push('progress = ?');

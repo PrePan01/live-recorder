@@ -53,6 +53,20 @@ describe('affectsConnection', () => {
 });
 
 describe('saveAndVerifyAutoUpload', () => {
+  it('never disables a saved configuration on persistent rate limits from a legacy service', async () => {
+    vi.useFakeTimers();
+    try {
+      testMock.mockRejectedValue(apiError('OpenList 连接失败（HTTP 429）'));
+      const pending = saveAndVerifyAutoUpload(async () => {});
+      await vi.runAllTimersAsync();
+      expect(await pending).toMatchObject({ enabled: true, error: expect.stringContaining('限流') });
+      expect(testMock).toHaveBeenCalledTimes(4);
+      expect(updateMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps auto upload on when the connection check passes', async () => {
     const save = vi.fn(async () => undefined);
     const result = await saveAndVerifyAutoUpload(save);

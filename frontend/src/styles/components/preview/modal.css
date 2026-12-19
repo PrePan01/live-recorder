@@ -36,6 +36,7 @@
 }
 
 .lr-preview-modal__header {
+  container: preview-header / inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -45,16 +46,46 @@
 
 .lr-preview-modal__heading {
   display: flex;
+  flex: 1;
+  align-items: center;
   gap: 4px;
   min-width: 0;
 }
 
-.lr-preview-modal__heading > .ant-typography {
+.lr-preview-modal__titles {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, auto);
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lr-preview-modal__titles > .ant-typography {
+  min-width: 0;
   line-height: inherit;
 }
 
 .lr-preview-modal__name.ant-typography {
   color: #8c8c8c !important;
+}
+
+.lr-preview-modal__heading .lr-quality-light {
+  max-width: max(58%, 28px);
+  color: inherit;
+  white-space: nowrap;
+}
+
+@container preview-header (max-width: 580px) {
+  .lr-preview-modal__heading .lr-quality-light__fallback {
+    display: none;
+  }
+}
+
+@container preview-header (max-width: 360px) {
+  .lr-preview-modal__heading .lr-quality-light > span {
+    display: none;
+  }
 }
 
 .lr-preview-modal__header-actions {

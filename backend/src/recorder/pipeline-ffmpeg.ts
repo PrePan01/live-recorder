@@ -154,7 +154,7 @@ async function unusedPath(preferred: string): Promise<string> {
 
 /** 独立格式转换：安全地输出 MP4，源文件绝不删除或覆盖。产物与源同基名（仅换扩展名，不带 _converted 后缀）；
  *  撞名走命名安全自动加「(n)」序号、绝不覆盖。 */
-export async function convertToMp4(inputPath: string, options: FfmpegRunOptions = {}): Promise<CompressResult | null> {
+export async function convertToMp4(inputPath: string, options: FfmpegRunOptions & { normalizeAudio?: boolean } = {}): Promise<CompressResult | null> {
   if (/\.mp4$/i.test(inputPath)) return null;
   if (!/\.(flv|ts|mkv)$/i.test(inputPath)) return null;
   const sourceBase = path.basename(inputPath).replace(/\.(flv|ts|mkv)$/i, '');
@@ -166,7 +166,11 @@ export async function convertToMp4(inputPath: string, options: FfmpegRunOptions 
   );
   const tempPath = `${outPath}.part`;
   await discardTemp(tempPath);
-  const res = await runFfmpeg(['-y', '-i', inputPath, '-c', 'copy', '-f', 'mp4', tempPath], options);
+  // MP4 音轨只有一份解码配置。仅在 AAC 参数确有变化时统一采样率，视频仍然无损复制。
+  const codecs = options.normalizeAudio
+    ? ['-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-b:a', '192k']
+    : ['-c', 'copy'];
+  const res = await runFfmpeg(['-y', '-i', inputPath, ...codecs, '-f', 'mp4', tempPath], options);
   if (!res.ok) {
     await discardTemp(tempPath);
     return null;

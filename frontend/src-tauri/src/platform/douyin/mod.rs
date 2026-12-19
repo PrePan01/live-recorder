@@ -12,10 +12,65 @@ const WINDOW: &str = "douyin-native-requests";
 const HOST: &str = "live.douyin.com";
 const INITIALIZE: &str = include_str!("douyin_room.js");
 
+const FAILURE_LIMIT: u8 = 3;
+const REBUILD_COOLDOWN: Duration = Duration::from_secs(300);
+
+// Owned by the serial Douyin worker. A new view must retain the cooldown
+// even if it succeeds briefly before the site becomes unavailable again.
+#[derive(Default)]
+struct BrowserSession {
+    initialized: Option<String>,
+    failures: u8,
+    last_rebuild: Option<Instant>,
+}
+
+impl BrowserSession {
+    fn mark_initialized(&mut self, expected: &str) {
+        self.initialized = Some(expected.to_owned());
+        self.failures = 0;
+    }
+
+    fn observe(
+        &mut self,
+        task: &Task,
+        success: bool,
+        now: Instant,
+        destroy: impl FnOnce() -> bool,
+    ) {
+        // Cancellation and queue expiry say nothing about WebView health.
+        if task.check().is_err() {
+            return;
+        }
+        if success {
+            self.failures = 0;
+            return;
+        }
+        self.failures = self.failures.saturating_add(1);
+        if self.failures < FAILURE_LIMIT
+            || self
+                .last_rebuild
+                .is_some_and(|last| now.duration_since(last) < REBUILD_COOLDOWN)
+        {
+            return;
+        }
+
+        self.last_rebuild = Some(now);
+        self.failures = 0;
+        // Retire now so the next job can create a fresh view without racing
+        // the asynchronous removal of the old window with the same label.
+        if destroy() {
+            self.initialized = None;
+            log::warn!("抖音官网连续读取失败，已关闭旧会话，下次请求将重建");
+        } else {
+            log::warn!("无法关闭抖音官网会话，冷却后再尝试恢复");
+        }
+    }
+}
+
 pub fn start(app: AppHandle) {
-    let mut initialized_session = None;
+    let mut session = BrowserSession::default();
     native_browser::start(app, "douyin", move |app, job, task| {
-        request(app, job, task, &mut initialized_session)
+        request(app, job, task, &mut session)
     });
 }
 
@@ -73,15 +128,15 @@ fn browser_session(
     app: &AppHandle,
     expected: &str,
     task: &Task,
-    initialized: &mut Option<String>,
+    session: &mut BrowserSession,
 ) -> Result<WebviewWindow, String> {
     if let Some(view) = app.get_webview_window(WINDOW) {
-        if initialized.as_deref() == Some(expected) {
+        if session.initialized.as_deref() == Some(expected) {
             return Ok(view);
         }
         view.destroy().map_err(|_| "无法关闭旧的抖音官网会话")?;
     }
-    *initialized = None;
+    session.initialized = None;
     let saved = crate::backend::read_douyin_cookie()?;
     let cookies = restored_cookies(&saved, expected)?;
     task.check()?;
@@ -110,7 +165,7 @@ fn browser_session(
         let _ = view.destroy();
         return Err(error);
     }
-    *initialized = Some(expected.to_owned());
+    session.mark_initialized(expected);
     Ok(view)
 }
 
@@ -118,14 +173,29 @@ fn request(
     app: &AppHandle,
     job: Job,
     task: &Task,
-    initialized: &mut Option<String>,
+    session: &mut BrowserSession,
 ) -> Result<serde_json::Value, String> {
     let url: Url = job.url.parse().map_err(|_| "抖音直播间地址无效")?;
     let path = room_path(&url).ok_or("不支持的抖音直播间地址")?;
     let expected = job.session_hash.as_deref().ok_or("缺少抖音授权标识")?;
     task.check()?;
-    let view = browser_session(app, expected, task, initialized)?;
-    let path = serde_json::to_string(path).unwrap();
+    let script_path = serde_json::to_string(path).unwrap();
+    let view = browser_session(app, expected, task, session)?;
+    task.check()?;
+    let result = load_room(&view, url, &script_path, task);
+    let _ = view.navigate("about:blank".parse().unwrap());
+    session.observe(task, result.is_ok(), Instant::now(), || {
+        view.destroy().is_ok()
+    });
+    result
+}
+
+fn load_room(
+    view: &WebviewWindow,
+    url: Url,
+    path: &str,
+    task: &Task,
+) -> Result<serde_json::Value, String> {
     // Retire any result from an earlier navigation to the same room.
     view.eval("delete window.__lrDouyinPage")
         .map_err(|_| "无法刷新抖音直播页面")?;
@@ -136,10 +206,7 @@ fn request(
         return window.__lrDouyinPage.snapshot();
     }})()"#
     );
-    let result = read_room(&view, script, task);
-    // The session stays warm, but the page need not keep playing media.
-    let _ = view.navigate("about:blank".parse().unwrap());
-    result
+    read_room(view, script, task)
 }
 
 fn read_room(
@@ -172,6 +239,100 @@ fn read_room(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn active_task() -> Task {
+        Task {
+            id: "job".into(),
+            expires_at: u64::MAX,
+            active: std::sync::Arc::new(std::sync::Mutex::new(["job".to_string()].into())),
+        }
+    }
+
+    fn warm_session() -> BrowserSession {
+        let mut session = BrowserSession::default();
+        session.mark_initialized("current");
+        session
+    }
+
+    #[test]
+    fn only_three_consecutive_failures_retire_the_view() {
+        let task = active_task();
+        let now = Instant::now();
+        let mut session = warm_session();
+        for success in [false, false, true, false, false] {
+            session.observe(&task, success, now, || panic!("premature rebuild"));
+        }
+        assert_eq!(session.initialized.as_deref(), Some("current"));
+        session.observe(&task, false, now, || true);
+        assert!(session.initialized.is_none());
+        assert_eq!(session.last_rebuild, Some(now));
+    }
+
+    #[test]
+    fn cancelled_and_expired_jobs_neither_trigger_nor_reset_recovery() {
+        let mut session = warm_session();
+        let now = Instant::now();
+        let task = active_task();
+        for _ in 0..2 {
+            session.observe(&task, false, now, || unreachable!());
+        }
+        let mut cancelled = active_task();
+        cancelled.id = "removed".into();
+        let mut expired = active_task();
+        expired.expires_at = 0;
+        for inactive in [cancelled, expired] {
+            for success in [false, true] {
+                session.observe(&inactive, success, now, || unreachable!());
+                assert_eq!(session.failures, 2);
+            }
+        }
+        session.observe(&task, false, now, || true);
+        assert!(session.initialized.is_none());
+    }
+
+    #[test]
+    fn cooldown_survives_recreation_and_expires_at_five_minutes() {
+        let task = active_task();
+        let now = Instant::now();
+        let mut session = warm_session();
+        for _ in 0..3 {
+            session.observe(&task, false, now, || true);
+        }
+        session.mark_initialized("current");
+        session.observe(&task, true, now, || unreachable!());
+        for _ in 0..300 {
+            session.observe(
+                &task,
+                false,
+                now + Duration::from_secs(299),
+                || unreachable!(),
+            );
+        }
+        assert_eq!(session.initialized.as_deref(), Some("current"));
+        session.observe(&task, false, now + Duration::from_secs(300), || true);
+        assert!(session.initialized.is_none());
+    }
+
+    #[test]
+    fn failed_destroy_is_rate_limited_and_recovery_can_still_succeed() {
+        let task = active_task();
+        let now = Instant::now();
+        let mut session = warm_session();
+        for _ in 0..3 {
+            session.observe(&task, false, now, || false);
+        }
+        assert_eq!(session.initialized.as_deref(), Some("current"));
+        for _ in 0..3 {
+            session.observe(&task, false, now, || unreachable!());
+        }
+        session.observe(&task, true, now, || unreachable!());
+        let later = now + REBUILD_COOLDOWN;
+        for _ in 0..2 {
+            session.observe(&task, false, later, || unreachable!());
+        }
+        session.observe(&task, false, later, || true);
+        assert!(session.initialized.is_none());
+    }
 
     #[test]
     fn restores_only_the_requested_authorization_into_the_live_site() {

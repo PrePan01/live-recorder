@@ -1,4 +1,5 @@
 // 综合文件校验和中断记录，生成录像是否完整的结果说明。
+import { gapDurationText } from "./recordingGapSummary";
 import type { Recording } from "../../types/recording";
 
 function verified(recording: Recording): boolean {
@@ -17,8 +18,9 @@ export function recordingOutcome(recording: Recording): string | null {
     return null;
   const missingMs = recording.gapSummary?.totalMissingMs ?? recording.missingMs;
   const count = recording.gapSummary?.gapCount ?? recording.gapCount;
-  if ((missingMs ?? 0) > 0 || (count ?? 0) > 0)
-    return `${count != null ? `${count} 次中断，` : ""}${recording.gapSummary?.estimated ? "约 " : ""}累计缺失 ${Math.ceil((missingMs ?? 0) / 1000)} 秒`;
+  if (count && !missingMs) return `${count} 次中断，缺失时长未知`;
+  if ((missingMs ?? 0) > 0)
+    return `${count != null ? `${count} 次中断，` : ""}${recording.gapSummary?.estimated ? "约 " : ""}累计缺失 ${gapDurationText(missingMs ?? 0)}`;
   if (
     recording.integrityState === "failed" ||
     (recording.integrityState == null && recording.integrity === "failed")

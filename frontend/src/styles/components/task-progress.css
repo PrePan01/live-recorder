@@ -68,3 +68,23 @@
   width: 28px;
   padding: 0;
 }
+
+.lr-task-progress__trigger.has-uploads.ant-btn {
+  width: auto;
+  padding-inline: 6px 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lr-task-card__actions {
+  margin-top: 8px;
+}
+.lr-task-card__title, .lr-task-card__state { overflow-wrap: anywhere; }
+.lr-upload-estimate {
+  color: var(--lr-text-secondary);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1080px) {
+  .lr-upload-speed { display: none; }
+}

@@ -1,3 +1,5 @@
+import { identity } from './upload/transfer.js';
+import { removeOwnedSource } from './upload/files.js';
 import { youtubeManifest } from "../recorder/youtube-media.js";
 import { hasPendingRecordingBuffer, recoverRecordingBuffer } from '../recorder/buffered-writer.js';
 import { access, mkdir, stat, unlink } from 'node:fs/promises';
@@ -381,6 +383,7 @@ export class PipelineManager {
       // ② sidecar：写入元数据（真实时长/片段数/清晰度/大小）。
     const sidecar = this.stepStart(run, 'sidecar', signal);
       this.pipelineRepo.setArtifact(sidecar.id, { status: 'running', startedAt: this.services.clock.iso() });
+      const sourceIdentity = identity(recording.filePath);
       const st = await stat(recording.filePath);
       const formats = config.exportDanmaku === true && Array.isArray(config.danmakuFormats)
         ? DANMAKU_EXPORT_FORMATS.filter(format => config.danmakuFormats?.includes(format)) : [];
@@ -395,7 +398,7 @@ export class PipelineManager {
       };
       signal?.throwIfAborted();
       this.services.recordings.update(recording.id, { metadata });
-      this.pipelineRepo.setArtifact(sidecar.id, { status: 'ok', path: recording.filePath, sizeBytes: st.size, endedAt: this.services.clock.iso() });
+      this.pipelineRepo.setArtifact(sidecar.id, { status: 'ok', sourceIdentity, path: recording.filePath, sizeBytes: st.size, endedAt: this.services.clock.iso() });
 
       // ③ cover：封面帧（可选，失败不阻断；exportCover 默认开，关=本步 skipped 不执行——task #71，run 快照语义同 exportAudio）。
     const coverArt = this.stepStart(run, 'cover', signal);
@@ -473,6 +476,7 @@ export class PipelineManager {
             : this.stepDone(convertArt) && convertArt.path
               ? { outPath: convertArt.path, sizeBytes: convertArt.sizeBytes ?? 0 }
               : await convertToMp4(recording.filePath, {
+                  normalizeAudio: metadata.flvAudioChanged === true,
                   ...(signal ? { signal } : {}),
                   onProgress: ({ outTimeMs }) => reportProgress(outTimeMs, metadata.durationMs ?? 0),
                 });
@@ -494,7 +498,9 @@ export class PipelineManager {
             // Keep the original bytes as the recovery target while a spool remains.
             if (config.deleteSourceAfterConvert && !hasPendingRecordingBuffer(this.services.recordingBufferDirectory, sourcePath)) {
               try {
-                await unlink(sourcePath);
+                await removeOwnedSource(sourcePath, sourceIdentity, () =>
+                  this.services.recordings.get(recording.id)?.filePath === converted.outPath &&
+                  !this.services.recordings.hasOtherOwner(recording.id, sourcePath));
                 // 定位索引跟随 FLV 字节偏移：源没了索引一并清（转出的 MP4 用不上它）。
                 await removeSeekIndexSidecar(sourcePath);
               } catch {

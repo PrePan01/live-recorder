@@ -261,6 +261,8 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services, i
         checkIntervalSec: { youtube: 120, xiaohongshu: 120, douyu: 60, huya: 60, ...current.checkIntervalSec, ...incoming.settings.checkIntervalSec },
         mail: { ...current.mail, ...incoming.settings.mail } as AppSettings['mail'],
       };
+      // 总开关来自本机 OpenList 配置，视图中的派生字段不写回。
+      delete (merged as unknown as Record<string, unknown>).autoUpload;
       delete (merged as unknown as Record<string, unknown>).xiaohongshuCookie;
       delete (merged as unknown as Record<string, unknown>).youtubeCookie;
       delete (merged as unknown as Record<string, unknown>).douyuCookie;
@@ -309,6 +311,8 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services, i
         for (const item of incoming.rooms) {
           if (!item || typeof item.url !== 'string' || !isPlatform(item.platform)) continue;
           const policy = validateRoomPolicy({ ...item });
+          // 旧版备份默认携带 null，合并时不应重新开启本机已关闭的房间。
+          if (policy.uploadEnabled === null) delete policy.uploadEnabled;
           // 旧版备份可能仅订阅邮件；新版将其并入开播提醒，废弃位不再保留为开启状态。
           if (policy.liveEmailNotificationEnabled === true) policy.liveNotificationEnabled = true;
           if (policy.liveEmailNotificationEnabled !== undefined) policy.liveEmailNotificationEnabled = false;

@@ -1,7 +1,6 @@
 import { promptRangeExport } from "../../utils/timeline/promptRangeExport";
 import { playbackClock } from "../../utils/player/playbackClock";
 import { MarkerNavPanel } from "../MarkerNavPanel";
-import { QualityLight } from "../QualityLight";
 
 import RecordingTrack from "../RecordingTrack";
 import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
@@ -10,7 +9,6 @@ import { useMarkerRangeEditor } from "../../hooks/useMarkerRangeEditor";
 import { useSegmentMarking } from "../../hooks/useSegmentMarking";
 import { useSegmentExport } from "../../hooks/useSegmentExport";
 import type { useRecordingMediaPosition } from "../../hooks/useRecordingMediaPosition";
-import { SegmentExportActions } from "../SegmentExportActions";
 import { SegmentMarkActions } from "../SegmentMarkActions";
 
 import { usePreviewDanmaku } from "./usePreviewDanmaku.ts";
@@ -39,7 +37,7 @@ type Props = Pick<
     ReturnType<typeof usePreviewLayout>,
     "trackRevealRef" | "setTrackCollapsed"
   > &
-  Pick<ReturnType<typeof usePreviewDanmaku>, "trackGaps" | "streamHealth"> &
+  Pick<ReturnType<typeof usePreviewDanmaku>, "trackGaps"> &
   Pick<
     ReturnType<typeof usePreviewMarkers>,
     "markers" | "quickAddMarker" | "addingMarker" | "markerActions"
@@ -72,7 +70,6 @@ export function PreviewRecordingTrack({
   addingMarker,
   displayPreview,
   recording,
-  streamHealth,
   handleSeekIntent,
   handleSeekCommit,
   seekPlayback,
@@ -170,19 +167,15 @@ export function PreviewRecordingTrack({
                 trackClosing || marking.saving || marking.start != null
               }
               onSelectionChange={setSelectingRange}
+              segmentExport={exports}
+              segmentExportDisabled={trackClosing || editingRange}
               segmentActions={
                 !editingRange ? (
                   <SegmentMarkActions
                     marking={marking}
-                    current={media.current}
                     disabled={segmentDisabled}
                     shortcut={previewBinding(shortcutOverrides, "markSegment")}
-                  >
-                    <SegmentExportActions
-                      exports={exports}
-                      disabled={trackClosing || editingRange}
-                    />
-                  </SegmentMarkActions>
+                  />
                 ) : null
               }
               temporarySegment={
@@ -206,11 +199,6 @@ export function PreviewRecordingTrack({
               quickAddTitle={shortcutTitle("标记当前位置", previewBinding(shortcutOverrides, "mark"))}
               addingMarker={addingMarker}
               quickAddDisabled={markDisabled}
-              toolbar={
-                recording && !trackClosing ? (
-                  <QualityLight health={streamHealth} />
-                ) : undefined
-              }
               onSeekIntent={handleSeekIntent}
               onSeekCommit={handleSeekCommit}
               onReturnToLive={returnToLive}

@@ -7,6 +7,12 @@ export type UploadErrorCode =
   | 'OPENLIST_RESOURCE_NOT_FOUND'
   | 'OPENLIST_TASK_FAILED'
   | 'OPENLIST_TASK_NOT_FOUND'
+  | 'OPENLIST_FORBIDDEN'
+  | 'FILE_TOO_LARGE'
+  | 'CONFLICT'
+  | 'SERVICE_ERROR'
+  | 'RATE_LIMIT'
+  | 'FILE_CHANGED'
   | 'OPENLIST_AUTH_FAILED'
   | 'OPENLIST_TASK_TIMEOUT'
   | 'WEBDAV_405'
@@ -27,7 +33,12 @@ export interface UploadErrorInfo {
 
 const ERROR_MATCHERS: Array<{ code: UploadErrorCode; test: RegExp; action: string }> = [
   { code: 'OPENLIST_2FA_REQUIRED', test: new RegExp(OPENLIST_2FA_MARKER), action: 'OpenList 账号已启用 2FA，请在弹窗中输入验证器生成的一次性验证码后重新上传。' },
-  { code: 'OPENLIST_QUOTA_EXCEEDED', test: /配额|存储空间不足|资源配额/, action: 'OpenList 云端存储配额不足，请到 OpenList/云盘清理旧文件或扩容后重新上传。' },
+  { code: 'OPENLIST_FORBIDDEN', test: /\b403\b|permission denied|禁止访问/i, action: '服务器拒绝了请求。请在 OpenList 检查账号的 WebDAV 写入权限和目标目录权限。' },
+  { code: 'FILE_TOO_LARGE', test: /\b413\b|payload too large/i, action: '上传超过了服务器的大小限制，请检查反向代理和 OpenList 的单次上传限制。' },
+  { code: 'CONFLICT', test: /\b409\b/, action: '目标文件或目录发生冲突，请检查同名文件和正在进行的上传后重试。' },
+  { code: 'RATE_LIMIT', test: /\b429\b|限流|too many requests/i, action: '服务器请求过多，请稍后重试。' },
+  { code: 'FILE_CHANGED', test: /已变化|读取不完整/, action: '文件或目标设置已变化。请核对原文件、账号和上传目录后再重新上传。' },
+  { code: 'OPENLIST_QUOTA_EXCEEDED', test: /配额|存储空间不足|资源配额|quota exceeded|507/i, action: 'OpenList 云端存储配额不足，请到 OpenList/云盘清理旧文件或扩容后重新上传。' },
   { code: 'OPENLIST_RESOURCE_NOT_FOUND', test: /资源不存在|文件不存在|目录不存在/, action: 'OpenList 云端找不到该上传资源（目标目录/文件缺失），请先在 OpenList 核对目标路径与云盘状态，确认后重新上传。' },
   { code: 'OPENLIST_TASK_NOT_FOUND', test: /task.*不存在|not found|任务不存在/i, action: 'OpenList 后台任务不存在，可能已被服务端清理，请点击重新上传。' },
   { code: 'OPENLIST_TASK_FAILED', test: /OpenList 后台上传(失败|已取消)|后台上传失败/, action: 'OpenList 后台任务已失败或取消，请查看详细原因；如为云端写入问题需在 OpenList 侧处理。' },
@@ -40,6 +51,7 @@ const ERROR_MATCHERS: Array<{ code: UploadErrorCode; test: RegExp; action: strin
   { code: 'NETWORK', test: /fetch failed|ENOTFOUND|ECONNREFUSED/, action: '无法连接 OpenList，请检查服务地址、网络和反向代理后重新上传。' },
   { code: 'OPENLIST_TASK_TIMEOUT', test: /OpenList 等待云端落盘超时/, action: '等待 OpenList 把文件写入云盘超时。它可能仍在后台上传，请稍后到 OpenList 核对文件是否完整，确认缺失后再重新上传。' },
   { code: 'STALLED', test: /长时间无响应|超时|停滞|进度长时间无变化/, action: '上传长时间没有响应。OpenList 或反向代理可能已超时，文件也可能仍在云端写入，请先在 OpenList 核对，再决定是否重新上传。' },
+  { code: 'SERVICE_ERROR', test: /\b50[023]\b/, action: '上传服务暂时不可用，请检查 OpenList 和网盘的运行状态后重试。' },
   { code: 'LEGACY', test: /duplex option is required/, action: '当前任务来自旧版本上传实现，请升级应用后点击"重新上传"。' },
 ];
 

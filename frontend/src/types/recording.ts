@@ -26,9 +26,10 @@ export type PipelineStatus =
   "not_required" | "queued" | "running" | "ok" | "partial" | "failed";
 
 export type UploadSnapshotStatus =
-  "queued" | "running" | "ok" | "failed" | "cancelled";
+  "queued" | "running" | "ok" | "failed" | "cancelled" | "unconfirmed";
 
 export interface UploadSnapshot {
+  transfer?: import("../api/openlist").UploadTransfer;
   status: UploadSnapshotStatus;
   progress: number;
   remotePath: string | null;

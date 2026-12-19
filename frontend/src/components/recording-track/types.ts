@@ -1,3 +1,4 @@
+import type { useSegmentExport } from "../../hooks/useSegmentExport";
 import { type ReactNode } from "react";
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
 
@@ -24,7 +25,9 @@ export type RecordingTrackProps = {
   onDelete?: (id: string) => Promise<void>;
   markerPositionSecond?: number;
   getMarkerPosition?: () => Promise<number>;
-  segmentActions?: import("react").ReactNode;
+  segmentActions?: ReactNode;
+  segmentExport?: ReturnType<typeof useSegmentExport>;
+  segmentExportDisabled?: boolean;
   temporarySegment?: [number,number] | null;
   rangeSelection?: [number,number] | null;
   showRangeNudge?: boolean;

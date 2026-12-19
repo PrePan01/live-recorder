@@ -138,19 +138,19 @@ describe('上传任务等待超时的后续处理', () => {
 
     const job = await services.uploader.enqueue(rec.id);
     const deadline = Date.now() + 3_000;
-    while (services.uploader.uploadRepo.get(job!.id)?.status !== 'failed' && Date.now() < deadline) {
+    while (services.uploader.uploadRepo.get(job!.id)?.status !== 'unconfirmed' && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
 
     const stored = services.uploader.uploadRepo.get(job!.id);
-    expect(stored?.status).toBe('failed');
+    expect(stored?.status).toBe('unconfirmed');
     expect(stored?.error).toContain(OPENLIST_TASK_TIMEOUT);
     // 关键：不重传。旧实现会退避重试 3 次，把整个大文件再传一遍。
     expect(puts).toBe(1);
   });
 });
 
-describe('轮询期间用远端文件核验兜底', () => {
+describe('轮询期间只接受原任务的完成回执', () => {
   // 配置里的服务地址以 /dav 结尾（真实设置就是这样），API 根要从它推出来。
   const SERVER = 'https://dav.example.com/dav';
   const REMOTE = `${SERVER}/room/a.flv`;
@@ -175,12 +175,13 @@ describe('轮询期间用远端文件核验兜底', () => {
         return new Response(JSON.stringify({ code: 200, data: { token: 'api-token' } }), { status: 200 });
       }
       if (target.includes('/api/fs/put')) {
+        for await (const _chunk of init?.body as unknown as AsyncIterable<Buffer>) { /* consume */ }
         return new Response(JSON.stringify({ code: 200, data: { task: { id: 'task-1' } } }), { status: 200 });
       }
       if (target.includes('/api/task/upload/info')) {
-        // 服务端一直停在 10%，但这是"进度不动"，不是"任务失败"。
+        // 进度一直停在 10%，原任务的完成回执仍然有效。
         return new Response(
-          JSON.stringify({ code: 200, data: { id: 'task-1', state: 'running', progress: 10 } }),
+          JSON.stringify({ code: 200, data: { id: 'task-1', state: seen.filter(x=>x.includes('task/upload/info')).length >= options.remoteAppearsAfter ? 'succeeded' : 'running', progress: 10 } }),
           { status: 200 },
         );
       }
@@ -222,9 +223,10 @@ describe('轮询期间用远端文件核验兜底', () => {
     const result = await runPut({ remoteAppearsAfter: 3 });
     expect(result.error).toBeNull();
     expect(result.resolved).toBe(true);
+    expect(result.propfinds).toBe(0);
   });
 
-  it('进度不动且云端始终没有文件 → 才判超时，且带上可核对的标识', async () => {
+  it('进度不动且始终没有完成回执 → 才判超时，且带上可核对的标识', async () => {
     const result = await runPut({ remoteAppearsAfter: Number.MAX_SAFE_INTEGER });
     expect(result.resolved).toBe(false);
     expect(result.error).toContain(OPENLIST_TASK_TIMEOUT);

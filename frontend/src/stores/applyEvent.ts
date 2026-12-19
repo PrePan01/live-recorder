@@ -8,6 +8,7 @@ import { useSettingsStore } from "./settingsStore";
 import { useServiceStore } from "./serviceStore";
 import { useDiagnosticStore } from "./diagnosticStore";
 import { useNotificationStore } from "./notificationStore";
+import { OPENLIST_2FA_MARKER } from "../constant/uploadConstants";
 import { useUploadStore } from "./uploadStore";
 import { usePipelineStore } from "./pipelineStore";
 import { useTasksStore } from "./tasksStore";
@@ -77,7 +78,11 @@ export function applyServerEvent(e: ServerEvent) {
       break;
     case "upload:updated":
       useUploadStore.getState().upsert(e.upload);
+      if (e.upload.status==='failed' && e.upload.error?.includes(OPENLIST_2FA_MARKER)) {
+        useUploadStore.getState().requestTwoFactorPrompt();
+      }
       useRecordingStore.getState().patchRecordingUpload(e.upload.recordingId, {
+        ...(e.upload.transfer ? {transfer:e.upload.transfer} : {}),
         status: e.upload.status,
         progress: e.upload.progress,
         remotePath: e.upload.remotePath,

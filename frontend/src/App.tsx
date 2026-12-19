@@ -19,6 +19,7 @@ import { useSettingsStore } from "./stores/settingsStore";
 import { recordRecentErrorAction } from "./utils/error/errorDiagnostics";
 import { reconcileRecordingResumePositions } from "./utils/player/reconcileRecordingResumePositions";
 import RecordingCompleteNotice from "./components/RecordingCompleteNotice";
+import UploadExitDialog from "./components/UploadExitDialog";
 import OpenList2faModal from "./components/OpenList2faModal";
 import GlobalErrorNotice from "./components/GlobalErrorNotice";
 import SetupCelebration from "./components/SetupCelebration";
@@ -178,6 +179,7 @@ export default function App() {
   return (
     <>
       <GlobalErrorNotice />
+      <UploadExitDialog />
       <SetupCelebration />
       <RecordingCompleteNotice />
       {bootState === "ready" && <OpenList2faModal />}

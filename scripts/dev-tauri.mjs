@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
-import { repositoryRoot as root, npmCommand as npm } from './project-utils.mjs';
+import { repositoryRoot as root, npmCommand as npm } from "./project-utils.mjs";
 
 const devDataDir =
   process.env.LIVE_RECORDER_DATA_DIR ?? path.join(root, ".dev-data");

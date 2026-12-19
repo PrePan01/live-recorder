@@ -9,3 +9,9 @@ export function recordingGapSummary(missingMs: number, gaps: RecordingGap[]) {
     unlistedSeconds: Math.round(Math.max(0, missingMs - detailedMs) / 1000),
   };
 }
+
+/** 零时长且有中断记录表示缺少可靠的媒体时间基准。 */
+export function gapDurationText(ms: number): string {
+  if (!ms) return "缺失时长未知";
+  return ms < 1000 ? `${ms} 毫秒` : `${ms / 1000} 秒`;
+}

@@ -90,6 +90,14 @@ describe("select before exporting segments", () => {
     render().selectOrSubmit();
     expect(exportClipSegments).toHaveBeenCalledTimes(1);
   });
+  it("cancels a non-empty batch without submitting it", () => {
+    render().selectOrSubmit();
+    render().select("a", true);
+    render().cancel();
+    expect(render().selecting).toBe(false);
+    expect(render().selectedIds).toEqual([]);
+    expect(exportClipSegments).not.toHaveBeenCalled();
+  });
   it("preserves checked segments after a failed submission so it can be retried", async () => {
     vi.mocked(exportClipSegments).mockRejectedValueOnce(new Error("提交失败"));
     render().selectOrSubmit();
