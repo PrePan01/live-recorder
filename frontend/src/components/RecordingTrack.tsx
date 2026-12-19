@@ -18,6 +18,7 @@ import type { RecordingTrackProps } from "./recording-track/types";
 import { useRecordingTrack } from "./recording-track/useRecordingTrack";
 import { useTimelineZoom } from "./recording-track/useTimelineZoom";
 import { TIMELINE_VISUAL_OVERFLOW } from "../utils/timeline/timelineZoom";
+import { LabelInput } from "./recording-track/LabelInput";
 import { TrackActions } from "./recording-track/TrackActions";
 
 export default function RecordingTrack(props: RecordingTrackProps) {
@@ -50,8 +51,12 @@ export default function RecordingTrack(props: RecordingTrackProps) {
     setDraft,
     editing,
     setEditing,
-    editorOpen,
-    setEditorOpen,
+    editDraft,
+    setEditDraft,
+    labelPosition,
+    openLabel,
+    cancelLabel,
+    saving,
     collapsed,
     movedRef,
     markerClickTimer,
@@ -81,13 +86,24 @@ export default function RecordingTrack(props: RecordingTrackProps) {
     timelineEnd,
     dragging != null,
   );
+  const labelInput = labelPosition != null ? (
+    <LabelInput
+      position={labelPosition}
+      value={draft}
+      onChange={setDraft}
+      onSave={submit}
+      onCancel={cancelLabel}
+      saving={saving}
+    />
+  ) : null;
   const actions = (
     <TrackActions
       track={props}
+      labelInput={labelInput}
       range={range}
       collapsed={collapsed}
       toggleCollapsed={toggleCollapsed}
-      openEdit={openEdit}
+      openLabel={openLabel}
       nudgeRange={nudgeRange}
       selectionSeconds={selectionSeconds}
     />
@@ -159,7 +175,7 @@ export default function RecordingTrack(props: RecordingTrackProps) {
             返回直播
           </Button>
         )}
-        {collapsed && actions}
+        {collapsed && (labelInput ?? actions)}
       </div>
       <div
         className="lr-recording-track__body"
@@ -385,14 +401,11 @@ export default function RecordingTrack(props: RecordingTrackProps) {
         </div>
       </div>
       <Modal
-        title={editing ? "编辑标记" : "添加标记"}
-        open={editorOpen}
+        title="编辑标记"
+        open={!!editing}
         onOk={() => void submit()}
-        onCancel={() => {
-          setDraft("");
-          setEditing(null);
-          setEditorOpen(false);
-        }}
+        onCancel={() => setEditing(null)}
+        confirmLoading={saving && !!editing}
         okText="保存"
         cancelText="取消"
         destroyOnHidden
@@ -401,19 +414,15 @@ export default function RecordingTrack(props: RecordingTrackProps) {
           autoFocus
           maxLength={200}
           placeholder="输入标记文字"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          value={editDraft}
+          onChange={(event) => setEditDraft(event.target.value)}
           onPressEnter={() => void submit()}
         />
         {editing && (
           <Popconfirm
             title="删除这条标记？"
             onConfirm={() =>
-              void onDelete?.(editing.id).then(() => {
-                setDraft("");
-                setEditing(null);
-                setEditorOpen(false);
-              })
+              void onDelete?.(editing.id).then(() => setEditing(null))
             }
           >
             <Button danger icon={<DeleteOutlined />} style={{ marginTop: 12 }}>

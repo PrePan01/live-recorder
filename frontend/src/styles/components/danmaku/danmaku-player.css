@@ -50,6 +50,10 @@
   min-width: 24px;
 }
 
+.lr-danmaku-player-modal .lr-recording-track__label-input .ant-input {
+  height: 24px;
+}
+
 .lr-danmaku-player-modal .lr-danmaku-settings {
   margin-top: 16px;
   padding-top: 16px;

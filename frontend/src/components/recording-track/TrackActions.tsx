@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button, Dropdown, Tooltip, type MenuProps } from "antd";
 import {
   BackwardOutlined,
@@ -19,17 +20,18 @@ type Props = Pick<
   | "range"
   | "collapsed"
   | "toggleCollapsed"
-  | "openEdit"
+  | "openLabel"
   | "nudgeRange"
   | "selectionSeconds"
-> & { track: RecordingTrackProps };
+> & { track: RecordingTrackProps; labelInput: ReactNode };
 
 export function TrackActions({
   track,
+  labelInput,
   range,
   collapsed,
   toggleCollapsed,
-  openEdit,
+  openLabel,
   nudgeRange,
   selectionSeconds,
 }: Props) {
@@ -112,13 +114,13 @@ export function TrackActions({
       onClick: onQuickAdd,
     });
   }
-  if ((collapsed || active) && editable) {
+  if ((collapsed || active) && editable && !labelInput) {
     moreItems.push({
       key: "label",
       label: "标签",
       icon: <TagOutlined />,
       disabled: quickAddDisabled,
-      onClick: () => void openEdit(),
+      onClick: () => void openLabel(),
     });
   }
   if (collapsed || active) moreItems.push(...exportItems);
@@ -225,16 +227,18 @@ export function TrackActions({
               </Button>
             </Tooltip>
           )}
-          {!collapsed && editable && (
-            <Button
-              size="small"
-              icon={<TagOutlined />}
-              disabled={quickAddDisabled}
-              onClick={() => void openEdit()}
-            >
-              标签
-            </Button>
-          )}
+          {!collapsed &&
+            editable &&
+            (labelInput ?? (
+              <Button
+                size="small"
+                icon={<TagOutlined />}
+                disabled={quickAddDisabled}
+                onClick={() => void openLabel()}
+              >
+                标签
+              </Button>
+            ))}
           {segmentActions}
           {!collapsed && exportItems.length > 0 && (
             <div className="lr-recording-track__action-end">
@@ -263,6 +267,7 @@ export function TrackActions({
           )}
         </>
       )}
+      {active && labelInput}
       {moreItems.length > 0 && (
         <Dropdown
           trigger={["click"]}
