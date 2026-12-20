@@ -9,8 +9,10 @@ const effective: RoomEffectivePolicy = {
   quality: { value: "original", source: "global" },
 };
 
-it("honors an explicit room override even when the global setting and effective snapshot disagree", () => {
-  expect(roomSavesDanmaku({ danmakuEnabled: true, effective }, false)).toBe(true);
+it("blocks explicit and inherited opt-ins when global saving is off", () => {
+  expect(roomSavesDanmaku({ danmakuEnabled: true, effective }, false)).toBe(false);
+  const stale = { ...effective, danmakuEnabled: { value: true, source: "global" as const } };
+  expect(roomSavesDanmaku({ danmakuEnabled: null, effective: stale }, false)).toBe(false);
   expect(roomSavesDanmaku({ danmakuEnabled: false }, true)).toBe(false);
 });
 
@@ -22,6 +24,6 @@ it("inherits the available room policy or global setting when there is no explic
 
 it.each([false, true])("resolves all three room overrides with global saving set to %s", global => {
   expect(roomSavesDanmaku({ danmakuEnabled: null }, global)).toBe(global);
-  expect(roomSavesDanmaku({ danmakuEnabled: true }, global)).toBe(true);
+  expect(roomSavesDanmaku({ danmakuEnabled: true }, global)).toBe(global);
   expect(roomSavesDanmaku({ danmakuEnabled: false }, global)).toBe(false);
 });

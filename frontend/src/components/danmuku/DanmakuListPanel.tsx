@@ -607,7 +607,7 @@ export const DanmakuListPanel = memo(function DanmakuListPanel({
             const rowIndex = matchingIndices?.[visibleIndex] ?? visibleIndex;
             const row =
               chunks[Math.floor(rowIndex / CHUNK_SIZE)][rowIndex % CHUNK_SIZE];
-            const useLocalTime = isPreview || row.beforeRecording;
+            const useLocalTime = row.beforeRecording || (isPreview && row.tMs == null);
             const second =
               !useLocalTime &&
               row.tMs != null &&

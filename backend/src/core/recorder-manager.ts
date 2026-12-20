@@ -457,11 +457,16 @@ export class RecorderManager {
     const liveRoomUrl = this.services
       .adapterFor(room.platform)
       .getRoomPageUrl?.(room.url);
+    const activeRecording = this.activeRecordingFor(room.id);
+    if (activeRecording) {
+      const status = this.services.danmaku.statusFor(activeRecording.recordingId);
+      if (status) activeRecording.danmakuStatus = status;
+    }
     return {
       ...room,
       ...(liveRoomUrl ? { liveRoomUrl } : {}),
       liveStatusObservedAt: this.services.rooms.liveStatusObservedAt(room),
-      activeRecording: this.activeRecordingFor(room.id),
+      activeRecording,
       // 生效值+来源随房间出口回传：与执行侧同一函数同一规则（resolveRoomPolicy）。
       effective: resolveRoomPolicy(room, settings),
       enabledPlans: {

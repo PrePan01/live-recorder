@@ -5,7 +5,6 @@ import { useRecordingMediaRange } from "../hooks/useRecordingMediaRange";
 import { useRecordingMediaPosition } from "../hooks/useRecordingMediaPosition";
 import type { RecordingMarker } from "../types/recording";
 import { playbackClock } from "../utils/player/playbackClock";
-import { roomSavesDanmaku } from "../utils/room/roomDanmaku";
 import {
   CloseOutlined,
   CommentOutlined,
@@ -32,16 +31,14 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { disableHighlightBuffer } from "../api/rooms";
-import { fetchPreviewDanmakuListPage } from "../api/danmaku";
-import { createRecordingPreviewListReader } from "../api/danmakuListSession";
+import { usePreviewDanmakuSource } from "./preview/usePreviewDanmakuSource";
 import { savePreviewScreenshot } from "../api/screenshots";
 import { useVideoScreenshot } from "../hooks/useVideoScreenshot";
 import {
-  danmakuStateText,
+  previewDanmakuStatusText,
   selectDanmakuStatus,
   useDanmakuStore,
 } from "../stores/danmakuStore";
-import { useSettingsStore } from "../stores/settingsStore";
 import { usePreviewShortcutStore } from "../stores/previewShortcutStore";
 import type { Room } from "../types/room";
 import { shortcutTitle } from "../utils/keyboardShortcuts";
@@ -103,29 +100,14 @@ export default function PreviewModal({
   } = usePreviewRecording(room);
   const streamTitle = live.currentStreamTitle?.trim();
   const recordingDanmakuStatus = useDanmakuStore((state) =>
-    selectDanmakuStatus(state, activeRecordingId),
+    selectDanmakuStatus(state, activeRecordingId, live.activeRecording?.danmakuStatus),
   );
-  const globalDanmakuEnabled = useSettingsStore(
-    (state) => state.settings?.danmaku?.enabled ?? false,
+  const danmakuSource = usePreviewDanmakuSource(
+    room.id,
+    recording ? activeRecordingId : undefined,
+    recordingDanmakuStatus,
   );
-  const savesDanmaku = roomSavesDanmaku(live, globalDanmakuEnabled);
-  const previewCacheEnabled = savesDanmaku && !recording;
-  const [cacheLeaseRoomId, setCacheLeaseRoomId] = useState<
-    string | undefined
-  >();
-  if (
-    cacheLeaseRoomId !== room.id &&
-    (previewCacheEnabled || cacheLeaseRoomId !== undefined)
-  ) {
-    setCacheLeaseRoomId(previewCacheEnabled ? room.id : undefined);
-  }
-  const keepCacheLease = previewCacheEnabled || cacheLeaseRoomId === room.id;
-  const listId = previewCacheEnabled
-    ? `preview:${room.id}`
-    : recording && (savesDanmaku || recordingDanmakuStatus?.since)
-      ? activeRecordingId
-      : undefined;
-  const danmakuListVisibility = useDanmakuListVisibility(listId);
+  const danmakuListVisibility = useDanmakuListVisibility(danmakuSource.listId);
   const mediaClock = useRecordingMediaRange(
     activeRecordingId ?? displayedTrack?.id,
     previewVideo,
@@ -199,11 +181,11 @@ export default function PreviewModal({
     setDanmakuFontScale,
     setDanmakuSpeedMultiplier,
     liveDanmaku,
+    previewToken,
     danmakuMessages,
     danmakuGaps,
     trackGaps,
     streamHealth,
-    displayedDanmakuStatus,
     getDanmakuTimeMs,
   } = usePreviewDanmaku(
     room.id,
@@ -211,8 +193,7 @@ export default function PreviewModal({
     seekPlayback,
     previewVideo,
     previewFrameGenerationRef,
-    recordingDanmakuStatus,
-    keepCacheLease,
+    danmakuSource,
   );
   const screenshot = useVideoScreenshot(
     previewVideo,
@@ -251,36 +232,19 @@ export default function PreviewModal({
     segmentPreviewActive.current = false;
     handleSeekCommit(target, indicatorSecond);
   };
-  const previewDanmakuLease = liveDanmaku.lease;
-  const readPage = useMemo(() => {
-    if (!previewDanmakuLease) return previewCacheEnabled ? null : undefined;
-    const readCachePage = (cursor: string, signal: AbortSignal) =>
-      fetchPreviewDanmakuListPage(
-        room.id,
-        previewDanmakuLease.token,
-        cursor,
-        signal,
-      );
-    if (previewCacheEnabled) return readCachePage;
-    return listId && keepCacheLease
-      ? createRecordingPreviewListReader(listId, readCachePage)
-      : undefined;
-  }, [
-    previewDanmakuLease,
-    room.id,
-    previewCacheEnabled,
-    keepCacheLease,
-    listId,
-  ]);
+  const readPage = useMemo(
+    () => danmakuSource.reader(liveDanmaku.lease?.token),
+    [danmakuSource, liveDanmaku.lease],
+  );
   const danmakuList = useDanmakuListModal({
     visibility: danmakuListVisibility,
     suspended: pictureInPicture,
     playerWidth: modalWidth,
     live: true,
     onSeek: seekManually,
-    seekDisabled: previewCacheEnabled,
+    seekDisabled: !recording,
     readPage,
-    previewOnly: previewCacheEnabled,
+    previewOnly: danmakuSource.previewOnly,
     centerPlayer: portrait,
     toggleTitle: shortcutTitle("弹幕列表", previewBinding(shortcutOverrides, "toggleDanmaku")),
   });
@@ -360,7 +324,6 @@ export default function PreviewModal({
           void screenshot.takeScreenshot();
           break;
         case "toggleDanmaku":
-          if (!listId) return false;
           danmakuList.toggleList();
           break;
         case "pictureInPicture":
@@ -430,13 +393,10 @@ export default function PreviewModal({
                     density={danmakuDensity}
                     fontScale={danmakuFontScale}
                     speedMultiplier={danmakuSpeedMultiplier}
-                    statusText={
-                      displayedDanmakuStatus &&
-                      (recording ||
-                        displayedDanmakuStatus.state !== "collecting")
-                        ? danmakuStateText(displayedDanmakuStatus.state)
-                        : undefined
-                    }
+                    statusText={previewDanmakuStatusText(
+                      recording ? recordingDanmakuStatus : null,
+                      seekPlayback ? null : liveDanmaku.status,
+                    )}
                     onVisibleChange={setDanmakuVisible}
                     onOpacityChange={setDanmakuOpacity}
                     onDensityChange={setDanmakuDensity}
@@ -509,7 +469,7 @@ export default function PreviewModal({
               />
             </div>
             <PreviewRecordingTrack
-              savesDanmaku={savesDanmaku}
+              previewToken={previewToken}
               ref={trackControls}
               shortcutOverrides={shortcutOverrides}
               roomId={room.id}

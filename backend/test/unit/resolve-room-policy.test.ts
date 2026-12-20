@@ -59,7 +59,12 @@ describe('继承生效值唯一出口（T1/T2/T4）', () => {
     expect(defaultDanmakuEnabled({ danmaku: { enabled: false } })).toBe(false);
     expect(defaultDanmakuEnabled({})).toBe(false); // 缺省=关（沿用既有语义）
     expect(resolveDanmakuEnabled(roomWith({ danmakuEnabled: null }), { danmaku: { enabled: false } })).toBe(false);
-    expect(resolveDanmakuEnabled(roomWith({ danmakuEnabled: true }), { danmaku: { enabled: false } })).toBe(true);
+    const disabled = { ...settings, danmaku: { enabled: false } };
+    const optedIn = roomWith({ danmakuEnabled: true });
+    expect(resolveDanmakuEnabled(optedIn, disabled)).toBe(false);
+    expect(resolveRoomPolicy(optedIn, disabled).danmakuEnabled).toEqual({ value: false, source: 'global' });
+    expect(resolveRoomPolicy(roomWith({}), disabled, { danmakuEnabled: true }).danmakuEnabled.value).toBe(false);
+    expect(resolveDanmakuEnabled(optedIn, settings)).toBe(true);
   });
 
   it('行为等价：执行侧助手与收敛前表达式逐项一致', () => {

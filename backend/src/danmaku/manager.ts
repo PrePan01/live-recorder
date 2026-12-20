@@ -38,7 +38,7 @@ function adapterFor(platform: string, services?: Services): DanmakuAdapter {
   return unsupportedDanmakuAdapter(platform);
 }
 
-/** 是否为该房间启用弹幕采集：房间覆盖优先，缺省继承全局（默认关）。 */
+/** 总开关开启后按房间偏好保存弹幕，不限制实时预览。 */
 export function danmakuEnabledFor(
   room: Pick<Room, "danmakuEnabled">,
   settings: { danmaku?: { enabled: boolean } },
@@ -48,7 +48,6 @@ export function danmakuEnabledFor(
 }
 
 interface PreviewSource {
-  room: Room;
   generation: string;
   startedAt: number;
   leases: Map<string, number>;
@@ -76,7 +75,7 @@ function loadCookie(services: Services, room: Room, signal: AbortSignal): Promis
  * 所有入口都吞异常——弹幕故障只降级弹幕自身，绝不影响录制（产品红线）。
  */
 export class DanmakuManager {
-  private sources = new Map<string, { room: Room; mediaNow: () => number | null }>();
+  private sources = new Map<string, { room: Room; mediaNow: () => number | null; enabled: boolean }>();
   private collectors = new Map<string, DanmakuCollector>();
   private starts = new Map<string, { cancelled: boolean; abort: AbortController; done: Promise<void> }>();
   private stops = new Map<string, Promise<void>>();
@@ -108,7 +107,7 @@ export class DanmakuManager {
     if (!source) {
       const generation = randomUUID();
       const entry: PreviewSource = {
-        room, generation, startedAt: Date.now(), leases: new Map(),
+        generation, startedAt: Date.now(), leases: new Map(),
         buffer: new DanmakuPreviewBuffer((message) => {
           if (entry.cacheWritable) entry.cache?.append(message);
         }),
@@ -118,6 +117,7 @@ export class DanmakuManager {
       };
       source = entry;
       this.previews.set(room.id, entry);
+      this.updatePreviewCache(room.id);
       entry.done = (async () => {
         const cookie = await loadCookie(this.services, room, entry.abort.signal);
         if (entry.abort.signal.aborted) return;
@@ -129,8 +129,6 @@ export class DanmakuManager {
         });
       })().catch(() => { entry.status = { ...entry.status, state: "unavailable", reason: "弹幕启动失败" }; });
     }
-    source.room = room;
-    this.updatePreviewCache(source);
     source.leases.set(token, Date.now() + PREVIEW_LEASE_MS);
     if (!this.previewSweep) {
       this.previewSweep = setInterval(() => this.sweepPreviews(), 5000);
@@ -151,24 +149,32 @@ export class DanmakuManager {
       : { messages: [], next: null, resumeCursor: cursor === "latest" || cursor.startsWith("before:") ? "0" : cursor };
   }
 
+  /** 仅当前预览会话能读取临时弹幕，不向历史回放或导出提供缓存。 */
+  previewCacheFor(recordingId: string, token: string) {
+    const recording = this.sources.get(recordingId);
+    if (!recording || recording.enabled) return undefined;
+    const preview = this.previews.get(recording.room.id);
+    if (!preview || (preview.leases.get(token) ?? 0) <= Date.now()) return undefined;
+    return preview.cache;
+  }
+
   private refreshPreviewLease(roomId: string, token: string): PreviewSource {
     this.sweepPreviews();
     const source = this.previews.get(roomId);
     if (!source?.leases.has(token)) throw new AppError("RESOURCE_NOT_FOUND", "弹幕预览会话已过期");
     source.leases.set(token, Date.now() + PREVIEW_LEASE_MS);
-    source.room = this.services.rooms?.get(roomId) ?? source.room;
-    this.updatePreviewCache(source);
     return source;
   }
 
-  private updatePreviewCache(source: PreviewSource): void {
-    const roomId = source.room.id;
-    const recording = source.room.monitorState === "recording" ||
-      source.room.monitorState === "reconnecting" ||
-      this.movingSidecars.has(roomId) ||
-      [...this.sources.values()].some(({ room }) => room.id === roomId);
-    source.cacheWritable = !recording && danmakuEnabledFor(source.room, this.services.settings.load() ?? {});
-    if (source.cacheWritable) source.cache ??= new DanmakuPreviewCache();
+  /** 仅落盘期间冻结预览前缀，避免同一条弹幕在预览和文件中重复展示。 */
+  private updatePreviewCache(roomId: string): void {
+    const preview = this.previews.get(roomId);
+    if (!preview) return;
+    const [recordingId, source] = [...this.sources].find(([, item]) => item.room.id === roomId) ?? [];
+    preview.cacheWritable = !source?.enabled && !this.movingSidecars.has(roomId);
+    if (preview.cacheWritable) preview.cache ??= new DanmakuPreviewCache();
+    if (source && !source.enabled) preview.cache?.bindRecording(recordingId, source.mediaNow);
+    else preview.cache?.bindRecording();
   }
 
   private previewSnapshot(source: PreviewSource, cursor: number, includeMessages: boolean) {
@@ -210,13 +216,15 @@ export class DanmakuManager {
     mediaNow: () => number | null,
   ): void {
     try {
-      if (!danmakuEnabledFor(room, this.services.settings.load() ?? {})) return;
       if (this.collectors.has(recordingId) || this.starts.has(recordingId) || this.stops.has(recordingId) || !filePath) return;
-      this.sources.set(recordingId, { room, mediaNow });
+      // 断流续录可能再次收到 file_created，同一录制只在首次创建文件时读取偏好。
+      const enabled = this.sources.get(recordingId)?.enabled ?? danmakuEnabledFor(room, this.services.settings.load() ?? {});
+      this.sources.set(recordingId, { room, mediaNow, enabled });
+      this.updatePreviewCache(room.id);
+      if (!enabled) return;
       const preview = this.previews.get(room.id);
       const previewCursor = preview?.buffer.cursor ?? 0;
       const cutoverWallMs = Date.now();
-      if (preview) preview.cacheWritable = false;
       const pending = { cancelled: false, abort: new AbortController(), done: Promise.resolve() };
       this.starts.set(recordingId, pending);
       pending.done = (async () => {
@@ -278,14 +286,19 @@ export class DanmakuManager {
       this.collectors.delete(recordingId);
     })();
     this.stops.set(recordingId, done);
-    try { await done; } finally { this.stops.delete(recordingId); this.sources.delete(recordingId); }
+    try { await done; } finally {
+      const source = this.sources.get(recordingId);
+      this.stops.delete(recordingId);
+      this.sources.delete(recordingId);
+      if (source) this.updatePreviewCache(source.room.id);
+    }
   }
 
   async shutdown(): Promise<void> {
     const previewStops = [...this.previews].flatMap(([roomId, source]) => [...source.leases.keys()].map(token => this.unsubscribePreview(roomId, token)));
     if (this.previewSweep) { clearInterval(this.previewSweep); this.previewSweep = undefined; }
     await Promise.all(previewStops);
-    await Promise.all([...new Set([...this.starts.keys(), ...this.collectors.keys(), ...this.stops.keys()])].map(id => this.stopForRecording(id)));
+    await Promise.all([...new Set([...this.sources.keys(), ...this.stops.keys()])].map(id => this.stopForRecording(id)));
   }
 
   /** 删除录制时联动删 sidecar（删除语义三层防线平移）。 */
@@ -297,17 +310,26 @@ export class DanmakuManager {
   async moveSidecar(recordingId: string, from: string, to: string): Promise<void> {
     if (DanmakuStore.sidecarPathFor(from) === DanmakuStore.sidecarPathFor(to)) return;
     const source = this.sources.get(recordingId);
+    // 未开启保存的录制没有弹幕文件，改名时保留预览的时间映射。
+    if (source && !source.enabled) return;
     if (source) this.movingSidecars.add(source.room.id);
     try {
       await this.stopForRecording(recordingId);
       await DanmakuStore.move(from, to);
-      if (source) this.startForRecording(recordingId, to, source.room, source.mediaNow);
+      // 同一次录制更名后续写，沿用开录时的决定。
+      if (source) {
+        this.sources.set(recordingId, source);
+        this.startForRecording(recordingId, to, source.room, source.mediaNow);
+      }
     }
     catch (error) {
       console.warn(`[danmaku] sidecar move failed recording=${recordingId}`, error);
       this.services.events.emit({ type: "danmaku:status", data: { recordingId, state: "unavailable", since: Date.now(), reason: "弹幕文件迁移失败" } });
     } finally {
-      if (source) this.movingSidecars.delete(source.room.id);
+      if (source) {
+        this.movingSidecars.delete(source.room.id);
+        this.updatePreviewCache(source.room.id);
+      }
     }
   }
 

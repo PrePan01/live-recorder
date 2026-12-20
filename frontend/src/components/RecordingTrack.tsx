@@ -262,6 +262,7 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                   <DanmakuHeatmap
                     key={props.heatmapId}
                     id={props.heatmapId}
+                    previewToken={props.previewToken}
                     live={mode === "recording"}
                     end={recordingEnd}
                     duration={timelineEnd}

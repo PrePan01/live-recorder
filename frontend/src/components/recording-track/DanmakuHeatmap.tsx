@@ -30,6 +30,7 @@ function observePixelRatio(update: () => void) {
 
 interface Props {
   id: string;
+  previewToken?: string;
   live: boolean;
   end: number;
   duration: number;
@@ -41,6 +42,7 @@ interface Props {
 
 export const DanmakuHeatmap = memo(function DanmakuHeatmap({
   id,
+  previewToken,
   live,
   end,
   duration,
@@ -55,9 +57,7 @@ export const DanmakuHeatmap = memo(function DanmakuHeatmap({
   const tip = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    const session = createHeatmapSession(id, live, (counts) =>
-      setData({ counts }),
-    );
+    const session = createHeatmapSession(id, live, (counts) => setData({ counts }), undefined, previewToken);
     const connection =
       live &&
       useServiceStore.subscribe((state, previous) => {
@@ -77,7 +77,7 @@ export const DanmakuHeatmap = memo(function DanmakuHeatmap({
       if (status) status();
       session.close();
     };
-  }, [id, live]);
+  }, [id, live, previewToken]);
 
   // The rail has a 2px border. Only allocate pixels for the visible slice.
   const pixels = Math.max(1, width * zoom - 4);

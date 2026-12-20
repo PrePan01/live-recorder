@@ -19,12 +19,22 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
 export function selectDanmakuStatus(
   state: { statusByRecording: Record<string, DanmakuStatus> },
   recordingId: string | undefined,
+  snapshot?: DanmakuStatus,
 ): DanmakuStatus | null {
-  return recordingId ? state.statusByRecording[recordingId] ?? null : null;
+  if (!recordingId) return null;
+  const event = state.statusByRecording[recordingId];
+  // since=0 是读取无采集器的录像时返回的占位状态。
+  if (snapshot?.recordingId === recordingId && snapshot.since > (event?.since ?? 0)) return snapshot;
+  return event?.since ? event : null;
 }
 
-/** 采集状态的人话文案（四态）。 */
-export function danmakuStateText(state: DanmakuStatus['state']): string {
+/** 预览连接成功仅表示可以观看。只有录制采集器能确认弹幕正在保存。 */
+export function previewDanmakuStatusText(
+  recording: DanmakuStatus | null,
+  preview: DanmakuStatus | null,
+): string | undefined {
+  if (!recording && (!preview || preview.state === 'collecting')) return undefined;
+  const state = recording?.state ?? preview?.state;
   switch (state) {
     case 'connecting':
       return '弹幕连接中';

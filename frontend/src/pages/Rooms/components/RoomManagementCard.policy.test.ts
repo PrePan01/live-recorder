@@ -7,7 +7,7 @@ const hooks = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0,
   effects: [] as Array<() => void>,
   store: { editRoom: vi.fn(), favoriteRoom: vi.fn() },
-  settings: null as { recordingDirectory: string; autoUpload?: boolean } | null,
+  settings: null as { recordingDirectory: string; autoUpload?: boolean; danmaku?: { enabled: boolean } } | null,
   message: { error: vi.fn() },
 }));
 vi.mock("react", async (original) => ({
@@ -153,7 +153,24 @@ it("resets an upload opt-out only when the global switch is on", async () => {
   expect(render(room).fields.value.uploadEnabled).toBe(false);
 });
 
+it.each([true, false])("preserves hidden danmaku preference %s during reset", async (danmakuEnabled) => {
+  const room = { id: "room", displayName: "测试房间", tags: [], ...DEFAULT_ROOM_POLICY, danmakuEnabled } as unknown as Room;
+  hooks.settings = { recordingDirectory: "/tmp", danmaku: { enabled: false } };
+  expect(render(room).reset).toBeUndefined();
+  render({ ...room, autoRecord: true }).reset!();
+  expect(hooks.store.editRoom.mock.calls[0][1]).not.toHaveProperty("danmakuEnabled");
+  await Promise.resolve();
+  render(room);
+  hooks.settings.danmaku = { enabled: true };
+  expect(render(room).fields.value.danmakuEnabled).toBe(danmakuEnabled);
+  render(room).reset!();
+  expect(hooks.store.editRoom.mock.calls[1][1]).toMatchObject({ danmakuEnabled: null });
+});
+
 describe("room policy reset with overlapping saves", () => {
+  beforeEach(() => {
+    hooks.settings = { recordingDirectory: "/tmp", danmaku: { enabled: true } };
+  });
   const changes: Array<{ key: keyof RoomPolicy; patch: RoomPolicy }> = [
     { key: "checkIntervalSec", patch: { checkIntervalSec: 60 } },
     { key: "quality", patch: { quality: "720p" } },

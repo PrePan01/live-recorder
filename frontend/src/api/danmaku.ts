@@ -22,7 +22,7 @@ export async function fetchDanmakuListPage(recordingId: string, cursor: string, 
 /** 拉取某录制在媒体时间区间内的弹幕（时间轴查询默认不含 unmappable）。 */
 export async function fetchDanmaku(
   recordingId: string,
-  opts: { fromMs?: number; toMs?: number; limit?: number; includeUnmappable?: boolean; cursor?: string; signal?: AbortSignal } = {},
+  opts: { fromMs?: number; toMs?: number; limit?: number; includeUnmappable?: boolean; cursor?: string; signal?: AbortSignal; previewToken?: string } = {},
 ): Promise<{ messages: DanmakuMessage[]; gaps: DanmakuGap[]; next?: string | null; mediaNowMs?: number | null; status?: DanmakuStatus }> {
   const params = new URLSearchParams();
   if (opts.fromMs != null) params.set('fromMs', String(Math.max(0, Math.floor(opts.fromMs))));
@@ -30,6 +30,7 @@ export async function fetchDanmaku(
   if (opts.limit != null) params.set('limit', String(opts.limit));
   if (opts.includeUnmappable) params.set('includeUnmappable', '1');
   if (opts.cursor != null) params.set("cursor", opts.cursor);
+  if (opts.previewToken) params.set("previewToken", opts.previewToken);
   const query = params.toString();
   const { data } = await http.get<{
     messages: DanmakuMessage[];
@@ -101,10 +102,10 @@ export interface HeatmapPage {
   counts: [number, number][];
 }
 
-export async function fetchDanmakuHeatmap(recordingId: string, since: string | undefined, signal: AbortSignal) {
+export async function fetchDanmakuHeatmap(recordingId: string, since: string | undefined, signal: AbortSignal, previewToken?: string) {
   const { data } = await http.get<HeatmapPage>(
     `/recordings/${encodeURIComponent(recordingId)}/danmaku/heatmap`,
-    { params: { since }, signal },
+    { params: { since, previewToken }, signal },
   );
   return data;
 }

@@ -1,3 +1,4 @@
+import type { DanmakuStatus } from "./danmaku";
 import type { ApiErrorEnvelope } from "./error";
 import type { Quality } from "./settings";
 import type { Tag } from "./tag";
@@ -79,6 +80,7 @@ export interface Room {
 export interface ActiveRecording {
   recordingId: string;
   startedAt: string;
+  danmakuStatus?: DanmakuStatus;
 }
 
 export interface RoomCreateInput {

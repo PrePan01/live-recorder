@@ -397,8 +397,12 @@ export function registerRecordingRoutes(
     const { id } = req.params as { id: string };
     const rec = services.recordings.get(id);
     if (!rec) throw new AppError("RECORDING_NOT_AVAILABLE", "录像不存在", { recordingId: id });
-    const { since } = req.query as { since?: string };
+    const { since, previewToken } = req.query as { since?: string; previewToken?: string };
     reply.header("Cache-Control", "no-store");
+    if (previewToken !== undefined) {
+      const cache = services.danmaku.previewCacheFor(id, previewToken);
+      return reply.send(cache?.readHeatmap(since) ?? { version: "", reset: true, counts: [] });
+    }
     return reply.send(await services.danmaku.readHeatmap(rec.filePath ?? "", since));
   });
 
@@ -423,13 +427,14 @@ export function registerRecordingRoutes(
     const limit = q.limit ? Number(q.limit) : undefined;
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 20000)) throw new AppError("CONFIG_INVALID", "弹幕条数必须为 1-20000");
     const includeUnmappable = q.includeUnmappable === "1";
-    const result = await services.danmaku.readRange(
-      id,
-      rec.filePath ?? "",
-      fromMs,
-      toMs,
-      { ...(limit ? { limit } : {}), ...(q.cursor !== undefined ? { cursor: q.cursor } : {}), includeUnmappable },
-    );
+    const options = { ...(limit ? { limit } : {}), ...(q.cursor !== undefined ? { cursor: q.cursor } : {}), includeUnmappable };
+    if (q.previewToken !== undefined) {
+      reply.header("Cache-Control", "no-store");
+      const cache = services.danmaku.previewCacheFor(id, q.previewToken);
+      const page = cache?.readRange(fromMs, toMs, options) ?? { messages: [], next: null };
+      return reply.send({ ...page, gaps: [] });
+    }
+    const result = await services.danmaku.readRange(id, rec.filePath ?? "", fromMs, toMs, options);
     return reply.send(result);
   });
 

@@ -1,3 +1,4 @@
+import type { DanmakuStatus } from '../danmaku/types.js';
 import type { ErrorObject } from './error.js';
 import type { Quality } from './recording.js';
 import type { Tag } from './tag.js';
@@ -50,7 +51,7 @@ export interface Room {
   liveNotificationEnabled: boolean;
   /** 历史字段，仅兼容旧数据，不参与通知控制。 */
   liveEmailNotificationEnabled?: boolean;
-  /** 弹幕采集覆盖：未设置(null/undefined)=继承全局 settings.danmaku.enabled；false=该房间不采。 */
+  /** 总开关开启时才应用此偏好，false 表示该房间不保存弹幕。 */
   danmakuEnabled?: boolean | null;
   /** 最近一次检测的直播状态：live/offline/restricted，未检测过为 null。 */
   lastLiveStatus: LiveStatus | null;
@@ -72,7 +73,7 @@ export interface Room {
   lastCheckedAt: string | null;
   lastError: ErrorObject | null;
   /** 当前录制中的会话信息（未录制为 null），供监控总览显示录制时长。 */
-  activeRecording: { recordingId: string; startedAt: string } | null;
+  activeRecording: ActiveRecordingInfo | null;
   /** V5 标签分组：房间关联的标签（由 RoomTag 关联表解析）。 */
   tags: Tag[];
   /** 全局自动上传开启时，仅 false 表示该房间不上传，旧版 null / true 均跟随全局。 */
@@ -90,6 +91,8 @@ export interface Room {
 export interface ActiveRecordingInfo {
   recordingId: string;
   startedAt: string;
+  /** 仅包含本次录制的采集状态，供错过启动事件的客户端恢复显示。 */
+  danmakuStatus?: DanmakuStatus;
 }
 
 /** 生效值来源=最近显式覆盖层（谁定的），与数值是否巧合无关。 */

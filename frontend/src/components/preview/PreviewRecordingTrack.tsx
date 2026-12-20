@@ -51,7 +51,7 @@ type Props = Pick<
     | "seekIndexState"
     | "seekActualStart"
   > & {
-    savesDanmaku: boolean;
+    previewToken?: string;
     roomId: string;
     media: ReturnType<typeof useRecordingMediaPosition>;
     trackElapsedSeconds: number;
@@ -61,7 +61,7 @@ type Props = Pick<
   };
 export function PreviewRecordingTrack({
   roomId,
-  savesDanmaku,
+  previewToken,
   displayedTrack,
   trackClosing,
   trackRevealRef,
@@ -158,7 +158,8 @@ export function PreviewRecordingTrack({
         >
           <div>
             <RecordingTrack
-              heatmapId={savesDanmaku ? displayedTrack.id : undefined}
+              heatmapId={displayedTrack.id}
+              previewToken={previewToken}
               key={id}
               onExport={
                 marking.start != null || editingRange

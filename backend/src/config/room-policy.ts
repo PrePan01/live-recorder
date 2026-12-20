@@ -145,7 +145,7 @@ export function pickPolicyValue<T>(
   return { value: globalValue, source: "global" };
 }
 
-/** 弹幕全局层默认（沿用既有语义：仅显式 true 才默认开）。 */
+/** 录制弹幕总开关，缺省关闭。 */
 export function defaultDanmakuEnabled(
   settings: { danmaku?: { enabled: boolean } } | null | undefined,
 ): boolean {
@@ -157,6 +157,17 @@ export type TagPolicy = Pick<
   RoomPolicyPatch,
   "checkIntervalSec" | "quality" | "autoRecord" | "danmakuEnabled"
 >;
+
+function resolveDanmakuPolicy(
+  room: Pick<Room, "danmakuEnabled">,
+  settings: { danmaku?: { enabled: boolean } } | null | undefined,
+  tagValue?: boolean | null,
+): EffectiveValue<boolean> {
+  const enabled = defaultDanmakuEnabled(settings);
+  const policy = pickPolicyValue(room.danmakuEnabled, tagValue, enabled);
+  // 总开关只屏蔽开启偏好，已单独关闭的房间无需改变来源或推送更新。
+  return !enabled && policy.value ? { value: false, source: "global" } : policy;
+}
 
 /**
  * 继承生效值的唯一出口：房间显式值 > 标签策略 > 全局默认（null/缺省=跟随上层）。
@@ -190,11 +201,7 @@ export function resolveRoomPolicy(
       tagPolicy?.autoRecord,
       settings?.autoRecord ?? false,
     ),
-    danmakuEnabled: pickPolicyValue(
-      room.danmakuEnabled,
-      tagPolicy?.danmakuEnabled,
-      defaultDanmakuEnabled(settings),
-    ),
+    danmakuEnabled: resolveDanmakuPolicy(room, settings, tagPolicy?.danmakuEnabled),
   };
 }
 
@@ -203,9 +210,5 @@ export function resolveDanmakuEnabled(
   room: Pick<Room, "danmakuEnabled">,
   settings: { danmaku?: { enabled: boolean } } | null | undefined,
 ): boolean {
-  return pickPolicyValue(
-    room.danmakuEnabled,
-    undefined,
-    defaultDanmakuEnabled(settings),
-  ).value;
+  return resolveDanmakuPolicy(room, settings).value;
 }

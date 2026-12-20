@@ -21,7 +21,7 @@ export default function BatchRoomPolicy({
     succeeded: number;
     failed: string[];
   } | null>(null);
-  const changes = roomPolicyPatch(patch, settings?.autoUpload === true);
+  const changes = roomPolicyPatch(patch, settings);
   const changed = Object.values(changes).some((value) => value !== undefined);
   const run = async (targets: string[]) => {
     setBusy(true);

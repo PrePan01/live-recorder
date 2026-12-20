@@ -49,6 +49,7 @@ export function registerRoomRoutes(
     return reply.send(services.danmaku.readPreview(id, token, Number(cursor), messages !== "0"));
   });
   app.get("/api/v1/rooms/:id/danmaku-preview/:token/list", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
     const { id, token } = danmakuPreview(req);
     const { cursor = "0" } = req.query as { cursor?: string };
     if (!isDanmakuListCursor(cursor))

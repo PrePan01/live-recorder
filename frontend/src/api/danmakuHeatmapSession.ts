@@ -7,6 +7,7 @@ export function createHeatmapSession(
   live: boolean,
   publish: (counts: HeatmapCounts) => void,
   fetchPage = fetchDanmakuHeatmap,
+  previewToken?: string,
 ) {
   const counts = new HeatmapCounts();
   const controller = new AbortController();
@@ -26,7 +27,9 @@ export function createHeatmapSession(
     timer = undefined;
     running = true;
     try {
-      const page = await fetchPage(id, version, controller.signal);
+      const page = previewToken
+        ? await fetchPage(id, version, controller.signal, previewToken)
+        : await fetchPage(id, version, controller.signal);
       if (controller.signal.aborted) return;
       failures = 0;
       version = page.version;
@@ -42,12 +45,14 @@ export function createHeatmapSession(
         if (failures && (live || failures <= 2)) {
           timer = setTimeout(load, Math.min(15000, failures * 1500));
         } else if (pending) refresh();
+        else if (live && previewToken) timer = setTimeout(load, 2000);
       }
       pending = false;
     }
   }
 
-  const unsubscribe = live ? subscribeDanmakuSaved(id, refresh) : undefined;
+  // 内存预览没有保存事件，只在热力图开启时增量检查。
+  const unsubscribe = live && !previewToken ? subscribeDanmakuSaved(id, refresh) : undefined;
   void load();
   return {
     refresh,

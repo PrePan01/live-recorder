@@ -42,3 +42,15 @@ it("loads history once and ignores live notifications", async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
   session.close();
 });
+
+it("refreshes the temporary heatmap without a save event and stops when hidden", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn(async () => ({ reset: true, version: "v", counts: [] }));
+  const session = createHeatmapSession("rec", true, vi.fn(), fetch, "lease");
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenLastCalledWith("rec", "v", expect.any(AbortSignal), "lease");
+  session.close();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

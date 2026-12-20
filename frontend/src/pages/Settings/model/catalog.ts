@@ -152,7 +152,7 @@ export const DEFINITIONS: SettingDefinition[] = [
     domain: "settings",
     path: "danmaku.enabled",
     label: "录制弹幕",
-    keywords: "全局默认，房间单独设置优先；影响新启动的弹幕采集。",
+    keywords: "开启后可在直播间管理中单独设置弹幕保存。关闭后保留各房间的设置，修改从下次录制生效。",
   }),
   field({
     id: "prevent-sleep",
