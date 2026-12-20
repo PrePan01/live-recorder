@@ -5,6 +5,7 @@ import type { RecordingGap, RecordingMarker } from "../../types/recording";
 import { type RecordingTrackMode } from "../../utils/timeline/recordingTimeline";
 
 export type RecordingTrackProps = {
+  heatmapId?: string;
   elapsedSeconds: number;
   /** 文件回放使用真实时长，选区调整不跳播。 */
   mode?: RecordingTrackMode;

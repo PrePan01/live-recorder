@@ -23,6 +23,8 @@ it('returns evidence, subtracts earlier missing time, and summarizes without loa
     expect(lists).not.toHaveBeenCalled();
     const empty = (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku`, headers })).json();
     expect(empty.status).toMatchObject({ recordingId: rec.id, state: 'unavailable' });
+    const heat = await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku/heatmap`, headers });
+    expect(heat.json()).toMatchObject({ reset: true, counts: [] });
     const bad = await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku?cursor=-1`, headers });
     expect(bad.statusCode).toBe(422);
   } finally { await app.close(); }
@@ -56,6 +58,11 @@ it('keeps history and playback aware of legacy danmaku after migrating both file
     expect(response.statusCode).toBe(200);
     expect(response.json().messages).toEqual([message]);
     expect(response.json().gaps).toEqual(gaps);
+    const url = `/api/v1/recordings/${rec.id}/danmaku/heatmap`;
+    const heat = (await app.inject({ method: 'GET', url, headers })).json();
+    expect(heat).toEqual({ reset: true, counts: [[0, 1]], version: expect.any(String) });
+    const delta = await app.inject({ method: 'GET', url: url + '?since=' + heat.version, headers });
+    expect(delta.json()).toEqual({ reset: false, counts: [], version: heat.version });
     expect(await readFile(path.join(dir, '.danmaku', 'rec.danmaku.jsonl'), 'utf8')).toContain('old');
     await expect(readFile(path.join(dir, 'rec.danmaku.jsonl'))).rejects.toThrow();
     await expect(readFile(path.join(dir, 'rec.danmaku.jsonl.gaps.json'))).rejects.toThrow();

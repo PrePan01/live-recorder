@@ -327,6 +327,11 @@ export class DanmakuManager {
       : { messages: [], next: null, resumeCursor: cursor === "latest" || cursor.startsWith("before:") ? "0" : cursor };
   }
 
+  async readHeatmap(recordingFilePath: string, since?: string) {
+    const store = recordingFilePath ? await DanmakuStore.openExisting(recordingFilePath) : null;
+    return store ? store.readHeatmap(since) : { version: "", reset: true, counts: [] };
+  }
+
   /** 读取区间消息（媒体时间轴）；gaps 取该录制采集器的独立缺失账。 */
   async readRange(
     recordingId: string,

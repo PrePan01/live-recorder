@@ -94,3 +94,17 @@ export async function readLiveDanmaku(roomId: string, token: string, cursor: num
 export async function unsubscribeLiveDanmaku(roomId: string, token: string): Promise<void> {
   await http.delete(previewPath(roomId, token), { timeout: 3000 });
 }
+
+export interface HeatmapPage {
+  version: string;
+  reset: boolean;
+  counts: [number, number][];
+}
+
+export async function fetchDanmakuHeatmap(recordingId: string, since: string | undefined, signal: AbortSignal) {
+  const { data } = await http.get<HeatmapPage>(
+    `/recordings/${encodeURIComponent(recordingId)}/danmaku/heatmap`,
+    { params: { since }, signal },
+  );
+  return data;
+}

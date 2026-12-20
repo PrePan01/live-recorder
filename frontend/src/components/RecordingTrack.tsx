@@ -18,6 +18,8 @@ import type { RecordingTrackProps } from "./recording-track/types";
 import { useRecordingTrack } from "./recording-track/useRecordingTrack";
 import { useTimelineZoom } from "./recording-track/useTimelineZoom";
 import { TIMELINE_VISUAL_OVERFLOW } from "../utils/timeline/timelineZoom";
+import { useDanmakuPrefsStore } from "../stores/danmakuPrefsStore";
+import { DanmakuHeatmap } from "./recording-track/DanmakuHeatmap";
 import { LabelInput } from "./recording-track/LabelInput";
 import { TrackActions } from "./recording-track/TrackActions";
 
@@ -82,10 +84,11 @@ export default function RecordingTrack(props: RecordingTrackProps) {
     timeLabelStyle,
     selectionSeconds,
   } = useRecordingTrack(props);
-  const { viewportRef, rulerRef, zoom, onScroll, ticks } = useTimelineZoom(
+  const { viewportRef, rulerRef, zoom, onScroll, ticks, width, scrollLeft } = useTimelineZoom(
     timelineEnd,
     dragging != null,
   );
+  const heatmapVisible = useDanmakuPrefsStore((state) => state.heatmapVisible);
   const labelInput = labelPosition != null ? (
     <LabelInput
       position={labelPosition}
@@ -255,8 +258,18 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                     }}
                   />
                 )}
-                {previewMode === "history" && positionSecond != null && (
-                  <div className="lr-recording-track__played" style={{ width: `${pct(positionSecond)}%` }} />
+                {heatmapVisible && props.heatmapId && !collapsed && (
+                  <DanmakuHeatmap
+                    key={props.heatmapId}
+                    id={props.heatmapId}
+                    live={mode === "recording"}
+                    end={recordingEnd}
+                    duration={timelineEnd}
+                    width={width}
+                    zoom={zoom}
+                    scrollLeft={scrollLeft}
+                    dragging={dragging != null}
+                  />
                 )}
                 {previewMode && positionSecond != null && (
                   <div

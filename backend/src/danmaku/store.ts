@@ -1,3 +1,4 @@
+import { HeatmapIndex } from "./heatmap.js";
 import { constants, createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, open, rename, rm, stat, copyFile } from "node:fs/promises";
 import * as path from "node:path";
@@ -9,7 +10,14 @@ const MAX_QUEUE_BYTES = 4 * 1024 * 1024;
 const MAX_LINE_BYTES = 32 * 1024;
 const SAVE_NOTIFICATION_INTERVAL_MS = 250;
 interface Block { start: number; end: number; min: number; max: number; unmappable: boolean }
-interface Index { identity: string; offset: number; blocks: Block[]; pending?: Promise<void> }
+interface Index {
+  identity: string;
+  offset: number;
+  blocks: Block[];
+  pending?: Promise<void>;
+  heat?: HeatmapIndex;
+  heatRequested?: boolean;
+}
 const indexes = new Map<string, Index>();
 const migrations = new Map<string, Promise<void>>();
 function parseMessage(line: Buffer): DanmakuMessage | null {
@@ -45,7 +53,7 @@ async function* lines(filePath: string, start: number, end: number) {
     }
   } finally { await file.close(); }
 }
-async function indexFor(filePath: string): Promise<Index> {
+async function indexFor(filePath: string, withHeat = false): Promise<Index> {
   const info = await stat(filePath), identity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
   let index = indexes.get(filePath);
   if (!index || index.identity !== identity || info.size < index.offset) {
@@ -53,22 +61,47 @@ async function indexFor(filePath: string): Promise<Index> {
   }
   indexes.delete(filePath); indexes.set(filePath, index);
   while (indexes.size > 16) indexes.delete(indexes.keys().next().value!);
-  if (index.pending) await index.pending;
-  if (info.size > index.offset) {
+  // A heat request can join a range scan already in flight.
+  if (withHeat && index.pending) index.heatRequested = true;
+  while (index.pending) await index.pending;
+  let heat = withHeat ? (index.heat ??= new HeatmapIndex()) : undefined;
+  const start = heat?.offset ?? index.offset;
+  if (info.size > start) {
     const current = index;
     current.pending = (async () => {
-      for await (const line of lines(filePath, current.offset, info.size)) {
-        let block = current.blocks.at(-1);
-        if (!block || line.start - block.start >= BLOCK_BYTES) {
-          block = { start: line.start, end: line.end, min: Infinity, max: -Infinity, unmappable: false };
-          current.blocks.push(block);
+      const changed = new Set<number>();
+      try {
+        for await (const line of lines(filePath, start, info.size)) {
+          if (!heat && current.heatRequested) {
+            heat = current.heat ??= new HeatmapIndex();
+            // Only backfill the prefix missed before this request arrived.
+            if (heat.offset < line.start) {
+              for await (const prefix of lines(filePath, heat.offset, line.start)) {
+                heat.add(prefix.value, changed);
+                heat.offset = prefix.end;
+              }
+            }
+          }
+          if (heat) {
+            heat.add(line.value, changed);
+            heat.offset = line.end;
+          }
+          if (line.end <= current.offset) continue;
+          let block = current.blocks.at(-1);
+          if (!block || line.start - block.start >= BLOCK_BYTES) {
+            block = { start: line.start, end: line.end, min: Infinity, max: -Infinity, unmappable: false };
+            current.blocks.push(block);
+          }
+          block.end = line.end;
+          if (line.value?.unmappable) block.unmappable = true;
+          else if (line.value?.tMs != null) {
+            block.min = Math.min(block.min, line.value.tMs); block.max = Math.max(block.max, line.value.tMs);
+          }
+          current.offset = line.end;
         }
-        block.end = line.end;
-        if (line.value?.unmappable) block.unmappable = true;
-        else if (line.value?.tMs != null) {
-          block.min = Math.min(block.min, line.value.tMs); block.max = Math.max(block.max, line.value.tMs);
-        }
-        current.offset = line.end;
+      } finally {
+        current.heatRequested = false;
+        heat?.commit(changed);
       }
     })();
     try { await current.pending; } finally { delete current.pending; }
@@ -313,6 +346,10 @@ export class DanmakuStore {
       offset = line.end;
     }
     return { messages, ...(messages.length ? { rowCursors } : {}), next: null, resumeCursor: String(offset) };
+  }
+  async readHeatmap(since?: string) {
+    const index = await indexFor(this.filePath, true);
+    return index.heat!.read(since);
   }
   async readRange(fromMs: number, toMs: number, opts: DanmakuReadOptions = {}): Promise<{ messages: DanmakuMessage[]; next: string | null }> {
     const limit = Number.isFinite(opts.limit) ? Math.min(Math.max(Math.floor(opts.limit!), 1), 20000) : 5000;

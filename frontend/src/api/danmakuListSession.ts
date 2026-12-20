@@ -58,6 +58,15 @@ export function createRecordingPreviewListReader(
   };
 }
 
+export function subscribeDanmakuSaved(recordingId: string, listener: () => void) {
+  const listeners = savedListeners.get(recordingId) ?? new Set<() => void>();
+  listeners.add(listener);
+  savedListeners.set(recordingId, listeners);
+  return () => {
+    if (listeners.delete(listener) && listeners.size === 0) savedListeners.delete(recordingId);
+  };
+}
+
 export function notifyDanmakuSaved(recordingId: string) {
   for (const listener of savedListeners.get(recordingId) ?? []) listener();
 }
@@ -117,13 +126,7 @@ export function createDanmakuListSession(
     if (running) refreshPending = true;
     else if (failures === 0) void load();
   };
-  const listeners = live
-    ? savedListeners.get(recordingId) ?? new Set<() => void>()
-    : null;
-  if (listeners) {
-    listeners.add(onSaved);
-    savedListeners.set(recordingId, listeners);
-  }
+  const unsubscribe = live ? subscribeDanmakuSaved(recordingId, onSaved) : undefined;
 
   return {
     load,
@@ -143,7 +146,7 @@ export function createDanmakuListSession(
     close() {
       controller.abort();
       clearTimeout(timer);
-      if (listeners?.delete(onSaved) && listeners.size === 0) savedListeners.delete(recordingId);
+      unsubscribe?.();
     },
   };
 }

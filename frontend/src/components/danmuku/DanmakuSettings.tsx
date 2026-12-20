@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { Slider, Switch } from "antd";
+import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import MemphisRadioGroup from "../MemphisRadioGroup";
 import { DANMUKU_DENSITY_OPTIONS } from "../../utils/danmaku/danmakuPrefs";
 
@@ -16,6 +17,7 @@ interface DanmakuSettingsProps {
   speedMultiplier: number;
   statusText?: string;
   compact?: boolean;
+  showHeatmapSwitch?: boolean;
   actions?: ReactNode;
   onVisibleChange: (visible: boolean) => void;
   onOpacityChange: (opacity: number) => void;
@@ -24,7 +26,7 @@ interface DanmakuSettingsProps {
   onDensityChange: (density: number) => void;
 }
 
-/** 回看与直播预览共用的显示设置；持久化由宿主处理。 */
+/** 回看与直播预览共用的显示设置。 */
 export default function DanmakuSettings({
   visible,
   opacity,
@@ -33,6 +35,7 @@ export default function DanmakuSettings({
   speedMultiplier,
   statusText,
   compact = false,
+  showHeatmapSwitch = true,
   actions,
   onVisibleChange,
   onOpacityChange,
@@ -41,6 +44,19 @@ export default function DanmakuSettings({
   onSpeedMultiplierChange,
 }: DanmakuSettingsProps) {
   const id = useId();
+  const heatmapVisible = useDanmakuPrefsStore((state) => state.heatmapVisible);
+  const setHeatmapVisible = useDanmakuPrefsStore((state) => state.setHeatmapVisible);
+  const heatmapField = showHeatmapSwitch && (
+    <div className="lr-danmaku-settings__field lr-danmaku-settings__visibility">
+      <label htmlFor={`${id}-heatmap`}>弹幕热力图</label>
+      <Switch
+        id={`${id}-heatmap`}
+        aria-label="弹幕热力图"
+        checked={heatmapVisible}
+        onChange={setHeatmapVisible}
+      />
+    </div>
+  );
   const densityField = (
     <div className="lr-danmaku-settings__field">
       <span id={`${id}-density`}>同屏密度</span>
@@ -76,6 +92,7 @@ export default function DanmakuSettings({
             onChange={onVisibleChange}
           />
         </div>
+        {compact && heatmapField}
         <div className="lr-danmaku-settings__field">
           <div className="lr-danmaku-settings__label">
             <span id={`${id}-opacity`}>弹幕透明度</span>
@@ -97,6 +114,7 @@ export default function DanmakuSettings({
           />
         </div>
         {!compact && densityField}
+        {!compact && heatmapField}
         {[
           {
             key: "font",

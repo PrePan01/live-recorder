@@ -55,7 +55,8 @@ describe("recording and file playback track", () => {
     expect(html.indexOf("返回直播")).toBeLessThan(rail);
     expect(html.indexOf("lr-recording-track__actions")).toBeGreaterThan(rail);
     expect(html).not.toContain("lr-recording-track__summary");
-    expect(html).toContain("lr-recording-track__played");
+    expect(html).not.toContain("lr-recording-track__played");
+    expect(html).toContain("lr-recording-track__playhead");
     expect(render({ previewMode: "live" })).toContain("直播中");
     expect(render({ mode: "playback", previewMode: "history", previewSecond: 8 })).not.toContain("回看中");
   });

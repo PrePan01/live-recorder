@@ -393,6 +393,15 @@ export function registerRecordingRoutes(
     }
   });
 
+  app.get("/api/v1/recordings/:id/danmaku/heatmap", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const rec = services.recordings.get(id);
+    if (!rec) throw new AppError("RECORDING_NOT_AVAILABLE", "录像不存在", { recordingId: id });
+    const { since } = req.query as { since?: string };
+    reply.header("Cache-Control", "no-store");
+    return reply.send(await services.danmaku.readHeatmap(rec.filePath ?? "", since));
+  });
+
   app.get("/api/v1/recordings/:id/danmaku", async (req, reply) => {
     const { id } = req.params as { id: string };
     const rec = services.recordings.get(id);

@@ -424,6 +424,7 @@ export default function PreviewModal({
                 content={
                   <DanmakuSettings
                     compact
+                    showHeatmapSwitch={recording}
                     visible={danmakuVisible}
                     opacity={danmakuOpacity}
                     density={danmakuDensity}
@@ -508,6 +509,7 @@ export default function PreviewModal({
               />
             </div>
             <PreviewRecordingTrack
+              savesDanmaku={savesDanmaku}
               ref={trackControls}
               shortcutOverrides={shortcutOverrides}
               roomId={room.id}

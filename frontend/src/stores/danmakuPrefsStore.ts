@@ -4,6 +4,8 @@ import { loadDanmakuPref, saveDanmakuPref, DANMUKU_DENSITY_OPTIONS, normalizeDan
 interface DanmakuPrefsState {
   visible: boolean;
   previewVisible: boolean;
+  heatmapVisible: boolean;
+  setHeatmapVisible: (value: boolean) => void;
   listExpanded: boolean;
   setListExpanded: (value: boolean) => void;
   opacity: number;
@@ -27,10 +29,15 @@ const savedPreviewVisible = loadDanmakuPref<unknown>('previewVisible', true);
 const savedOpacity = loadDanmakuPref<unknown>('opacity', 0.9);
 const savedDensity = loadDanmakuPref<unknown>('density', 40);
 
-/** 预览与文件回放分别保存显示开关，共用透明度和密度，字号和速度分别保存；均不影响录制采集。 */
+/** 预览与文件回放分别保存显示开关，共用热力图开关、透明度和密度，字号和速度分别保存；均不影响录制采集。 */
 export const useDanmakuPrefsStore = create<DanmakuPrefsState>((set) => ({
   visible: typeof savedVisible === 'boolean' ? savedVisible : true,
   previewVisible: typeof savedPreviewVisible === 'boolean' ? savedPreviewVisible : true,
+  heatmapVisible: loadDanmakuPref<unknown>('heatmapVisible', false) === true,
+  setHeatmapVisible(value) {
+    saveDanmakuPref('heatmapVisible', value);
+    set({ heatmapVisible: value });
+  },
   listExpanded: loadDanmakuPref<unknown>('listExpanded', false) === true,
   setListExpanded(value) {
     saveDanmakuPref('listExpanded', value);

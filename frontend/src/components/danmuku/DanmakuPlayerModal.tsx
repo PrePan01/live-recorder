@@ -407,6 +407,7 @@ export function DanmakuPlayerModal({
       </div>
       <div className="lr-danmaku-player__panel">
         <RecordingTrack
+          heatmapId={hasDanmaku ? recordingId : undefined}
           key={recordingId}
           onExport={(start, end) =>
             promptRangeExport(recordingId, roomId ?? "", start, end)

@@ -19,6 +19,7 @@ export const LOCAL_STORAGE_KEYS = {
   reactMounted: "lr-react-mounted",
   danmaku: {
     visible: "lr-danmaku-player:visible",
+    heatmapVisible: "lr-danmaku-player:heatmapVisible",
     previewVisible: "lr-danmaku-player:previewVisible",
     opacity: "lr-danmaku-player:opacity",
     density: "lr-danmaku-player:density",
