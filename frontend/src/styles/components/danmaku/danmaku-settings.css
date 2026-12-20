@@ -1,7 +1,5 @@
 .lr-danmaku-settings {
-  padding: 16px 0 0;
-  margin-top: 16px;
-  border-top: 1px dashed var(--lr-ink);
+  width: min(280px, calc(100vw - 64px));
   color: var(--lr-text);
 }
 
@@ -27,8 +25,8 @@
 
 .lr-danmaku-settings__fields {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
   align-items: start;
 }
 
@@ -41,17 +39,13 @@
 }
 
 .lr-danmaku-settings__visibility {
-  align-items: flex-start;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.lr-danmaku-settings__actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-left: auto;
-}
-
-.lr-danmaku-settings__heading:has(.lr-danmaku-settings__actions) {
-  justify-content: flex-start;
+.lr-danmaku-settings__actions + .lr-danmaku-settings__status {
+  flex-basis: 100%;
 }
 
 .lr-danmaku-settings__label output {
@@ -61,34 +55,4 @@
 
 .lr-danmaku-settings .ant-slider {
   margin: 0 8px;
-}
-
-.lr-danmaku-settings--compact {
-  width: min(280px, calc(100vw - 64px));
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.lr-danmaku-settings--compact .lr-danmaku-settings__fields {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-}
-
-.lr-danmaku-settings--compact .lr-danmaku-settings__visibility {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-}
-
-@media (max-width: 640px) {
-  .lr-danmaku-settings__fields {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
-  }
-  .lr-danmaku-settings__visibility {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
 }

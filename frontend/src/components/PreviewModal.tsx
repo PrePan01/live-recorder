@@ -7,7 +7,6 @@ import type { RecordingMarker } from "../types/recording";
 import { playbackClock } from "../utils/player/playbackClock";
 import {
   CloseOutlined,
-  CommentOutlined,
   CompressOutlined,
   VideoCameraAddOutlined,
 } from "@ant-design/icons";
@@ -15,7 +14,6 @@ import {
   Button,
   Modal,
   Popconfirm,
-  Popover,
   Space,
   Tooltip,
   Typography,
@@ -48,7 +46,7 @@ import {
   useDanmakuListModal,
   useDanmakuListVisibility,
 } from "./danmuku/DanmakuListModalLayout";
-import DanmakuSettings from "./danmuku/DanmakuSettings";
+import DanmakuSettingsPopover from "./danmuku/DanmakuSettings";
 import { QualityLight } from "./QualityLight";
 import RecordingStopIcon from "./RecordingStopIcon";
 import VideoPlayer from "./VideoPlayer";
@@ -170,16 +168,7 @@ export default function PreviewModal({
     previewVideo,
   );
   const {
-    danmakuVisible,
-    danmakuOpacity,
-    danmakuDensity,
-    danmakuFontScale,
-    danmakuSpeedMultiplier,
-    setDanmakuVisible,
-    setDanmakuOpacity,
-    setDanmakuDensity,
-    setDanmakuFontScale,
-    setDanmakuSpeedMultiplier,
+    danmakuDisplay,
     liveDanmaku,
     previewToken,
     danmakuMessages,
@@ -381,39 +370,14 @@ export default function PreviewModal({
                 tooltip={shortcutTitle("截图", previewBinding(shortcutOverrides, "screenshot"))}
               />
               {danmakuList.toggle}
-              <Popover
-                trigger="click"
-                placement="bottomRight"
-                content={
-                  <DanmakuSettings
-                    compact
-                    showHeatmapSwitch={recording}
-                    visible={danmakuVisible}
-                    opacity={danmakuOpacity}
-                    density={danmakuDensity}
-                    fontScale={danmakuFontScale}
-                    speedMultiplier={danmakuSpeedMultiplier}
-                    statusText={previewDanmakuStatusText(
-                      recording ? recordingDanmakuStatus : null,
-                      seekPlayback ? null : liveDanmaku.status,
-                    )}
-                    onVisibleChange={setDanmakuVisible}
-                    onOpacityChange={setDanmakuOpacity}
-                    onDensityChange={setDanmakuDensity}
-                    onFontScaleChange={setDanmakuFontScale}
-                    onSpeedMultiplierChange={setDanmakuSpeedMultiplier}
-                  />
-                }
-              >
-                <Tooltip title="弹幕设置">
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label="弹幕设置"
-                    icon={<CommentOutlined />}
-                  />
-                </Tooltip>
-              </Popover>
+              <DanmakuSettingsPopover
+                showHeatmapSwitch={recording}
+                {...danmakuDisplay.settingsProps}
+                statusText={previewDanmakuStatusText(
+                  recording ? recordingDanmakuStatus : null,
+                  seekPlayback ? null : liveDanmaku.status,
+                )}
+              />
               <Tooltip title={shortcutTitle("画中画", previewBinding(shortcutOverrides, "pictureInPicture"))}>
                 <Button
                   type="text"
@@ -595,7 +559,7 @@ export default function PreviewModal({
             onSeekRetry={handleSeekRetry}
             onLiveFirstFrame={handleLiveFirstFrame}
           />
-          {danmakuVisible ? (
+          {danmakuDisplay.layerProps.visible ? (
             <div className="lr-preview-danmaku-overlay">
               <DanmakuLayer
                 messages={seekPlayback ? danmakuMessages : liveDanmaku.messages}
@@ -604,10 +568,7 @@ export default function PreviewModal({
                   seekPlayback ? getDanmakuTimeMs : liveDanmaku.getTimeMs
                 }
                 getVideo={() => previewVideo}
-                maxBullets={danmakuDensity}
-                fontScale={danmakuFontScale}
-                speedMultiplier={danmakuSpeedMultiplier}
-                opacity={danmakuOpacity}
+                {...danmakuDisplay.layerProps}
                 resetKey={
                   seekPlayback?.generation ?? `live:${liveDanmaku.resetKey}`
                 }

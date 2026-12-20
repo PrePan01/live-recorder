@@ -31,10 +31,10 @@ import { topModalDialog } from "../../utils/foregroundDialog";
 import { isReplayAltShortcut } from "../../utils/keyboardShortcuts";
 import RecordingTrack from "../RecordingTrack";
 import { MarkerNavPanel } from "../MarkerNavPanel";
-import DanmakuSettings from "./DanmakuSettings";
+import DanmakuSettingsPopover from "./DanmakuSettings";
 import { fetchRecordingGaps } from "../../api/recordings";
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
-import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
+import { useDanmakuDisplaySettings } from "../../hooks/useDanmakuDisplaySettings";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
 import { readRecordingResumePosition } from "../../utils/player/recordingResumePosition";
 import { usePreviewShortcuts } from "../preview/usePreviewShortcuts";
@@ -86,18 +86,7 @@ export function DanmakuPlayerModal({
   const loadingRef = useRef(false);
   const [messages, setMessages] = useState<DanmakuMessage[]>([]);
   const [gaps, setGaps] = useState<DanmakuGap[]>([]);
-  const {
-    visible,
-    opacity,
-    density,
-    fontScale,
-    speedMultiplier,
-    setFontScale,
-    setSpeedMultiplier,
-    setVisible,
-    setOpacity,
-    setDensity,
-  } = useDanmakuPrefsStore();
+  const danmakuDisplay = useDanmakuDisplaySettings("playback");
   const [seekTick, setSeekTick] = useState(0);
   const { markers, markerActions } = useRecordingMarkers(recordingId, {
     mode: "playback",
@@ -128,7 +117,7 @@ export function DanmakuPlayerModal({
         loadedWindowRef.current = { from, to };
         setMessages(data.messages);
         setGaps(data.gaps ?? []);
-        setDanmakuStatusText(data.messages.length ? "" : "当前时段暂无弹幕");
+        setDanmakuStatusText(data.messages.length ? "" : "暂无弹幕");
       } catch {
         if (seq !== loadSeqRef.current) return;
         setMessages([]);
@@ -328,6 +317,31 @@ export function DanmakuPlayerModal({
           <div className="lr-danmaku-player__title-actions">
             <VideoScreenshotButton {...screenshot} />
             {danmakuList.toggle}
+            <DanmakuSettingsPopover
+              {...danmakuDisplay.settingsProps}
+              statusText={danmakuStatusText}
+              actions={
+                hasDanmaku ? (
+                  <DanmakuExportButton
+                    recordingId={recordingId}
+                    filePath={filePath}
+                    fallbackName={title}
+                    disabled={seekDisabled}
+                    getExportSettings={() => {
+                      const video = getVideo();
+                      if (!video || duration <= 0) return;
+                      return {
+                        durationMs: Math.floor(duration * 1000),
+                        width: video.videoWidth || 1920,
+                        height: video.videoHeight || 1080,
+                        opacity: danmakuDisplay.settingsProps.opacity,
+                        density: danmakuDisplay.settingsProps.density,
+                      };
+                    }}
+                  />
+                ) : undefined
+              }
+            />
             <Button
               type="text"
               size="small"
@@ -359,11 +373,7 @@ export function DanmakuPlayerModal({
           gaps={gaps}
           getTimeMs={getTimeMs}
           getVideo={getVideo}
-          maxBullets={density}
-          opacity={opacity}
-          fontScale={fontScale}
-          speedMultiplier={speedMultiplier}
-          visible={visible}
+          {...danmakuDisplay.layerProps}
           resetKey={seekTick}
         />
         <Button
@@ -528,40 +538,6 @@ export function DanmakuPlayerModal({
             exportBusy={exports.busy}
           />
         </RecordingTrack>
-        <DanmakuSettings
-          visible={visible}
-          opacity={opacity}
-          fontScale={fontScale}
-          speedMultiplier={speedMultiplier}
-          density={density}
-          statusText={danmakuStatusText}
-          onVisibleChange={setVisible}
-          onOpacityChange={setOpacity}
-          onDensityChange={setDensity}
-          onFontScaleChange={setFontScale}
-          onSpeedMultiplierChange={setSpeedMultiplier}
-          actions={
-            hasDanmaku ? (
-              <DanmakuExportButton
-                recordingId={recordingId}
-                filePath={filePath}
-                fallbackName={title}
-                disabled={seekDisabled}
-                getExportSettings={() => {
-                  const video = getVideo();
-                  if (!video || duration <= 0) return;
-                  return {
-                    durationMs: Math.floor(duration * 1000),
-                    width: video.videoWidth || 1920,
-                    height: video.videoHeight || 1080,
-                    opacity,
-                    density,
-                  };
-                }}
-              />
-            ) : undefined
-          }
-        />
       </div>
     </Modal>
   );

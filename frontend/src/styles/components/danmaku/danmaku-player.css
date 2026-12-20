@@ -54,39 +54,6 @@
   height: 24px;
 }
 
-.lr-danmaku-player-modal .lr-danmaku-settings {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--lr-border);
-}
-
-.lr-danmaku-player-modal .lr-danmaku-settings__heading {
-  min-height: 24px;
-  margin-bottom: 12px;
-  font-size: 13px;
-}
-
-.lr-danmaku-player-modal .lr-danmaku-settings__fields {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  align-items: end;
-}
-
-.lr-danmaku-player-modal .lr-danmaku-settings__field {
-  gap: 8px;
-  font-size: 12px;
-}
-
-.lr-danmaku-player-modal .lr-danmaku-settings .ant-switch {
-  margin-block: 1px;
-}
-
-.lr-danmaku-player-modal .lr-danmaku-settings .ant-slider {
-  box-sizing: border-box;
-  height: 24px;
-  margin-block: 0;
-}
-
 .lr-danmaku-player-modal .ant-btn:not(.lr-danmaku-player__toggle),
 .lr-danmaku-player-modal .lr-danmaku-player__rate .ant-select,
 .lr-danmaku-player-modal .lr-memphis-radio-group {
@@ -116,16 +83,6 @@
   margin-top: 16px;
   padding: 0 24px 16px;
   border-top: 0;
-}
-
-@media (max-width: 640px) {
-  .lr-danmaku-player-modal .lr-danmaku-settings__fields {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-  }
-  .lr-danmaku-player-modal .lr-danmaku-settings__visibility {
-    min-height: 24px;
-  }
 }
 
 .lr-danmaku-player__video {

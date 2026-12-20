@@ -94,7 +94,7 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
   h.cursor = 0; h.effects = [];
   const tree = elements(DanmakuPlayerModal({ ...props, ...overrides }));
   const header = elements(tree[0].props.title as ReactNode);
-  const exportButton = tree.find(el => el.type === 'settings')?.props.actions;
+  const exportButton = header.find(el => el.type === 'settings')?.props.actions;
   const exportControls = isValidElement<Parameters<typeof DanmakuExportButton>[0]>(exportButton)
     && exportButton.type === DanmakuExportButton
     ? elements(DanmakuExportButton(exportButton.props))

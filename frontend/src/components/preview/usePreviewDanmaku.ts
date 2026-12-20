@@ -4,7 +4,7 @@ import { fetchDanmakuWindow } from "../../api/danmakuWindow";
 import { fetchRecordingGaps } from "../../api/recordings";
 import { useLiveDanmaku } from "../../hooks/useLiveDanmaku";
 import { useStreamHealth } from "../../hooks/useStreamHealth";
-import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
+import { useDanmakuDisplaySettings } from "../../hooks/useDanmakuDisplaySettings";
 import { useDanmakuStore } from "../../stores/danmakuStore";
 import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
 import type { RecordingGap } from "../../types/recording";
@@ -21,18 +21,8 @@ export function usePreviewDanmaku(
   previewFrameGenerationRef: RefObject<number | null>,
   { keepCacheLease, previewOnly }: ReturnType<typeof usePreviewDanmakuSource>,
 ) {
-  const {
-    previewVisible: danmakuVisible,
-    opacity: danmakuOpacity,
-    density: danmakuDensity,
-    previewFontScale: danmakuFontScale,
-    previewSpeedMultiplier: danmakuSpeedMultiplier,
-    setPreviewVisible: setDanmakuVisible,
-    setOpacity: setDanmakuOpacity,
-    setDensity: setDanmakuDensity,
-    setPreviewFontScale: setDanmakuFontScale,
-    setPreviewSpeedMultiplier: setDanmakuSpeedMultiplier,
-  } = useDanmakuPrefsStore();
+  const danmakuDisplay = useDanmakuDisplaySettings("preview");
+  const danmakuVisible = danmakuDisplay.layerProps.visible;
   const liveDanmaku = useLiveDanmaku(
     roomId,
     danmakuVisible && !seekPlayback,
@@ -119,16 +109,7 @@ export function usePreviewDanmaku(
   ]);
 
   return {
-    danmakuVisible,
-    danmakuOpacity,
-    danmakuDensity,
-    danmakuFontScale,
-    danmakuSpeedMultiplier,
-    setDanmakuVisible,
-    setDanmakuOpacity,
-    setDanmakuDensity,
-    setDanmakuFontScale,
-    setDanmakuSpeedMultiplier,
+    danmakuDisplay,
     liveDanmaku,
     previewToken,
     danmakuMessages,
