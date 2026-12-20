@@ -470,6 +470,11 @@ export const DanmakuListPanel = memo(function DanmakuListPanel({
     Math.ceil((scrollTop + height) / rowHeight) + OVERSCAN,
   );
   const empty = visibleCount === 0 && status === "ready";
+  const emptyText = !live
+    ? "暂无弹幕"
+    : isPreview
+      ? "正在采集弹幕"
+      : "正在保存实时弹幕";
   return (
     <aside
       id={id}
@@ -667,11 +672,7 @@ export const DanmakuListPanel = memo(function DanmakuListPanel({
         </ul>
         {empty && (
           <div className="lr-danmaku-list__empty" role="status">
-            {query
-              ? "没有匹配结果"
-              : isPreview
-                ? "正在采集弹幕"
-                : "正在保存实时弹幕"}
+            {query ? "没有匹配结果" : emptyText}
           </div>
         )}
       </div>
