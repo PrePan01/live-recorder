@@ -136,7 +136,7 @@ interface RecordingState {
     deleted: string[];
     failed: Array<{ id: string; reason: string }>;
   }>;
-  exportCsv: () => Promise<string>;
+  exportCsv: (directory: string, fileName: string) => Promise<void>;
   upsertRecording: (rec: Recording) => void;
   /** 仅由 SSE 写入，用于避免打开历史页时把旧记录误报成刚完成。 */
   upsertRecordingFromEvent: (rec: Recording) => void;
@@ -262,9 +262,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     }));
     return res;
   },
-  async exportCsv() {
-    return exportRecordingsCsv();
-  },
+  exportCsv: exportRecordingsCsv,
   upsertRecording(rec) {
     const apply = (item: Recording) => ({ ...item, ...rec, upload: rec.upload ?? item.upload });
     patchCachedRecording(rec.id, apply);

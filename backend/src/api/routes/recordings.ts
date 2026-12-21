@@ -2,11 +2,11 @@ import type { Analytics } from "../analytics/dispatch.js";
 import { finalizeYoutube, removeYoutubeParts } from "../../recorder/youtube-media.js";
 import { openYoutubePlayback, stopYoutubePlayback } from "../../recorder/youtube-playback.js";
 import { recordedSeconds, assertSegmentRange } from '../../core/recording-range.js';
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { open, stat } from "node:fs/promises";
-import { dirname, basename, join } from "node:path";
+import { dirname, basename, isAbsolute, join } from "node:path";
 import { rename, unlink } from "node:fs/promises";
 import { renameRecordingWithBuffer, removeRecordingBuffer } from "../../recorder/buffered-writer.js";
 import { DanmakuStore, isDanmakuListCursor } from "../../danmaku/store.js";
@@ -373,9 +373,7 @@ export function registerRecordingRoutes(
     }
     if (format !== undefined && (
       (format !== "ass" && format !== "srt" && format !== "xml") ||
-      typeof fileName !== "string" || !fileName.trim() || /[\/\\\u0000-\u001f]/.test(fileName) ||
-      (process.platform === "win32" && (/[<>:"|?*]/.test(fileName) ||
-        /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(fileName))) ||
+      !validExportName(fileName) ||
       (overwrite !== undefined && typeof overwrite !== "boolean")
     )) {
       throw new AppError("CONFIG_INVALID", "弹幕导出格式或文件名无效");
@@ -1023,7 +1021,8 @@ export function registerRecordingRoutes(
   });
 
   // CSV 导出（#69）：按现筛选条件导出清单+时长统计，UTF-8 BOM。
-  app.get("/api/v1/recordings/export", async (req, reply) => {
+  const exportCsv = async (req: FastifyRequest, reply: FastifyReply) => {
+    const target = req.method === "POST" ? csvTarget(req.body) : undefined;
     const q = req.query as Record<string, string | undefined>;
     for (const [k, v] of [
       ["dateFrom", q.dateFrom],
@@ -1101,11 +1100,6 @@ export function registerRecordingRoutes(
       "quality",
       "integrity",
     ];
-    reply.header("Content-Type", "text/csv; charset=utf-8");
-    reply.header(
-      "Content-Disposition",
-      'attachment; filename="recordings.csv"',
-    );
     // （释放监听已在租约到手时提前挂载，见上方 close 监听——先于 start 与一切失败点。）
     async function* rows(): AsyncGenerator<string> {
       let cursor:
@@ -1171,8 +1165,23 @@ export function registerRecordingRoutes(
         await lease?.release();
       }
     }
+    if (target) {
+      try {
+        await saveCsv(target, rows());
+        return reply.send({ path: target });
+      } finally {
+        await lease?.release();
+      }
+    }
+    reply.header("Content-Type", "text/csv; charset=utf-8");
+    reply.header(
+      "Content-Disposition",
+      'attachment; filename="recordings.csv"',
+    );
     return reply.send(Readable.from(rows()));
-  });
+  };
+  app.get("/api/v1/recordings/export", exportCsv);
+  app.post("/api/v1/recordings/export", exportCsv);
 }
 
 /** 确认保留时改名：用户只控制文件基名，扩展名沿用当前录制格式。 */
@@ -1200,6 +1209,37 @@ async function renameRecordingFile(
   } catch {
     // 文件缺失/改名失败时不阻断保留流程，仍使用原文件继续处理。
     services.recordings.update(rec.id, { streamTitle: base.trim() });
+  }
+}
+
+function validExportName(fileName: unknown): fileName is string {
+  return !(typeof fileName !== "string" || !fileName.trim() || /[\/\\\u0000-\u001f]/.test(fileName) ||
+      (process.platform === "win32" && (/[<>:"|?*]/.test(fileName) ||
+        /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(fileName))));
+}
+
+function csvTarget(body: unknown): string {
+  const { directory, fileName } = (body ?? {}) as { directory?: unknown; fileName?: unknown };
+  const name = typeof fileName === "string" ? fileName.trim().replace(/\.csv$/i, "") : "";
+  if (typeof directory !== "string" || !isAbsolute(directory) || !validExportName(name)) {
+    throw new AppError("CONFIG_INVALID", "CSV 导出目录或文件名无效");
+  }
+  return join(directory, name + ".csv");
+}
+
+async function saveCsv(target: string, rows: AsyncIterable<string>): Promise<void> {
+  const file = await open(target, "wx").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "EEXIST") {
+      throw new AppError("CONFIG_INVALID", "同名 CSV 文件已存在，请更换文件名");
+    }
+    throw new AppError("DIRECTORY_NOT_WRITABLE", "无法创建 CSV 文件，请检查导出目录");
+  });
+  try {
+    await file.writeFile(rows).finally(() => file.close());
+  } catch (error) {
+    await unlink(target).catch(() => undefined);
+    if (error instanceof AppError) throw error;
+    throw new AppError("DIRECTORY_NOT_WRITABLE", "CSV 写入失败，请检查目录权限和磁盘空间");
   }
 }
 

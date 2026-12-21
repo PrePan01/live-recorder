@@ -21,6 +21,7 @@ import type { Dayjs } from "dayjs";
 import { useLocation, useNavigate } from "react-router-dom";
 import { fetchUploads, uploadRecording } from "../../../api/openlist";
 import { verifyRecordings } from "../../../api/recordings";
+import DirectoryPicker from "../../../components/DirectoryPicker";
 import RouteLoading from "../../../components/RouteLoading";
 import { useHistoryColumns, useHistoryLayout } from "./useHistoryLayout";
 import {
@@ -104,6 +105,7 @@ export default function RoomRecordingHistory({
   const [pipelineRec, setPipelineRec] = useState<Recording | null>();
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [csvPickerOpen, setCsvPickerOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [uploadErrorRecording, setUploadErrorRecording] =
     useState<Recording | null>();
@@ -235,17 +237,10 @@ export default function RoomRecordingHistory({
     [message, fetchHistory, grouping, invalidateRecordingGroups],
   );
 
-  const handleExportCsv = async () => {
+  const handleExportCsv = async (directory: string, fileName: string) => {
     setExporting(true);
     try {
-      const csv = await exportCsv();
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `recordings-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await exportCsv(directory, fileName);
       message.success("CSV 已导出");
     } catch (e) {
       message.error(
@@ -372,9 +367,21 @@ export default function RoomRecordingHistory({
           className="lr-history-batch"
           data-selected={selectedKeys.length > 0}
         >
-          <Button loading={exporting} onClick={() => void handleExportCsv()}>
+          <Button loading={exporting} onClick={() => setCsvPickerOpen(true)}>
             导出 CSV
           </Button>
+          {csvPickerOpen && (
+            <DirectoryPicker
+              open
+              title="导出 CSV"
+              saveFile={{
+                defaultName: `recordings-${new Date().toISOString().slice(0, 10)}`,
+                extension: "csv",
+              }}
+              onClose={() => setCsvPickerOpen(false)}
+              onPick={(directory, fileName) => void handleExportCsv(directory, fileName)}
+            />
+          )}
           <RecordingBackupExport
             selectedKeys={selectedKeys}
             disabled={batchBusy}
