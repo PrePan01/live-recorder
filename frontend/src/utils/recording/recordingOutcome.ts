@@ -43,8 +43,8 @@ export function recordingOutcome(recording: Recording): string | null {
 /** 标签与详细说明分开判断；校验结论仍优先使用当前状态，再回退旧字段。 */
 export function recordingIntegrityLabel(
   recording: Recording,
-): "完整" | "已校验，有中断" | "未知" | null {
-  const outcome = recordingOutcome(recording);
+  outcome = recordingOutcome(recording),
+): "完整" | "有中断" | "未知" | null {
   if (outcome === null) return null;
   // Active checks and explicit unavailable results retain their dedicated tags.
   if (recording.integrityState != null && recording.integrityState !== "ok")
@@ -57,7 +57,7 @@ export function recordingIntegrityLabel(
     (recording.gapSummary?.totalMissingMs ?? recording.missingMs ?? 0) > 0 ||
     (recording.gapSummary?.gapCount ?? recording.gapCount ?? 0) > 0
   ) {
-    return verified(recording) ? "已校验，有中断" : "未知";
+    return verified(recording) ? "有中断" : "未知";
   }
   if (
     outcome === "文件可播放，但无法确认是否完整" ||

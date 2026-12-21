@@ -78,12 +78,12 @@ describe("历史录制完整性标签兼容", () => {
     [
       "旧记录仅有缺失时长",
       { integrity: "verified", missingMs: 18000 },
-      "已校验，有中断",
+      "有中断",
     ],
     [
       "旧记录仅有中断次数",
       { integrity: "verified", gapCount: 2 },
-      "已校验，有中断",
+      "有中断",
     ],
     ["旧未校验记录有缺失", { missingMs: 18000 }, "未知"],
     ["旧失败记录有缺失", { integrity: "failed", missingMs: 18000 }, null],
@@ -122,7 +122,7 @@ describe("历史录制完整性标签兼容", () => {
         integrity: "verified",
         gapSummary: { gapCount: 2, totalMissingMs: 18000, estimated: true },
       },
-      "已校验，有中断",
+      "有中断",
     ],
     ["正在录制保留原标签", { state: "recording" }, null],
   ])("%s", (_name, patch, label) => {

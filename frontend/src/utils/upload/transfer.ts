@@ -71,9 +71,9 @@ export function transferView(t: UploadTransfer, now = Date.now(), layout: "detai
       : cloud?.percent;
   const percent =
     pct === undefined ? undefined : Math.max(0, Math.min(100, Math.floor(pct)));
-  const label = cloud?.percent === 100
-    ? labels.verifying
-    : labels[t.phase] + (percent === undefined ? "" : " " + percent + "%");
+  const phaseLabel = cloud?.percent === 100 ? labels.verifying : labels[t.phase];
+  const displayPercent = cloud?.percent === 100 ? undefined : percent;
+  const label = displayPercent === undefined ? phaseLabel : phaseLabel + " " + displayPercent + "%";
   const details: string[] = [];
   const addProgress = (bytes: number, estimate?: { rate: string; eta: string }) => {
     const sent = bytes ? formatBytes(bytes) : "0 B";
@@ -110,7 +110,7 @@ export function transferView(t: UploadTransfer, now = Date.now(), layout: "detai
   else if (t.phase === "cloud" || t.phase === "verifying")
     details.push("已等待 " + formatUploadWait(t.since, now));
   if (t.notice) details.push(t.notice);
-  return { label, percent, description: details.join("，"), estimate: cloud?.estimate };
+  return { label, phaseLabel, displayPercent, percent, description: details.join("，"), estimate: cloud?.estimate };
 }
 
 export function redactUploadError(text: string) {

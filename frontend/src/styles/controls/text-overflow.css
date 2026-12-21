@@ -4,8 +4,7 @@
 .lr-marker-nav__seek > span,
 .lr-tag-filter__option > span,
 .lr-tag-filter__tag > span,
-.lr-room-tag > span,
-.lr-history-title-cell > .ant-typography {
+.lr-room-tag > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

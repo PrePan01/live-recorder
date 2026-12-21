@@ -144,14 +144,11 @@ export default function GapDetail({
         </div>
       }
     >
-      <Typography.Text
-        type="warning"
-        style={{ fontSize: 12, cursor: "pointer" }}
-      >
+      <button type="button" className="lr-history-gap-detail">
         {gapCount != null
           ? `${gapCount} 次中断，${gapDurationText(missingMs)}`
           : `中途缺失 ${gapDurationText(missingMs)}`}
-      </Typography.Text>
+      </button>
     </Popover>
   );
 }

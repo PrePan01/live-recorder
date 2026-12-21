@@ -1,5 +1,4 @@
 import { useState, type Key } from "react";
-import { ExportOutlined } from "@ant-design/icons";
 import { App, Button, Input, Modal, Space, Typography } from "antd";
 import { cancelExport, createExport, fetchExports } from "../../../api/export";
 import { ApiError } from "../../../types/error";
@@ -57,7 +56,6 @@ export default function RecordingBackupExport({
   return (
     <>
       <Button
-        icon={<ExportOutlined />}
         disabled={disabled || selectedKeys.length === 0}
         onClick={() => setExportModalOpen(true)}
       >

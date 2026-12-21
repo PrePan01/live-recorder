@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { App, Input, Typography } from "antd";
+import RecordingText from "./RecordingText";
+import { App, Input } from "antd";
 import { ApiError } from "../../../types/error";
 import { describeError } from "../../../utils/error/errorMap";
 
@@ -81,10 +82,8 @@ export default function EditableRecordingTitle({ id, title, onSave }: Props) {
           }}
         />
       ) : (
-        <Typography.Text
-          ellipsis
-          title={title || "未命名"}
-          style={{ display: "block", cursor: "text" }}
+        <RecordingText
+          style={{ cursor: "text" }}
           tabIndex={0}
           onDoubleClick={(event) => {
             event.stopPropagation();
@@ -98,7 +97,7 @@ export default function EditableRecordingTitle({ id, title, onSave }: Props) {
           }}
         >
           {title || "未命名"}
-        </Typography.Text>
+        </RecordingText>
       )}
     </div>
   );

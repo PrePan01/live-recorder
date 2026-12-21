@@ -1,0 +1,240 @@
+.lr-history-room-list,
+.lr-history-wall {
+  container: history / inline-size;
+}
+
+/* The controls wrap as two intact groups. Reserve both selection counts. */
+.lr-history-search {
+  flex: 1 1 486px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 218px;
+  gap: 8px;
+  max-width: 660px;
+}
+.lr-history-search > * {
+  min-width: 0;
+  width: 100%;
+}
+.lr-history-batch > .ant-space-item > .ant-btn {
+  width: 90px;
+  padding-inline: 2px;
+  gap: 4px;
+}
+.lr-history-batch[data-selected="true"]
+  > .ant-space-item:is(:nth-child(2), :nth-child(4))
+  > .ant-btn {
+  font-size: 12px;
+}
+@container history (max-width: 1110px) {
+  .lr-history-search .ant-input-affix-wrapper,
+  .lr-history-search .ant-select {
+    padding-inline: 6px;
+  }
+  .lr-history-search .ant-input-clear-icon-hidden {
+    display: none;
+  }
+  .lr-history-search .ant-input::placeholder,
+  .lr-history-search .ant-select-placeholder {
+    font-size: 12px;
+  }
+}
+.lr-history-room-list:not([data-history-wrap]) .lr-history-filters {
+  flex-wrap: nowrap;
+}
+.lr-history-room-list[data-history-wrap] .lr-history-search {
+  flex-basis: 100%;
+  max-width: none;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(218px, 1fr);
+}
+.lr-history-batch {
+  flex-shrink: 0;
+}
+.lr-history-heading {
+  display: inline-block;
+}
+.lr-history-room-list:not([data-layout="wide"]) {
+  --history-pad: 6px;
+}
+.lr-history-page
+  [data-layout]:not([data-layout="wide"], [data-layout="medium"]) {
+  --history-pad: 4px;
+  --history-digit: 17px;
+  --history-detail-gap: 3px;
+}
+@container history (max-width: 1003px) {
+  .lr-history-duration[data-long="true"] {
+    --history-digit: 15px;
+    column-gap: 2px;
+  }
+}
+.lr-history-room-list[data-layout="narrow"] .lr-history-time {
+  grid-template-rows: 17px 17px;
+  grid-template-columns: 8px 1fr;
+  gap: 0 5px;
+  line-height: 17px;
+}
+.lr-history-room-list[data-layout="narrow"] .lr-history-time b {
+  grid-column: 2;
+}
+.lr-history-room-list[data-layout="narrow"]
+  .lr-history-time
+  + .lr-history-time::after {
+  bottom: calc(75% + 5px);
+}
+.lr-history-room-list:is(
+  [data-layout="narrow"],
+  [data-layout="combined"],
+  [data-layout="vertical"],
+  [data-layout="stacked"]
+) {
+  --history-avatar-gap: 9px;
+  --history-avatar-size: 34px;
+  --history-spec-pad: 3px;
+}
+.lr-history-page
+  [data-layout]:not([data-layout="wide"], [data-layout="medium"])
+  .lr-history-spec {
+  font-size: 11px;
+  gap: 3px;
+}
+/* Keep all three actions on the same axes, including two-line recovery. */
+.lr-history-room-list .lr-history-recover {
+  line-height: 14px;
+  text-align: center;
+}
+.lr-history-room-list .lr-history-recover > span {
+  position: absolute;
+  inset: auto 50% 0 auto;
+  transform: translateX(50%);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.lr-history-room-list
+  .lr-history-controls
+  > div:has(.lr-history-recover)
+  .ant-btn {
+  min-height: 22px;
+  height: 22px;
+}
+.lr-history-room-list
+  .lr-history-controls
+  > div
+  .ant-btn:has(.lr-history-recover) {
+  height: 28px;
+  padding-bottom: 14px;
+}
+
+/* Time moves under the title before actions turn vertical or status joins media. */
+.lr-history-room-list:is(
+    [data-layout="combined"],
+    [data-layout="vertical"],
+    [data-layout="stacked"]
+  )
+  .lr-history-times {
+  margin-top: 4px;
+  gap: 1px;
+}
+.lr-history-room-list:is(
+    [data-layout="combined"],
+    [data-layout="vertical"],
+    [data-layout="stacked"]
+  )
+  .lr-history-time {
+  min-height: 20px;
+  line-height: 20px;
+  font-size: 11px;
+  column-gap: 5px;
+}
+.lr-history-room-list[data-layout="combined"] .lr-history-time {
+  min-height: 17px;
+  line-height: 17px;
+}
+.lr-history-room-list[data-layout="stacked"] .lr-history-time {
+  font-size: 10px;
+  column-gap: 3px;
+}
+.lr-history-room-list[data-layout="stacked"] .lr-history-time b {
+  font-size: 11px;
+}
+.lr-history-room-list:is(
+    [data-layout="combined"],
+    [data-layout="vertical"],
+    [data-layout="stacked"]
+  )
+  .lr-history-time
+  + .lr-history-time::after {
+  height: calc(100% - 9px);
+}
+.lr-history-page
+  :is([data-layout="vertical"], [data-layout="stacked"])
+  .lr-history-controls {
+  flex-direction: column;
+  gap: 4px;
+}
+.lr-history-page
+  :is([data-layout="vertical"], [data-layout="stacked"])
+  .lr-history-controls
+  > .ant-btn.lr-history-play {
+  flex-direction: row;
+  width: 72px;
+  gap: 4px;
+  height: 30px;
+}
+:is([data-layout="vertical"], [data-layout="stacked"]) .lr-history-play svg {
+  width: 16px;
+}
+.lr-history-page
+  :is([data-layout="vertical"], [data-layout="stacked"])
+  .lr-history-controls
+  > div
+  .ant-btn {
+  font-size: 11px;
+  gap: 2px;
+  padding-inline: 0;
+}
+.lr-history-room-list:is([data-layout="vertical"], [data-layout="stacked"])
+  .lr-history-controls
+  > div
+  .ant-btn-icon {
+  width: 12px;
+  font-size: 12px;
+}
+[data-layout="stacked"] .lr-history-status {
+  margin-top: 6px;
+  gap: 1px;
+}
+[data-layout="stacked"] .lr-history-status .ant-tag {
+  font-size: 12px;
+}
+.lr-history-room-list:is(
+    [data-layout="combined"],
+    [data-layout="vertical"],
+    [data-layout="stacked"]
+  )
+  .lr-history-list
+  .ant-table-thead
+  > tr
+  > th {
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.lr-history-room-list:is(
+    [data-layout="combined"],
+    [data-layout="vertical"],
+    [data-layout="stacked"]
+  )
+  .lr-history-list
+  .ant-table-tbody
+  > tr.ant-table-row
+  > td.lr-history-extras {
+  vertical-align: middle;
+  padding-block: 4px !important;
+}
+[data-layout="stacked"] .lr-history-wall-time {
+  font-size: 12px;
+}
+.lr-history-room-list:is([data-layout="vertical"], [data-layout="stacked"])
+  .lr-history-upload
+  .ant-btn {
+  font-size: 11px;
+}

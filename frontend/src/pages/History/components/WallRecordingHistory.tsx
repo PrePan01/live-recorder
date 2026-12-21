@@ -1,5 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { App, Table, Typography, type TableColumnsType } from "antd";
+import { AppstoreOutlined } from "@ant-design/icons";
+import { RecordingDuration } from "./RecordingIdentity";
+import RecordingText from "./RecordingText";
 import { RecordingActions, RecordingStatusCell } from "./RecordingTableCells";
 import {
   openWallRecording,
@@ -10,35 +13,40 @@ import {
   wallHistoryPages,
   wallHistoryPageSize,
 } from "../../../stores/historyPages";
-import { useResizableColumns } from "../../../hooks/useResizableColumns";
+import { useHistoryColumns, useHistoryLayout } from "./useHistoryLayout";
 import { useCachedHistoryPage } from "../../../hooks/useCachedHistoryPage";
 import { ApiError } from "../../../types/error";
 import {
   refreshWallTask,
   useWallRecordingStore,
 } from "../../../stores/wallRecordingStore";
-import {
-  formatBytes,
-  formatDurationChineseMs,
-  formatTime,
-} from "../../../utils/format";
+import { formatBytes, formatTime } from "../../../utils/format";
 
 export default function WallRecordingHistory() {
   const { message } = App.useApp();
   const task = useWallRecordingStore((state) => state.task);
+  const taskId = task?.id;
   const completion = task?.endedAt
     ? `${task.id}:${task.state}:${task.endedAt}`
     : "";
   const [page, setPage] = useState(1);
   const [revision, refresh] = useState(0);
   const query = useMemo(() => ({ page }), [page]);
-  const onLoad = useCallback((value: { items: WallRecording[]; total: number }) => {
-    if (page > 1 && !value.items.length)
-      setPage(Math.max(1, Math.ceil(value.total / wallHistoryPageSize)));
-  }, [page]);
-  const onError = useCallback((error: unknown) => {
-    message.error(error instanceof ApiError ? error.message : "直播墙录像加载失败");
-  }, [message]);
+  const onLoad = useCallback(
+    (value: { items: WallRecording[]; total: number }) => {
+      if (page > 1 && !value.items.length)
+        setPage(Math.max(1, Math.ceil(value.total / wallHistoryPageSize)));
+    },
+    [page],
+  );
+  const onError = useCallback(
+    (error: unknown) => {
+      message.error(
+        error instanceof ApiError ? error.message : "直播墙录像加载失败",
+      );
+    },
+    [message],
+  );
   const { result, loading } = useCachedHistoryPage(wallHistoryPages, query, {
     revision: `${revision}:${completion}`,
     onLoad,
@@ -59,7 +67,7 @@ export default function WallRecordingHistory() {
               : { items, total: Math.max(0, value.total - 1) };
           });
           refresh((value) => value + 1);
-          if (task?.id === recording.id) void refreshWallTask().catch(() => {});
+          if (taskId === recording.id) void refreshWallTask().catch(() => {});
         } else {
           await openWallRecording(recording.id, action);
         }
@@ -69,36 +77,61 @@ export default function WallRecordingHistory() {
         );
       }
     },
-    [message, task?.id],
+    [message, taskId],
   );
 
+  const { ref, layout } = useHistoryLayout();
+  const stacked = layout.time === 0;
   const wallColumns = useMemo<TableColumnsType<WallRecording>>(
     () => [
       {
         title: "标题",
         dataIndex: "title",
-        width: 300,
-        ellipsis: true,
+        width: stacked ? 136 : 275,
+        minWidth: stacked ? 136 : 160,
         render: (title: string) => (
-          <div className="lr-history-title-cell">
-            <Typography.Text ellipsis title={title}>
-              {title}
-            </Typography.Text>
+          <div className="lr-history-identity">
+            <AppstoreOutlined
+              className="lr-history-wall-icon"
+              aria-hidden="true"
+            />
+            <div>
+              <RecordingText>{title}</RecordingText>
+            </div>
           </div>
         ),
       },
-      { title: "开始", dataIndex: "startedAt", width: 165, render: formatTime },
       {
-        title: "时长",
+        title: "开始",
+        dataIndex: "startedAt",
+        width: stacked ? 96 : 115,
+        minWidth: stacked ? 96 : 110,
+        render: (value: string) => {
+          const [date, time] = formatTime(value).split(" ");
+          return (
+            <div className="lr-history-wall-time">
+              {date} <b>{time}</b>
+            </div>
+          );
+        },
+      },
+      {
+        title: "时长 / 大小",
         dataIndex: "durationMs",
-        width: 105,
-        render: (value: number) =>
-          value ? formatDurationChineseMs(value) : "—",
+        width: stacked ? 120 : 165,
+        minWidth: stacked ? 120 : 160,
+        render: (value: number, row) => (
+          <>
+            <RecordingDuration ms={value || null} />
+            <div className="lr-history-spec">{formatBytes(row.sizeBytes)}</div>
+          </>
+        ),
       },
       {
         title: "状态",
         dataIndex: "state",
-        width: 130,
+        width: stacked ? 96 : 145,
+        minWidth: stacked ? 96 : 125,
         render: (state: WallRecording["state"], row) => (
           <RecordingStatusCell
             state={
@@ -126,11 +159,10 @@ export default function WallRecordingHistory() {
           />
         ),
       },
-      { title: "大小", dataIndex: "sizeBytes", width: 95, render: formatBytes },
       {
         title: "操作",
         key: "actions",
-        width: 180,
+        width: stacked ? 88 : 126,
         fixed: "right",
         render: (_, row) => (
           <RecordingActions
@@ -143,27 +175,37 @@ export default function WallRecordingHistory() {
         ),
       },
     ],
-    [operate],
+    [operate, stacked],
   );
-  const { columns, components } = useResizableColumns(wallColumns);
+  const { columns, components } = useHistoryColumns(
+    wallColumns,
+    stacked ? "stacked" : "regular",
+  );
 
   return (
-    <Table<WallRecording>
-      rowKey="id"
-      columns={columns}
-      components={components}
-      dataSource={result?.items}
-      loading={loading}
-      locale={{ emptyText: "暂无直播墙录像" }}
-      sticky={{ offsetScroll: 8 }}
-      scroll={{ x: 975 }}
-      pagination={{
-        current: page,
-        pageSize: wallHistoryPageSize,
-        total: result?.total ?? 0,
-        showSizeChanger: false,
-        onChange: setPage,
-      }}
-    />
+    <div
+      ref={ref}
+      className="lr-history-wall"
+      data-layout={stacked ? "stacked" : layout.mode}
+    >
+      <Table<WallRecording>
+        rowKey="id"
+        columns={columns}
+        components={components}
+        dataSource={result?.items}
+        loading={loading}
+        locale={{ emptyText: "暂无直播墙录像" }}
+        sticky={{ offsetScroll: 8 }}
+        className="lr-history-list"
+        scroll={{ x: "100%" }}
+        pagination={{
+          current: page,
+          pageSize: wallHistoryPageSize,
+          total: result?.total ?? 0,
+          showSizeChanger: false,
+          onChange: setPage,
+        }}
+      />
+    </div>
   );
 }

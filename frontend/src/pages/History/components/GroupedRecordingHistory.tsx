@@ -9,9 +9,20 @@ import {
   Table,
   Typography,
 } from "antd";
+import {
+  hasWarning,
+  recordingWarnings,
+  type OpenRecording,
+} from "./RecordingWarning";
 import dayjs from "dayjs";
-import { useCachedHistoryPage, type HistoryPageSource } from "../../../hooks/useCachedHistoryPage";
-import { recordingGroupPages, recordingHistoryPages } from "../../../stores/historyPages";
+import {
+  useCachedHistoryPage,
+  type HistoryPageSource,
+} from "../../../hooks/useCachedHistoryPage";
+import {
+  recordingGroupPages,
+  recordingHistoryPages,
+} from "../../../stores/historyPages";
 import { useRecordingStore } from "../../../stores/recordingStore";
 import type {
   Recording,
@@ -24,7 +35,7 @@ import type {
 type TableLayout = Pick<
   ComponentProps<typeof Table<Recording>>,
   "columns" | "components"
->;
+> & { open: OpenRecording };
 type PageRequest = { page: number; pageSize: number };
 
 function useRecordingPage<Query extends object, Item>(
@@ -35,14 +46,23 @@ function useRecordingPage<Query extends object, Item>(
 ) {
   const { message } = App.useApp();
   const revision = useRecordingStore((s) => s.groupedHistoryRevision);
-  const [request, setRequest] = useState<PageRequest>({ page: 1, pageSize: 20 });
+  const [request, setRequest] = useState<PageRequest>({
+    page: 1,
+    pageSize: 20,
+  });
   const query = useMemo(() => ({ ...filters, ...request }), [filters, request]);
-  const onLoad = useCallback((next: RecordingPage<Item>) => {
-    const lastPage = Math.max(1, Math.ceil(next.total / next.pageSize));
-    const page = Math.min(next.page, lastPage);
-    if (page !== request.page) setRequest({ page, pageSize: request.pageSize });
-  }, [request]);
-  const onError = useCallback(() => { message.error(errorMessage); }, [errorMessage, message]);
+  const onLoad = useCallback(
+    (next: RecordingPage<Item>) => {
+      const lastPage = Math.max(1, Math.ceil(next.total / next.pageSize));
+      const page = Math.min(next.page, lastPage);
+      if (page !== request.page)
+        setRequest({ page, pageSize: request.pageSize });
+    },
+    [request],
+  );
+  const onError = useCallback(() => {
+    message.error(errorMessage);
+  }, [errorMessage, message]);
   const { result, loading } = useCachedHistoryPage(cache, query, {
     enabled: !hidden,
     revision: `groups:${revision}`,
@@ -75,8 +95,13 @@ function RecordingGroupTable({
   group,
   columns,
   components,
+  open,
   hidden,
-}: TableLayout & { filters: RecordingFilters; group: RecordingGroup; hidden: boolean }) {
+}: TableLayout & {
+  filters: RecordingFilters;
+  group: RecordingGroup;
+  hidden: boolean;
+}) {
   const { roomId, sessionId, recordingId } = group;
   const query = useMemo(
     () => ({
@@ -108,7 +133,10 @@ function RecordingGroupTable({
         showSizeChanger: false,
       }}
       sticky={{ offsetScroll: 8 }}
-      scroll={{ x: 1400 }}
+      className="lr-history-list"
+      rowClassName={(row) => (hasWarning(row) ? "lr-history-alert" : "")}
+      expandable={recordingWarnings(result?.items, open)}
+      scroll={{ x: "100%" }}
     />
   );
 }
@@ -119,6 +147,7 @@ export default function GroupedRecordingHistory({
   roomLabel,
   columns,
   components,
+  open,
   hidden,
 }: TableLayout & {
   grouping: RecordingGroupBy;
@@ -126,7 +155,10 @@ export default function GroupedRecordingHistory({
   roomLabel: (group: Pick<RecordingGroup, "roomId" | "roomName">) => string;
   hidden: boolean;
 }) {
-  const query = useMemo(() => ({ ...filters, groupBy: grouping }), [filters, grouping]);
+  const query = useMemo(
+    () => ({ ...filters, groupBy: grouping }),
+    [filters, grouping],
+  );
   const { result, loading, pagination } = useRecordingPage(
     recordingGroupPages,
     query,
@@ -139,6 +171,7 @@ export default function GroupedRecordingHistory({
     <Spin spinning={loading}>
       {result?.items.length ? (
         <Collapse
+          className="lr-history-groups"
           key={result.page}
           destroyOnHidden
           items={result.items.map((group) => ({
@@ -169,6 +202,7 @@ export default function GroupedRecordingHistory({
             children: (
               <RecordingGroupTable
                 group={group}
+                open={open}
                 filters={filters}
                 columns={columns}
                 components={components}
