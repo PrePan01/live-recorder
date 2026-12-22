@@ -23,9 +23,7 @@ import AppVersion from "./AppVersion";
 import LazyRouteErrorBoundary from "./LazyRouteErrorBoundary";
 import RouteLoading from "./RouteLoading";
 import { preloadRoute } from "../routes/preload";
-import DeferredPreviewModal from "./DeferredPreviewModal";
-import { usePreviewStore } from "../stores/previewStore";
-import { useRoomStore } from "../stores/roomStore";
+import PreviewHost from "./preview/PreviewHost";
 
 import { readPref, writePref, type PrefCodec } from "../utils/prefStorage";
 
@@ -37,7 +35,11 @@ const sidebarCollapsedCodec: PrefCodec<boolean> = {
 };
 
 function readSidebarCollapsed() {
-  return readPref(LOCAL_STORAGE_KEYS.sidebarCollapsed, false, sidebarCollapsedCodec);
+  return readPref(
+    LOCAL_STORAGE_KEYS.sidebarCollapsed,
+    false,
+    sidebarCollapsedCodec,
+  );
 }
 
 const ITEMS = [
@@ -86,11 +88,6 @@ export default function AppLayout() {
   const [pendingPath, setPendingPath] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const { mode } = useAppTheme();
-  const activeModal = usePreviewStore((s) => s.activeModal);
-  const closeModal = usePreviewStore((s) => s.closeModal);
-  const activeModalRoom = useRoomStore((s) =>
-    activeModal ? s.rooms.find((room) => room.id === activeModal.roomId) : null,
-  );
   const [sidebarCollapsed, setSidebarCollapsed] =
     useState(readSidebarCollapsed);
   const [sidebarBelowBreakpoint, setSidebarBelowBreakpoint] = useState(false);
@@ -99,27 +96,24 @@ export default function AppLayout() {
     setPendingPath(null);
   }, [pathname]);
 
-  // The layout's content area stays mounted across routes, so reset its scroll
-  // position before paint. Otherwise a tall page can leave the next page
-  // rendered at the same vertical offset.
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0, left: 0 });
   }, [pathname]);
 
-  // A blocked/cancelled navigation must keep the current route selected.
-  const selectedPath = isPending ? pendingPath ?? pathname : pathname;
+  const selectedPath = isPending ? (pendingPath ?? pathname) : pathname;
 
   const handleSidebarCollapse = (
     collapsed: boolean,
     type: "clickTrigger" | "responsive",
   ) => {
-    // Sider emits a responsive event while it mounts. It reflects the current
-    // viewport rather than a user choice, so saving it would overwrite the
-    // remembered state on every refresh.
     if (type !== "clickTrigger") return;
 
     setSidebarCollapsed(collapsed);
-    writePref(LOCAL_STORAGE_KEYS.sidebarCollapsed, collapsed, sidebarCollapsedCodec);
+    writePref(
+      LOCAL_STORAGE_KEYS.sidebarCollapsed,
+      collapsed,
+      sidebarCollapsedCodec,
+    );
   };
 
   return (
@@ -148,10 +142,13 @@ export default function AppLayout() {
             items={ITEMS}
             onClick={({ key }) => {
               const destination = String(key);
-              // Browser history may already have changed while React still shows the previous route.
-              if (destination === pathname && destination === window.location.pathname && !isPending) return;
+              if (
+                destination === pathname &&
+                destination === window.location.pathname &&
+                !isPending
+              )
+                return;
               if (destination === "/rooms" || destination === "/history") {
-                // These routes can commit their shell without rendering the list.
                 void navigate(destination, { flushSync: true });
               } else {
                 setPendingPath(destination);
@@ -162,10 +159,7 @@ export default function AppLayout() {
           />
           <AppVersion />
         </Sider>
-        <Content
-          ref={contentRef}
-          className="lr-app-content"
-        >
+        <Content ref={contentRef} className="lr-app-content">
           <div className="lr-app-content__inner">
             {/* Keep navigation and the status bar alive when one page fails. */}
             <LazyRouteErrorBoundary key={pathname}>
@@ -185,19 +179,10 @@ export default function AppLayout() {
           ) : null}
         </Content>
       </Layout>
-      <Footer
-        className="lr-app-footer"
-      >
+      <Footer className="lr-app-footer">
         <StatusBar />
       </Footer>
-      {activeModal && activeModalRoom ? (
-        <DeferredPreviewModal
-          room={activeModalRoom}
-          defaultWidth={activeModal.defaultWidth}
-          enableHighlights={activeModal.enableHighlights}
-          onClose={closeModal}
-        />
-      ) : null}
+      <PreviewHost />
     </Layout>
   );
 }

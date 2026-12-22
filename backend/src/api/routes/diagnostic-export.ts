@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import type { Services } from '../../core/services.js';
 import { AppError } from '../../types/error.js';
-import { createDiagnosticBundle } from '../diagnostic-bundle.js';
+import { createDiagnosticBundle, type DiagnosticBundleOptions } from '../diagnostic-bundle.js';
 import { nativePickSaveFile } from './settings.js';
 
 export interface DiagnosticExportFileResult {
@@ -16,9 +16,17 @@ function fileName(services: Services): string {
   return `live-recorder-diagnostics-${services.clock.iso().slice(0, 10)}.zip`;
 }
 
+function bundleOptions(body: unknown): DiagnosticBundleOptions {
+  const input = (body ?? {}) as { frontendDiagnostics?: unknown; previewDiagnostics?: unknown; includeRooms?: unknown };
+  return {
+    frontendDiagnostics: input.frontendDiagnostics,
+    previewDiagnostics: input.previewDiagnostics,
+    includeRooms: input.includeRooms !== false,
+  };
+}
+
 export function registerDiagnosticExportRoutes(app: FastifyInstance, services: Services): void {
   app.post('/api/v1/diagnostics/export-file', async (req, reply) => {
-    const body = (req.body ?? {}) as { frontendDiagnostics?: unknown; includeRooms?: unknown };
     if (process.env.VITEST === 'true') return reply.send({ ok: true, saved: false, path: null, reason: 'cancelled' } satisfies DiagnosticExportFileResult);
     const picked = await nativePickSaveFile({
       defaultName: fileName(services),
@@ -30,7 +38,7 @@ export function registerDiagnosticExportRoutes(app: FastifyInstance, services: S
     if (picked.status === 'cancelled') return reply.send({ ok: true, saved: false, path: null, reason: 'cancelled' } satisfies DiagnosticExportFileResult);
     try {
       const target = /\.zip$/i.test(picked.path) ? picked.path : `${picked.path}.zip`;
-      await writeFile(target, await createDiagnosticBundle(services, { frontendDiagnostics: body.frontendDiagnostics, includeRooms: body.includeRooms !== false }));
+      await writeFile(target, await createDiagnosticBundle(services, bundleOptions(req.body)));
       return reply.send({ ok: true, saved: true, path: target, reason: null } satisfies DiagnosticExportFileResult);
     } catch {
       throw new AppError('CONFIG_EXPORT_FAILED', '无法写入诊断日志到所选位置');
@@ -38,8 +46,7 @@ export function registerDiagnosticExportRoutes(app: FastifyInstance, services: S
   });
 
   app.post('/api/v1/diagnostics/export-download', async (req, reply) => {
-    const body = (req.body ?? {}) as { frontendDiagnostics?: unknown; includeRooms?: unknown };
-    const archive = await createDiagnosticBundle(services, { frontendDiagnostics: body.frontendDiagnostics, includeRooms: body.includeRooms !== false });
+    const archive = await createDiagnosticBundle(services, bundleOptions(req.body));
     reply
       .header('Content-Type', 'application/zip')
       .header('Content-Disposition', `attachment; filename="${fileName(services)}"`)

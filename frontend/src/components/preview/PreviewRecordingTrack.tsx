@@ -46,6 +46,7 @@ type Props = Pick<
     ReturnType<typeof usePreviewSeek>,
     | "displayPreview"
     | "handleSeekIntent"
+    | "handleTimelineGesture"
     | "handleSeekCommit"
     | "seekPlayback"
     | "seekIndexState"
@@ -73,6 +74,7 @@ export function PreviewRecordingTrack({
   displayPreview,
   recording,
   handleSeekIntent,
+  handleTimelineGesture,
   handleSeekCommit,
   seekPlayback,
   seekIndexState,
@@ -204,6 +206,7 @@ export function PreviewRecordingTrack({
               addingMarker={addingMarker}
               quickAddDisabled={markDisabled}
               onSeekIntent={handleSeekIntent}
+              onTimelineGesture={handleTimelineGesture}
               onSeekCommit={handleSeekCommit}
               onReturnToLive={returnToLive}
               returnToLiveTitle={shortcutTitle("返回直播", previewBinding(shortcutOverrides, "returnToLive"))}

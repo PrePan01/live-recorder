@@ -1,5 +1,5 @@
-import { lstat, stat, rename, link, unlink, mkdtemp, rmdir } from 'node:fs/promises';
-import type { BigIntStats } from 'node:fs';
+import { lstat, stat, rename, link, unlink, mkdtemp, rmdir, open, type FileHandle } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import type { DB } from '../db/connection.js';
 import { AppError } from '../types/error.js';
@@ -26,6 +26,7 @@ type Source = {
   sizeBytes?: number | null;
 };
 type Binding = { root: string; volume_id: string; fingerprint: string | null };
+type RecordingReservation = { handle: FileHandle } | { snapshot: BigIntStats };
 function tables(wall: boolean) {
   return wall
     ? { table: 'wall_recordings', column: 'filePath', bindings: 'wall_recording_volumes' }
@@ -41,19 +42,31 @@ export class RecordingFiles {
   isActive: (id: string, file: string | null) => boolean = () => false;
   private readonly ownerQuery;
   private readonly bindingQuery;
-  private starts = new Map<string, Promise<BigIntStats | null>>();
+  private starts = new Map<string, Promise<RecordingReservation | null>>();
   constructor(private db: DB) {
     this.ownerQuery = db.prepare(`SELECT 1 FROM recordings WHERE file_path=? COLLATE NOCASE AND id<>?
       UNION ALL SELECT 1 FROM wall_recordings WHERE filePath=? COLLATE NOCASE AND id<>? LIMIT 1`);
     this.bindingQuery = db.prepare('SELECT * FROM recording_volumes WHERE recording_id=?');
   }
 
-  // Snapshot the reserved file asynchronously. Never block opening the writer.
+  // On macOS removable volumes, a reserved empty file can get a different inode
+  // on its first write. Hold the file open so finalization can compare its
+  // current identity with the path, without trusting the pre-write inode.
   begin(id: string, file: string, done: Promise<void>) {
-    const start = lstat(file, { bigint: true }).catch(() => null);
+    const start = (
+      process.platform === 'darwin' && volumeRoot(file)
+        ? open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+          .then((handle) => ({ handle }))
+        : lstat(file, { bigint: true }).then((snapshot) => ({ snapshot }))
+    ).catch(() => null);
     this.starts.set(id, start);
-    const release = () => {
+    const release = async () => {
       if (this.starts.get(id) === start) this.starts.delete(id);
+      // A producer publishes its finished file before signaling done.
+      await this.pending.get('false' + id);
+      const reservation = await start;
+      if (reservation && 'handle' in reservation)
+        await reservation.handle.close().catch(() => undefined);
     };
     void done.then(release, release);
     return start;
@@ -77,12 +90,15 @@ export class RecordingFiles {
       const start = !wall && this.starts.get(row.id);
       const before = await lstat(file, { bigint: true });
       if (start) {
-        const first = await start;
+        const reservation = await start;
+        const owner = reservation && ('handle' in reservation
+          ? await reservation.handle.stat({ bigint: true })
+          : reservation.snapshot);
         if (
-          !first?.isFile() ||
-          first.dev !== before.dev ||
-          first.ino !== before.ino ||
-          first.birthtimeNs !== before.birthtimeNs
+          !owner?.isFile() ||
+          owner.dev !== before.dev ||
+          owner.ino !== before.ino ||
+          owner.birthtimeNs !== before.birthtimeNs
         )
           return;
       }

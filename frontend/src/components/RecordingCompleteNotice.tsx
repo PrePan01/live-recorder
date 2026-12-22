@@ -121,11 +121,18 @@ export default function RecordingCompleteNotice() {
   return (
     <>
       {pendingConfirm ? (
-        <RecordingKeepPrompt key={pendingConfirm.id} recording={pendingConfirm} name={confirmName} />
+        <RecordingKeepPrompt
+          key={pendingConfirm.id}
+          recording={pendingConfirm}
+          name={confirmName}
+        />
       ) : null}
       {pendingClip ? (
         <ClipExportConfirmModal
-          key={pendingClip.queueRequestId ?? `${pendingClip.recordingId}:${pendingClip.startSecond}:${pendingClip.endSecond}`}
+          key={
+            pendingClip.queueRequestId ??
+            `${pendingClip.recordingId}:${pendingClip.startSecond}:${pendingClip.endSecond}`
+          }
           prompt={pendingClip}
           name={roomName[pendingClip.roomId] ?? pendingClip.roomId}
           onStarted={beginClipExport}
@@ -137,7 +144,13 @@ export default function RecordingCompleteNotice() {
 }
 
 /** 每份录像独立维护输入和提交状态；响应晚于 SSE 时也只消费自己的队列项。 */
-function RecordingKeepPrompt({ recording, name }: { recording: Recording; name: string }) {
+function RecordingKeepPrompt({
+  recording,
+  name,
+}: {
+  recording: Recording;
+  name: string;
+}) {
   const { message } = App.useApp();
   const [confirming, setConfirming] = useState(false);
   const submitting = useRef(false);
@@ -152,7 +165,7 @@ function RecordingKeepPrompt({ recording, name }: { recording: Recording; name: 
       await confirmRecordingKeep(recording.id, keep, fileName);
       useRecordingStore.getState().clearPendingConfirm(recording.id);
     } catch {
-      message.error("决策提交失败，请重试");
+      message.error("出现错误，请重试");
     } finally {
       submitting.current = false;
       setConfirming(false);
@@ -170,7 +183,8 @@ function RecordingKeepPrompt({ recording, name }: { recording: Recording; name: 
       onKeep={() => void doKeep(true)}
       onDiscard={() => void doKeep(false)}
       onCancel={() => {
-        if (!submitting.current) useRecordingStore.getState().clearPendingConfirm(recording.id);
+        if (!submitting.current)
+          useRecordingStore.getState().clearPendingConfirm(recording.id);
       }}
     />
   );
@@ -199,12 +213,19 @@ function ClipExportConfirmModal({
     setConfirming(true);
     try {
       if (prompt.queueRequestId) {
-        await exportClipRange(prompt.recordingId, prompt.startSecond, prompt.endSecond,
-          fileName.trim() || prompt.defaultName, prompt.queueRequestId);
+        await exportClipRange(
+          prompt.recordingId,
+          prompt.startSecond,
+          prompt.endSecond,
+          fileName.trim() || prompt.defaultName,
+          prompt.queueRequestId,
+        );
         message.success("已提交选区导出");
       } else {
         const res = await exportRecordingClip(
-          prompt.recordingId, prompt.startSecond, prompt.endSecond,
+          prompt.recordingId,
+          prompt.startSecond,
+          prompt.endSecond,
           fileName.trim() || prompt.defaultName,
         );
         onStarted(prompt.recordingId, res.clip.id);

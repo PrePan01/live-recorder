@@ -1,6 +1,7 @@
 import type { Platform } from "../types/room";
 import { http } from "./client";
 import type { ErrorDiagnostic } from "../utils/error/errorDiagnostics";
+import { recentPreviewDiagnostics } from "../utils/error/previewDiagnostics";
 import type {
   DiagnosticDetail,
   DiagnosticStatus,
@@ -82,7 +83,7 @@ export async function exportDiagnosticsToFile(
 ): Promise<DiagnosticExportFileResult> {
   const { data } = await http.post<DiagnosticExportFileResult>(
     "/diagnostics/export-file",
-    { frontendDiagnostics, includeRooms },
+    { frontendDiagnostics, previewDiagnostics: recentPreviewDiagnostics(), includeRooms },
     { timeout: 0 },
   );
   return data;
@@ -94,7 +95,7 @@ export async function downloadDiagnostics(
 ): Promise<void> {
   const response = await http.post<Blob>(
     "/diagnostics/export-download",
-    { frontendDiagnostics, includeRooms },
+    { frontendDiagnostics, previewDiagnostics: recentPreviewDiagnostics(), includeRooms },
     { responseType: "blob", timeout: 0 },
   );
   const url = URL.createObjectURL(response.data);

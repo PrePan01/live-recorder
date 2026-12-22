@@ -156,6 +156,7 @@ export default function PreviewModal({
     requestedPlaybackRef,
     lastSeekCommitRef,
     handleSeekIntent,
+    handleTimelineGesture,
     handleSeekCommit,
     handleSeekTail,
     handleSeekError,
@@ -448,6 +449,7 @@ export default function PreviewModal({
               displayPreview={displayPreview}
               recording={recording}
               handleSeekIntent={handleSeekIntent}
+              handleTimelineGesture={handleTimelineGesture}
               handleSeekCommit={seekManually}
               seekPlayback={seekPlayback}
               seekIndexState={seekIndexState}

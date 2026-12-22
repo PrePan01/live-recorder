@@ -52,6 +52,7 @@ export function useRecordingTrack({
   onMove,
   onCollapsedChange,
   onSeekIntent,
+  onTimelineGesture,
   onSeekCommit,
   previewMode,
   previewSecond,
@@ -247,6 +248,8 @@ export function useRecordingTrack({
       frame = null;
     };
     const move = (event: PointerEvent) => {
+      if (!movedRef.current && "kind" in dragging)
+        onTimelineGesture?.({ stage: "drag-move", handle: dragging.kind });
       movedRef.current = true;
       latestX = event.clientX;
       if (frame == null) frame = requestAnimationFrame(paint);
@@ -274,12 +277,11 @@ export function useRecordingTrack({
           recordingEnd,
           seekDisabled,
         );
-        if (
-          target !== undefined &&
-          (!rangeSelection || dragging.kind === "playhead")
-        )
+        const seekTarget = !rangeSelection || dragging.kind === "playhead" ? target : undefined;
+        onTimelineGesture?.({ stage: "pointer-up", handle: dragging.kind, second: clamped, target: seekTarget });
+        if (seekTarget !== undefined)
           onSeekCommit?.(
-            target,
+            seekTarget,
             dragging.kind === "playhead" ? clamped : undefined,
           );
         setPlayheadSecond(null);
@@ -313,6 +315,8 @@ export function useRecordingTrack({
     };
     const cancel = () => {
       cancelFrame();
+      if ("kind" in dragging)
+        onTimelineGesture?.({ stage: "pointer-cancel", handle: dragging.kind });
       if (!("kind" in dragging)) {
         setMarkerPositions((current) => {
           const next = { ...current };
@@ -338,6 +342,7 @@ export function useRecordingTrack({
     positionAt,
     setRangeAt,
     onSeekCommit,
+    onTimelineGesture,
     recordingEnd,
     mode,
     rangeSelection,
@@ -351,6 +356,7 @@ export function useRecordingTrack({
     movedRef.current = false;
     touchedRef.current = true;
     const second = rangeRef.current[kind === "start" ? 0 : 1];
+    onTimelineGesture?.({ stage: "drag-start", handle: kind, second });
     if (!rangeSelection && mode === "recording") onSeekIntent?.(second);
     setDragging({ kind, pointerOffset: positionAt(event.clientX) - second });
   };
@@ -363,6 +369,7 @@ export function useRecordingTrack({
     const second = keepPosition
       ? (positionSecond ?? pointerSecond)
       : pointerSecond;
+    onTimelineGesture?.({ stage: "drag-start", handle: "playhead", second });
     setPlayheadSecond(second);
     onSeekIntent?.(second);
     setDragging({ kind: "playhead", pointerOffset: pointerSecond - second });

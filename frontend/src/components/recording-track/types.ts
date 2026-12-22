@@ -1,6 +1,7 @@
 import type { useSegmentExport } from "../../hooks/useSegmentExport";
 import { type ReactNode } from "react";
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
+import type { PreviewTimelineGesture } from "../../utils/error/previewDiagnostics";
 
 import { type RecordingTrackMode } from "../../utils/timeline/recordingTimeline";
 
@@ -41,6 +42,7 @@ export type RecordingTrackProps = {
   onCancelRange?: () => void;
   onCollapsedChange?: (collapsed: boolean) => void;
   onSeekIntent?: (second: number) => void;
+  onTimelineGesture?: (gesture: PreviewTimelineGesture) => void;
   onSeekCommit?: (target: number | "live", indicatorSecond?: number) => void;
   onReturnToLive?: () => void;
   returnToLiveTitle?: string;

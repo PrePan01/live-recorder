@@ -849,6 +849,7 @@ export class PreviewController {
       await this.appendSharedPreviewRecording(sharedRecording, bootstrap);
     } catch (error) {
       writer.destroy();
+      resolveDone();
       await unlink(filePath).catch(() => undefined);
       const err = writeFailure(error, {
         roomId: room.id,

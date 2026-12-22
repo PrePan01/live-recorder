@@ -16,6 +16,7 @@ export const LOCAL_STORAGE_KEYS = {
   previewShortcuts: "lr-preview-shortcuts",
   recordingTrackCollapsed: "lr-recording-track-collapsed",
   errorDiagnostics: "lr-error-diagnostics",
+  previewDiagnostics: "lr-preview-diagnostics",
   reactMounted: "lr-react-mounted",
   danmaku: {
     visible: "lr-danmaku-player:visible",
