@@ -1,3 +1,4 @@
+import { fileUnavailable } from "../../../utils/recording/availability";
 import { Space, Typography, type TableProps } from "antd";
 import { WarningFilled } from "@ant-design/icons";
 import type { Recording } from "../../../types/recording";
@@ -56,7 +57,7 @@ function warningDetails(r: Recording, open: OpenRecording) {
           gapCount={gap.gapCount}
           estimated={gap.estimated}
           onLocate={
-            r.state === "completed" && r.filePath
+            r.state === "completed" && r.filePath && !fileUnavailable(r)
               ? (sec) => open(r, sec)
               : undefined
           }

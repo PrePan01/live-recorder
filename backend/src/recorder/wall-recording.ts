@@ -607,6 +607,9 @@ export class WallRecorder {
         result.error,
         result.id,
       );
+    if (state === "completed" && quality) {
+      void this.services.recordingFiles.capture(result, true);
+    }
     return result;
   }
 
@@ -673,7 +676,7 @@ export class WallRecorder {
     return row.filePath;
   }
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, recordOnly = false): Promise<void> {
     if (this.deleting.has(id))
       throw new AppError("DIAGNOSTIC_CONFLICT", "直播墙录像正在删除");
     this.deleting.add(id);
@@ -682,14 +685,13 @@ export class WallRecorder {
       const row = this.get(id);
       if (row.state === "recording" || row.state === "saving")
         throw new AppError("DIAGNOSTIC_CONFLICT", "直播墙录像仍在录制");
-      for (const file of [row.filePath!, temporaryPath(row.filePath!)]) {
-        await unlink(file).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
-      this.services.db
-        .prepare("DELETE FROM wall_recordings WHERE id = ?")
-        .run(id);
+      if(!recordOnly && row.state !== "completed") throw new AppError("DIAGNOSTIC_CONFLICT", "未确认录像文件身份，已保留录像");
+      const files=this.services.recordingFiles;
+      await files.exclusive(row,true,async()=>{
+        if(!recordOnly) await files.mutate(row,true);
+        files.assertOwner(row,true);
+        this.services.db.prepare("DELETE FROM wall_recordings WHERE id = ?").run(id);
+      });
       if (this.latest?.id === id) this.latest = null;
     } finally {
       this.deleting.delete(id);

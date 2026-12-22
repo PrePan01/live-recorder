@@ -156,7 +156,7 @@ function whereClause(where: string[]): string {
 export interface RecordingExportCursor { startedAt: string; id: string }
 
 export class RecordingRepository {
-  constructor(private db: DB) {}
+  constructor(private db: DB, private onSaved?: (row: Recording) => void) {}
 
   create(input: {
     roomId: string;
@@ -507,7 +507,15 @@ export class RecordingRepository {
     if (sets.length) {
       this.db.prepare(`UPDATE recordings SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
     }
-    return this.get(id)!;
+    const saved = this.get(id)!;
+    // Only a producer publishing an output may establish its identity.
+    // Metadata edits and progress notifications must never refresh the proof.
+    if (saved?.filePath && patch.endReason !== 'service_restart' && (saved.state === 'completed' || saved.state === 'awaiting_confirmation' || saved.state === 'processing')
+      && ((patch.state && patch.filePath && !patch.highlightExportPending && saved.state !== 'processing')
+        || (patch.fileSizeBytes !== undefined && (patch.filePath || patch.state === 'completed')))) {
+      this.onSaved?.(saved);
+    }
+    return saved;
   }
 
   remove(id: string): void {

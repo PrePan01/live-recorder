@@ -1,20 +1,17 @@
 // 处理录像保留确认，并将已保存的录像交给校验、后处理和上传流程。
 import { existsSync } from "node:fs";
-import { stat, unlink } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import {
   hasPendingRecordingBuffer,
-  removeRecordingBuffer,
 } from "../../recorder/buffered-writer.js";
 import {
   finalizeYoutube,
-  removeYoutubeParts,
   youtubeManifest,
 } from "../../recorder/youtube-media.js";
 import {
   promoteMarkerSidecar,
-  removeMarkerSidecar,
 } from "../../storage/recording-markers.js";
-import { removeSeekIndexSidecar } from "../../storage/seek-index.js";
+import { deleteHistoryFile } from "../../storage/history-actions.js";
 import { AppError } from "../../types/error.js";
 import type { AppSettings } from "../../types/index.js";
 import type { Services } from "../services.js";
@@ -141,33 +138,11 @@ export class RecordingCompletion {
   }
 
   /** 不保留决策：删除文件 + 删除录制记录，并清除超时定时器。 */
-  discardAfterConfirmation(recordingId: string): void {
-    this.clearConfirmTimer(recordingId);
+  async discardAfterConfirmation(recordingId: string): Promise<void> {
     const rec = this.services.recordings.get(recordingId);
     if (!rec) return;
-    this.services.pipeline.cancel(recordingId, "录制已删除");
-    this.host.cancelClipExport(recordingId);
-    if (rec.filePath) {
-      void this.services.danmaku
-        .stopForRecording(recordingId)
-        .then(() => this.services.danmaku.removeSidecar(rec.filePath))
-        .catch(() => undefined);
-      if (rec.platform === "youtube")
-        void removeYoutubeParts(rec.filePath).catch(() => undefined);
-      void unlink(rec.filePath).catch(() => undefined);
-      void removeMarkerSidecar(rec.filePath);
-      void removeSeekIndexSidecar(rec.filePath);
-      void removeRecordingBuffer(
-        this.services.recordingBufferDirectory,
-        rec.filePath,
-      ).catch(() => undefined);
-    }
-    this.services.recordingMarkers.removeForRecording(recordingId);
-    this.services.recordings.remove(recordingId);
-    this.services.events.emit({
-      type: "recording:deleted",
-      data: { id: recordingId },
-    });
+    await deleteHistoryFile(this.services, rec);
+    this.clearConfirmTimer(recordingId);
   }
 
   /** 启动恢复：上次运行遗留的待确认录制按「默认保留」恢复管线/上传。 */
@@ -180,7 +155,7 @@ export class RecordingCompletion {
       // 普通待确认录像直接标记 completed；用户若已选择不保留，则兑现删除。
       if (rec.highlightExportPending) {
         if (rec.highlightConfirmationDecision === false) {
-          if (rec.filePath) void unlink(rec.filePath).catch(() => undefined);
+          // After restart the former path may belong to a different disk or writer.
           this.services.recordings.remove(rec.id);
           this.services.events.emit({
             type: "recording:deleted",
@@ -223,10 +198,11 @@ export class RecordingCompletion {
           const size = (await stat(rec.filePath!)).size;
           this.youtubeFinalizations.delete(recordingId);
           if (this.host.shuttingDown) return;
-          this.services.recordings.update(recordingId, {
+          const merged = this.services.recordings.update(recordingId, {
             fileSizeBytes: size,
             failureReason: null,
           });
+          if (merged) void this.services.recordingFiles.capture(merged);
           this.finishSegmentProcessing(recordingId);
         })
         .catch(() => {

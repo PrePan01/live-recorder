@@ -6,8 +6,6 @@ type Props = HTMLAttributes<HTMLSpanElement> & {
   roomName?: boolean;
 };
 
-// Only measure the hovered/focused text. Watching every title and room name
-// with a ResizeObserver makes resizing a full history page expensive.
 export default function RecordingText({ children, roomName, ...props }: Props) {
   const ref = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);

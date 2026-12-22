@@ -131,7 +131,7 @@ interface RecordingState {
   ) => Promise<void>;
   openDirectory: (id: string) => Promise<void>;
   renameRecording: (id: string, streamTitle: string) => Promise<void>;
-  removeRecording: (id: string) => Promise<void>;
+  removeRecording: (id: string, recordOnly?:boolean) => Promise<void>;
   batchRemove: (ids: string[]) => Promise<{
     deleted: string[];
     failed: Array<{ id: string; reason: string }>;
@@ -243,8 +243,8 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     get().upsertRecording(rec);
     get().invalidateRecordingGroups();
   },
-  async removeRecording(id) {
-    await deleteRecording(id);
+  async removeRecording(id,recordOnly) {
+    await deleteRecording(id,recordOnly);
     const ids = new Set([id]);
     removeCachedRecordings(ids);
     set((s) => ({

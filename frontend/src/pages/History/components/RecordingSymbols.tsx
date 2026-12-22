@@ -1,21 +1,9 @@
-import { useEffect, useRef } from "react";
 import type { Recording, RecordingState } from "../../../types/recording";
 
 const marks = {
   pending: <path d="M8 4v4l3 2M15 8a7 7 0 1 1-14 0 7 7 0 1 1 14 0Z" />,
-  recording: (
-    <>
-      <circle cx="8" cy="8" r="7" />
-      <circle cx="8" cy="8" r="3" fill="currentColor" />
-    </>
-  ),
-  reconnecting: <path d="M14 6a6.3 6.3 0 1 0 0 4M14 2v4h-4" />,
   processing: (
     <path d="M8 1.5a6.5 6.5 0 1 1-6.5 6.5M2.4 4.7l.2-.3M4.4 2.6l.3-.2" />
-  ),
-  awaiting_confirmation: <path d="M1 8l7-7 7 7-7 7zM8 5v3m0 2.5v.1" />,
-  completed: (
-    <circle cx="8" cy="8" r="6" fill="var(--lr-teal)" stroke="var(--lr-ink)" />
   ),
   failed: <path d="M3 3l10 10M3 13 13 3" />,
   verified: <path d="m2 8 4 4 8-9" />,
@@ -44,31 +32,17 @@ function SymbolMark({ kind }: { kind: keyof typeof marks }) {
   );
 }
 
-export function StateMark({ state }: { state: RecordingState }) {
-  const previous = useRef(state);
-  const icon = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const completed = previous.current !== state && state === "completed";
-    previous.current = state;
-    if (
-      !completed ||
-      !window.matchMedia("(prefers-reduced-motion: no-preference)").matches
-    )
-      return;
-    const animation = icon.current?.animate(
-      [
-        { transform: "scale(.75)" },
-        { transform: "scale(1.22)" },
-        { transform: "scale(1)" },
-      ],
-      { duration: 250 },
-    );
-    return () => animation?.cancel();
-  }, [state]);
+export function StateMark({
+  state,
+}: {
+  state: RecordingState | "unknown" | "interrupted";
+}) {
   return (
-    <span className="lr-history-indicator" ref={icon}>
-      <SymbolMark kind={state} />
-    </span>
+    <span
+      className="lr-history-indicator"
+      data-kind={state}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -99,8 +73,8 @@ export function ChatMark({
   return (
     <svg
       aria-hidden="true"
-      width="18"
-      height="18"
+      width="14"
+      height="14"
       viewBox="0 0 20 20"
       fill="none"
       stroke="currentColor"

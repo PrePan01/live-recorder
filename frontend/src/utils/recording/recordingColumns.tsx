@@ -1,3 +1,4 @@
+import { fileUnavailable } from "./availability";
 import { type ReactNode, type Dispatch, type SetStateAction } from "react";
 import type { HistoryLayout } from "./historyLayout";
 import type { Room } from "../../types/room";
@@ -59,7 +60,7 @@ export interface RecordingColumnsDeps {
   roomLabel: (r: Recording) => string;
   roomsById: ReadonlyMap<string, Room>;
   openDirectory: (id: string) => Promise<unknown>;
-  removeRecording: (id: string) => Promise<unknown>;
+  removeRecording: (id: string, recordOnly?: boolean) => Promise<unknown>;
   renameRecording: (id: string, title: string) => Promise<void>;
   message: MessageApi;
   handleManualUpload: (id: string) => Promise<unknown>;
@@ -195,11 +196,18 @@ export function createRecordingColumns(
           ) : null}
         </Space>
       ) : null;
-    return <RecordingStatusCell state={s} detail={content} />;
+    return (
+      <RecordingStatusCell
+        state={s}
+        availability={r.availability}
+        detail={content}
+      />
+    );
   }
   function upload(u: Recording["upload"], r: Recording) {
     if (!u) {
-      const canUpload = r.state === "completed" && !!r.filePath;
+      const canUpload =
+        r.state === "completed" && !!r.filePath && !fileUnavailable(r);
       return (
         <Tooltip
           title={
@@ -258,13 +266,14 @@ export function createRecordingColumns(
         />
       ) : u.status === "failed" ? (
         u.error?.includes("源文件已删除") ? (
-          <Tag color="red">源文件已删除</Tag>
+          <Tag color="red">文件缺失</Tag>
         ) : (
           <Space size={6} className="lr-history-retry">
             <Tag color="red">失败</Tag>
             <Button
               size="small"
               type="link"
+              disabled={fileUnavailable(r)}
               onClick={() => void retryUploadFor(r.id)}
             >
               重试
@@ -345,7 +354,7 @@ export function createRecordingColumns(
           avatarUrl={deps.roomsById.get(r.roomId)?.avatarUrl}
           name={name}
         />
-        <div>
+        <div className="lr-history-names">
           <div className="lr-history-title-cell">
             <EditableRecordingTitle
               id={r.id}
@@ -363,7 +372,7 @@ export function createRecordingColumns(
               }}
             />
           </div>
-          <RecordingText roomName>{name}</RecordingText>
+          <RecordingText roomName>{`- ${name}`}</RecordingText>
         </div>
       </div>
     );
@@ -378,20 +387,30 @@ export function createRecordingColumns(
     </>
   ));
   const extras = cell((r) => (
-    <>
+    <div className="lr-history-extras-rows">
       <RecordingDanmaku recording={r} />
       <div className="lr-history-upload">
         <CloudOutlined />
         {upload(r.upload, r)}
       </div>
-    </>
+    </div>
   ));
   const actions = cell((r) => (
     <RecordingActions
-      playDisabled={r.state !== "completed" || !r.filePath}
-      directoryDisabled={!r.filePath}
+      playDisabled={
+        r.state !== "completed" || !r.filePath || fileUnavailable(r)
+      }
+      directoryDisabled={!r.filePath || r.availability === "offline"}
+      recordOnly={r.recordOnly}
+      fileMissing={r.availability === "deleted"}
       deleteDisabled={
-        !r.filePath || r.state === "recording" || r.state === "reconnecting"
+        (!r.filePath && !r.recordOnly) ||
+        r.state === "recording" ||
+        r.state === "reconnecting" ||
+        r.state === "processing" ||
+        (r.state === "completed" &&
+          !r.recordOnly &&
+          (r.availability === "offline" || r.availability === "unknown"))
       }
       onPlay={() => deps.openDanmakuPlayer(r)}
       onOpenDirectory={() =>
@@ -404,7 +423,7 @@ export function createRecordingColumns(
         )
       }
       onDelete={() =>
-        void removeRecording(r.id).catch((e) =>
+        void removeRecording(r.id, r.recordOnly).catch((e) =>
           message.error(
             e instanceof ApiError
               ? describeError(e.code, e.message, r.platform)
@@ -470,26 +489,28 @@ export function createRecordingColumns(
       {
         title: stacked ? (
           <>
-            时长 / 清晰度 / 大小
-            <br />
             状态 / 完整性
+            <br />
+            时长 / 清晰度 / 大小
           </>
         ) : (
           "时长 / 清晰度 / 大小"
         ),
         key: "media",
+        className: stacked ? "lr-history-state-cell" : undefined,
         width: layout.media,
         minWidth: Math.min(layout.media, 160),
         render: (value, r) => (
           <>
-            {media(value, r)}
             {stacked && state(value, r)}
+            {media(value, r)}
           </>
         ),
       },
       {
         title: "状态 / 完整性",
         key: "status",
+        className: "lr-history-state-cell",
         width: layout.status,
         minWidth: layout.status,
         shouldCellUpdate: (next, prev) => next !== prev,

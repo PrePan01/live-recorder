@@ -1126,6 +1126,26 @@ ALTER TABLE rooms ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0;
       ensureColumn(db, 'pipeline_artifacts', 'source_identity', 'source_identity TEXT');
     }
   } },
+  { version: 65, sql: `
+    CREATE TABLE IF NOT EXISTS recording_volumes (
+      recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+      root TEXT NOT NULL, volume_id TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wall_recording_volumes (
+      recording_id TEXT PRIMARY KEY REFERENCES wall_recordings(id) ON DELETE CASCADE,
+      root TEXT NOT NULL, volume_id TEXT NOT NULL
+    );
+  ` },
+  { version: 66, up: db => {
+    for (const table of ['recording_volumes', 'wall_recording_volumes']) {
+      ensureColumn(db, table, 'fingerprint', 'fingerprint TEXT');
+    }
+    for (const [table, column] of [['recordings','file_path'], ['wall_recordings','filePath']] as const) {
+      if (db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name=?").get(table, column)) {
+        db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_owner ON ${table}(${column} COLLATE NOCASE)`);
+      }
+    }
+  } },
 ];
 
 /** 条件补列：列在则跳过（幂等），ALTER 前唯一判据 pragma_table_info。 */

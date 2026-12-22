@@ -1,3 +1,4 @@
+import type { Availability } from '../types/recording';
 import type { WallGrid } from '../stores/wallStore';
 import { http } from './client';
 
@@ -9,6 +10,8 @@ export interface WallSnapshot {
 }
 
 export interface WallRecording {
+  availability?: Availability;
+  recordOnly?: boolean;
   id: string;
   title: string;
   state: 'recording' | 'saving' | 'recovery_pending' | 'completed' | 'failed';
@@ -51,6 +54,10 @@ export async function openWallRecording(id: string, target: 'open' | 'play'): Pr
   await http.post(`${BASE}/${id}/${target}`);
 }
 
-export async function removeWallRecording(id: string): Promise<void> {
+export async function removeWallRecording(id: string,recordOnly=false): Promise<void> {
+  if(recordOnly) {
+    await http.post(`${BASE}/${id}/remove-history`);
+    return;
+  }
   await http.delete(`${BASE}/${id}`);
 }

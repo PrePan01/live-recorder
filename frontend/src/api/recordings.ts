@@ -219,7 +219,11 @@ export async function renameRecording(
   return data.recording;
 }
 
-export async function deleteRecording(id: string): Promise<void> {
+export async function deleteRecording(id: string, recordOnly=false): Promise<void> {
+  if(recordOnly) {
+    await http.post(`/recordings/${id}/remove-history`);
+    return;
+  }
   await http.delete(`/recordings/${id}`);
 }
 

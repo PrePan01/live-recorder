@@ -1,3 +1,4 @@
+import { RecordingFiles } from "../storage/recording-files.js";
 import { DouyuAdapter } from "../platform/douyu/adapter.js";
 import { HuyaAdapter } from "../platform/huya/adapter.js";
 import { CHINESE_LIVE_COOKIE_KEYS, isChineseLivePlatform } from "../security/keys.js";
@@ -84,6 +85,7 @@ export interface Services {
   db: DB;
   rooms: RoomRepository;
   recordings: RecordingRepository;
+  recordingFiles: RecordingFiles;
   recordingMarkers: RecordingMarkerRepository;
   liveEvents: LiveEventRepository;
   predictionCalibration: PredictionCalibrationRepository;
@@ -236,6 +238,7 @@ export function buildServices(opts: BuildOptions = {}): Services {
 
   const tags = new TagRepository(db);
 
+  const recordingFiles = new RecordingFiles(db);
   const services: Services = {
     mode,
     qmsg: undefined as unknown as QmsgQueue,
@@ -248,7 +251,8 @@ export function buildServices(opts: BuildOptions = {}): Services {
     db,
     tags,
     rooms: new RoomRepository(db, tags, () => clock.now()),
-    recordings: new RecordingRepository(db),
+    recordingFiles,
+    recordings: new RecordingRepository(db, row => { void recordingFiles.capture(row); }),
     recordingMarkers: new RecordingMarkerRepository(db),
     liveEvents: new LiveEventRepository(db),
     predictionCalibration: new PredictionCalibrationRepository(db),
@@ -345,6 +349,7 @@ export function buildServices(opts: BuildOptions = {}): Services {
   services.seek = new SeekService(services);
   services.verificationQueue = new VerificationQueue(services);
   services.clipQueueManager.reconcileOnBoot();
+  recordingFiles.isActive = (id,file) => services.manager.ownsActiveFile(id,file);
   return services;
 }
 

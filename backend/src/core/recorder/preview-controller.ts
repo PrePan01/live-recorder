@@ -807,6 +807,7 @@ export class PreviewController {
     session.done = new Promise<void>((resolve) => {
       resolveDone = resolve;
     });
+    this.services.recordingFiles.begin(recording.id, filePath, session.done);
     session.resolveDone = resolveDone;
     const pendingTags: FlvTagInfo[] = [];
     const sharedRecording: SharedPreviewRecording = {

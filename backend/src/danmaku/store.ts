@@ -195,6 +195,13 @@ export class DanmakuStore {
     store.writer.on("error", error => store.fail(error));
     return store;
   }
+  static async hasSavedRows(file:string):Promise<boolean> {
+    for(const candidate of [this.sidecarPathFor(file),this.legacyPathFor(file)]){
+      const info=await stat(candidate).catch(()=>null);
+      if(info?.isFile())return info.size>0;
+    }
+    return false;
+  }
   static async openExisting(recordingFilePath: string): Promise<DanmakuStore | null> {
     await this.migrateLegacy(recordingFilePath);
     const filePath = this.sidecarPathFor(recordingFilePath);

@@ -23,6 +23,7 @@ import {
   recordingGroupPages,
   recordingHistoryPages,
 } from "../../../stores/historyPages";
+import { useRecordingAvailability } from "./useRecordingAvailability";
 import { useRecordingStore } from "../../../stores/recordingStore";
 import type {
   Recording,
@@ -119,13 +120,14 @@ function RecordingGroupTable({
     "组内录制加载失败，请稍后重试",
   );
 
+  const checkedItems = useRecordingAvailability(result?.items, hidden);
   return (
     <Table
       rowKey="id"
       size="small"
       columns={columns}
       components={components}
-      dataSource={result?.items}
+      dataSource={checkedItems}
       loading={loading}
       pagination={{
         ...pagination,
@@ -135,7 +137,7 @@ function RecordingGroupTable({
       sticky={{ offsetScroll: 8 }}
       className="lr-history-list"
       rowClassName={(row) => (hasWarning(row) ? "lr-history-alert" : "")}
-      expandable={recordingWarnings(result?.items, open)}
+      expandable={recordingWarnings(checkedItems, open)}
       scroll={{ x: "100%" }}
     />
   );

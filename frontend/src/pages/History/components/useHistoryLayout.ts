@@ -33,7 +33,7 @@ export function useHistoryLayout() {
       const target = historyLayout(width);
       const next = wall && !target.time ? historyLayout(0) : target;
       // Search fields, four 90px buttons, gaps and toolbar padding.
-      const wrap = !wall && width < 486 + 4 * 90 + 4 * 8 + 24;
+      const wrap = !wall && width < 500 + 4 * 90 + 4 * 8 + 24;
       if (next === current && wrapped === wrap) return;
       const first = !current;
       const tableChanged = current !== next;

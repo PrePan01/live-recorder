@@ -49,18 +49,29 @@
   text-align: left;
 }
 
+.lr-history-names {
+  text-align: left;
+}
+
+.lr-history-names .lr-history-recording-title {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.lr-history-names .lr-history-room-name {
+  margin-top: 2px;
+  line-height: 18px;
+}
+
 .lr-history-title-cell {
   display: flex;
-  width: 100%;
-  min-width: 0;
   gap: 4px;
   align-items: center;
 }
 
 .lr-history-title-cell > .ant-btn {
-  flex: 0 0 auto;
-  /* Keep the 24px edit target from stretching a single 20px title line. */
-  margin-block: -2px;
+  flex: none;
+  margin-block: -4px;
 }
 
 @media (hover: hover) {
@@ -80,9 +91,8 @@
   margin-bottom: 4px;
   padding: 10px 12px;
 }
-.lr-history-filters input::placeholder,
-.lr-history-filters .ant-select-placeholder {
-  color: var(--lr-text-secondary) !important;
+.lr-history-remove-confirm .ant-popconfirm-message {
+  display: none;
 }
 .lr-history-groups .ant-collapse-header {
   border-top: 3px solid var(--lr-ink);
@@ -162,12 +172,6 @@
   border-block: var(--history-stroke) solid var(--history-line) !important;
   vertical-align: middle;
 }
-.lr-history-list .ant-table-tbody > tr.ant-table-row > td:first-child {
-  border-left: var(--history-stroke) solid var(--history-line);
-}
-.lr-history-list .ant-table-tbody > tr.ant-table-row > td:last-child {
-  border-right: var(--history-stroke) solid var(--history-line);
-}
 .lr-history-list
   .ant-table-tbody
   > tr.ant-table-row
@@ -187,9 +191,8 @@
 }
 .lr-history-list .lr-history-controls {
   display: flex;
-  column-gap: 8px;
+  column-gap: 10px;
   align-items: center;
-  /* Centre the controls between the divider and the outer border. */
   justify-content: center;
   padding-left: 10px;
 }
@@ -318,7 +321,6 @@
   font-weight: 700;
   color: var(--history-warning);
   background: color-mix(in srgb, var(--stripe) 11%, var(--lr-surface));
-  border: var(--history-stroke) solid var(--history-line);
   border-top: 0;
   overflow-wrap: anywhere;
 }
@@ -438,12 +440,11 @@
 }
 .lr-history-list .lr-history-upload .lr-upload-estimate {
   color: var(--lr-text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  line-height: 11px;
+  line-height: 14px;
 }
 .lr-history-list .lr-history-upload:has(.lr-upload-history-progress) {
-  margin-top: 1px;
   align-items: flex-start;
 }
 .lr-history-list

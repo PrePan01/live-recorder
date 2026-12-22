@@ -5,15 +5,19 @@
 
 /* The controls wrap as two intact groups. Reserve both selection counts. */
 .lr-history-search {
-  flex: 1 1 486px;
+  flex: 1 1 500px;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 218px;
+  grid-template-columns: minmax(0, 1.15fr) 218px minmax(0, 1fr);
   gap: 8px;
   max-width: 660px;
 }
 .lr-history-search > * {
   min-width: 0;
   width: 100%;
+}
+.lr-history-search .ant-select-placeholder {
+  align-self: center;
+  line-height: normal;
 }
 .lr-history-batch > .ant-space-item > .ant-btn {
   width: 90px;
@@ -33,10 +37,6 @@
   .lr-history-search .ant-input-clear-icon-hidden {
     display: none;
   }
-  .lr-history-search .ant-input::placeholder,
-  .lr-history-search .ant-select-placeholder {
-    font-size: 12px;
-  }
 }
 .lr-history-room-list:not([data-history-wrap]) .lr-history-filters {
   flex-wrap: nowrap;
@@ -44,7 +44,7 @@
 .lr-history-room-list[data-history-wrap] .lr-history-search {
   flex-basis: 100%;
   max-width: none;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(218px, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(218px, 1fr) minmax(0, 1fr);
 }
 .lr-history-batch {
   flex-shrink: 0;
@@ -200,11 +200,7 @@
   font-size: 12px;
 }
 [data-layout="stacked"] .lr-history-status {
-  margin-top: 6px;
-  gap: 1px;
-}
-[data-layout="stacked"] .lr-history-status .ant-tag {
-  font-size: 12px;
+  margin-bottom: 6px;
 }
 .lr-history-room-list:is(
     [data-layout="combined"],
@@ -226,15 +222,9 @@
   .lr-history-list
   .ant-table-tbody
   > tr.ant-table-row
-  > td.lr-history-extras {
-  vertical-align: middle;
+  > td:is(.lr-history-state-cell, .lr-history-extras) {
   padding-block: 4px !important;
 }
 [data-layout="stacked"] .lr-history-wall-time {
   font-size: 12px;
-}
-.lr-history-room-list:is([data-layout="vertical"], [data-layout="stacked"])
-  .lr-history-upload
-  .ant-btn {
-  font-size: 11px;
 }

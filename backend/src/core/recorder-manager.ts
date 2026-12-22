@@ -336,6 +336,13 @@ export class RecorderManager {
       roomRecordingDirectory: currentRoom.recordingDirectory ?? null,
     };
   }
+  ownsActiveFile(id: string, file: string | null): boolean {
+    for (const session of this.active.values()) {
+      if (session.recordingId === id || (file && session.filePath && path.resolve(session.filePath).toLowerCase() === path.resolve(file).toLowerCase())) return true;
+    }
+    return false;
+  }
+
   isRoomActive(roomId: string): boolean {
     return this.sessionController.isRoomActive(roomId);
   }
@@ -1045,6 +1052,7 @@ export class RecorderManager {
         recording.startedAt,
         filePath,
       );
+      this.services.recordingFiles.begin(recording.id, filePath, done);
       session.done = done;
       session.resolveDone = resolveDone;
       session.startupTrace = startupTrace;
@@ -1301,7 +1309,7 @@ export class RecorderManager {
   resumeAfterConfirmation(recordingId: string): void {
     return this.completionController.resumeAfterConfirmation(recordingId);
   }
-  discardAfterConfirmation(recordingId: string): void {
+  discardAfterConfirmation(recordingId: string): Promise<void> {
     return this.completionController.discardAfterConfirmation(recordingId);
   }
   resumePendingConfirmations(): void {

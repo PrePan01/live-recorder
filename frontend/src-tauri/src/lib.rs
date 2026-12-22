@@ -1,3 +1,4 @@
+mod storage_events;
 mod backend;
 mod diagnostics;
 #[cfg(any(test, all(windows, not(debug_assertions))))]
@@ -1491,6 +1492,7 @@ pub fn run() {
         ])
         .setup(|app| {
             power::start(app.handle().clone());
+            storage_events::observe(app.handle());
             platform::xiaohongshu::start(app.handle().clone());
             platform::douyin::start(app.handle().clone());
             // This runs before the event loop begins, so the saved dimensions

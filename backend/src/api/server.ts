@@ -1,3 +1,4 @@
+import { registerAvailabilityRoutes } from './routes/recording-availability.js';
 import { Analytics } from './analytics/dispatch.js';
 import { registerQmsgRoutes } from './routes/qmsg.js';
 import { registerXhsNativeRoutes } from "../platform/xiaohongshu/native.js";
@@ -55,6 +56,11 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   const taskWrites = new Set<string>();
   app.addHook('preHandler', async (req, reply) => {
     if (services.resetting) throw new AppError('DIAGNOSTIC_CONFLICT', '正在重置，请稍后重试');
+    // Scans never start tasks or mutate recordings. Their optional volume
+    // bindings are committed synchronously only after rechecking the rows.
+    if (req.routeOptions.url === '/api/v1/recordings/storage-changed' ||
+        req.routeOptions.url === '/api/v1/recordings/availability' ||
+        req.routeOptions.url === '/api/v1/wall-recordings/availability') return;
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       const affectsTasks = /^\/api\/v1\/(?:uploads|recordings|pipeline|clips|exports|settings\/openlist\/2fa)(?:\/|\?|$)/.test(req.url);
       if (services.manager.preparingUpdate && affectsTasks) {
@@ -185,6 +191,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   const analytics = new Analytics(services);
   app.addHook('preClose', async () => analytics.close());
   registerRoomRoutes(app, services, analytics);
+  registerAvailabilityRoutes(app, services);
   registerRecordingRoutes(app, services, analytics);
   registerWallRecordingRoutes(app, wallRecorder);
   registerClipQueueRoutes(app, services);

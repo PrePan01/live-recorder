@@ -1,3 +1,4 @@
+import { availabilityStatus } from "../../../utils/recording/availability";
 import { memo, type ReactNode } from "react";
 import { Button, Popconfirm, Popover, Tooltip } from "antd";
 import { DeleteOutlined, FolderOpenOutlined } from "@ant-design/icons";
@@ -5,8 +6,6 @@ import { StateMark } from "./RecordingSymbols";
 import { RecordingStateTag } from "../../../components/StatusTags";
 import type { Recording, RecordingState } from "../../../types/recording";
 
-// Rows are patched immutably. Include the renderer in memoization so that
-// changes to room names, avatars and callbacks also invalidate cached cells.
 export const RecordingCell = memo(function RecordingCell({
   record,
   render,
@@ -20,22 +19,27 @@ export const RecordingCell = memo(function RecordingCell({
 export function RecordingStatusCell({
   state,
   label,
+  availability,
   detail,
 }: {
   state: RecordingState;
   label?: string;
+  availability?: Recording["availability"];
   detail?: ReactNode;
 }) {
+  const file = state === "completed" ? availability : undefined;
+  const status = file && availabilityStatus[file];
   return (
     <Popover content={detail} trigger={["hover", "focus"]}>
       <span
         className="lr-history-light"
         data-state={state}
+        data-availability={file}
         tabIndex={0}
         style={{ cursor: detail ? "help" : undefined }}
       >
-        <StateMark state={state} />
-        <RecordingStateTag state={state} label={label} />
+        <StateMark state={status?.mark ?? state} />
+        <RecordingStateTag state={state} label={status?.label ?? label} />
       </span>
     </Popover>
   );
@@ -45,6 +49,8 @@ interface RecordingActionsProps {
   playDisabled?: boolean;
   directoryDisabled?: boolean;
   deleteDisabled?: boolean;
+  recordOnly?: boolean;
+  fileMissing?: boolean;
   onPlay: () => void;
   onOpenDirectory: () => void;
   onDelete: () => void | Promise<void>;
@@ -55,11 +61,14 @@ export function RecordingActions({
   playDisabled,
   directoryDisabled,
   deleteDisabled,
+  recordOnly,
+  fileMissing,
   onPlay,
   onOpenDirectory,
   onDelete,
   children,
 }: RecordingActionsProps) {
+  const confirmMissingRemoval = recordOnly && fileMissing;
   return (
     <div className="lr-history-controls">
       <span className="lr-history-divider" aria-hidden="true" />
@@ -97,7 +106,23 @@ export function RecordingActions({
           目录
         </Button>
         <Popconfirm
-          title="删除将连带删除录制文件，且不可恢复。确定？"
+          key={recordOnly ? "history" : "file"}
+          title={
+            confirmMissingRemoval
+              ? null
+              : recordOnly
+              ? "仅移除历史记录，保留文件"
+              : "将连带删除录制文件，且不可恢复"
+          }
+          icon={confirmMissingRemoval ? null : undefined}
+          classNames={
+            confirmMissingRemoval
+              ? { root: "lr-history-remove-confirm" }
+              : undefined
+          }
+          okText={
+            confirmMissingRemoval ? "确认" : recordOnly ? "仅移除记录" : "删除"
+          }
           onConfirm={onDelete}
           disabled={deleteDisabled}
         >
@@ -108,7 +133,7 @@ export function RecordingActions({
             icon={<DeleteOutlined />}
             disabled={deleteDisabled}
           >
-            删除
+            {recordOnly ? "移除" : "删除"}
           </Button>
         </Popconfirm>
       </div>

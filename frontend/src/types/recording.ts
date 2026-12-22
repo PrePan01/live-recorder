@@ -71,7 +71,11 @@ export interface RecordingMarker {
   updatedAt: string;
 }
 
+export type Availability = "available" | "offline" | "deleted" | "unknown";
+
 export interface Recording {
+  availability?: Availability;
+  recordOnly?: boolean;
   id: string;
   origin?: "manual" | "automatic" | "floating" | "highlight" | "clip";
   roomId: string;

@@ -1,3 +1,4 @@
+import { fileUnavailable } from "../../../utils/recording/availability";
 import { useCallback, useMemo, useState } from "react";
 import { App, Table, Typography, type TableColumnsType } from "antd";
 import { AppstoreOutlined } from "@ant-design/icons";
@@ -14,6 +15,7 @@ import {
   wallHistoryPageSize,
 } from "../../../stores/historyPages";
 import { useHistoryColumns, useHistoryLayout } from "./useHistoryLayout";
+import { useRecordingAvailability } from "./useRecordingAvailability";
 import { useCachedHistoryPage } from "../../../hooks/useCachedHistoryPage";
 import { ApiError } from "../../../types/error";
 import {
@@ -57,7 +59,7 @@ export default function WallRecordingHistory() {
     async (recording: WallRecording, action: "play" | "open" | "delete") => {
       try {
         if (action === "delete") {
-          await removeWallRecording(recording.id);
+          await removeWallRecording(recording.id, recording.recordOnly);
           wallHistoryPages.patch((value) => {
             const items = value.items.filter(
               (item) => item.id !== recording.id,
@@ -80,6 +82,11 @@ export default function WallRecordingHistory() {
     [message, taskId],
   );
 
+  const checkedItems = useRecordingAvailability(
+    result?.items,
+    false,
+    "wall-recordings",
+  );
   const { ref, layout } = useHistoryLayout();
   const stacked = layout.time === 0;
   const wallColumns = useMemo<TableColumnsType<WallRecording>>(
@@ -110,7 +117,8 @@ export default function WallRecordingHistory() {
           const [date, time] = formatTime(value).split(" ");
           return (
             <div className="lr-history-wall-time">
-              {date} <b>{time}</b>
+              {date}
+              <b>{time}</b>
             </div>
           );
         },
@@ -139,18 +147,14 @@ export default function WallRecordingHistory() {
                 ? "processing"
                 : state
             }
-            label={
-              state === "recovery_pending"
-                ? "待恢复"
-                : state === "completed" && row.error
-                  ? "已保存部分录像"
-                  : undefined
-            }
+            availability={row.availability}
+            label={state === "recovery_pending" ? "待恢复" : undefined}
             detail={
               (row.error || state === "recovery_pending") && (
                 <Typography.Text
                   type={state === "failed" ? "danger" : "warning"}
                 >
+                  {state === "completed" && row.error && "已保存部分录像。"}
                   {row.error ??
                     "录像暂无法校验或保存，可在录像目录可用后重新打开历史页重试"}
                 </Typography.Text>
@@ -166,8 +170,22 @@ export default function WallRecordingHistory() {
         fixed: "right",
         render: (_, row) => (
           <RecordingActions
-            playDisabled={row.state !== "completed" || !row.filePath}
-            directoryDisabled={row.state !== "completed" || !row.filePath}
+            playDisabled={
+              row.state !== "completed" || !row.filePath || fileUnavailable(row)
+            }
+            directoryDisabled={
+              row.state !== "completed" ||
+              !row.filePath ||
+              row.availability === "offline"
+            }
+            recordOnly={row.recordOnly}
+            fileMissing={row.availability === "deleted"}
+            deleteDisabled={
+              row.state !== "completed" ||
+              (!row.recordOnly &&
+                (row.availability === "offline" ||
+                  row.availability === "unknown"))
+            }
             onPlay={() => void operate(row, "play")}
             onOpenDirectory={() => void operate(row, "open")}
             onDelete={() => operate(row, "delete")}
@@ -192,7 +210,7 @@ export default function WallRecordingHistory() {
         rowKey="id"
         columns={columns}
         components={components}
-        dataSource={result?.items}
+        dataSource={checkedItems}
         loading={loading}
         locale={{ emptyText: "暂无直播墙录像" }}
         sticky={{ offsetScroll: 8 }}

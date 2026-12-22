@@ -86,7 +86,7 @@ it.each([
   },
 );
 
-it("distinguishes all recording states without replacing their visible text", () => {
+it("uses a single decorative lamp for all recording states", () => {
   const states = [
     "pending",
     "recording",
@@ -96,13 +96,13 @@ it("distinguishes all recording states without replacing their visible text", ()
     "completed",
     "failed",
   ] as const;
-  const icons = states.map((state) =>
-    renderToStaticMarkup(createElement(StateMark, { state })).replace(
-      /data-kind="[^"]+"/g,
-      "",
-    ),
-  );
-  expect(new Set(icons).size).toBe(states.length);
+  for (const state of states) {
+    const icon = renderToStaticMarkup(createElement(StateMark, { state }));
+    expect(icon).toContain('class="lr-history-indicator"');
+    expect(icon).toContain(`data-kind="${state}"`);
+    expect(icon).toContain('aria-hidden="true"');
+    expect(icon).not.toContain("<svg");
+  }
 });
 
 it("keeps hours above 99 and missing end time visible", () => {

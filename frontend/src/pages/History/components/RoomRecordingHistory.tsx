@@ -28,6 +28,7 @@ import {
   groupInset,
   selectionWidth,
 } from "../../../utils/recording/historyLayout";
+import { useRecordingAvailability } from "./useRecordingAvailability";
 import { useRecordingStore } from "../../../stores/recordingStore";
 import { useRoomStore } from "../../../stores/roomStore";
 import { useSettingsStore } from "../../../stores/settingsStore";
@@ -153,9 +154,11 @@ export default function RoomRecordingHistory({
     try {
       const res = await batchRemove(selectedKeys.map(String));
       setSelectedKeys([]);
-      message.success(
-        `已删除 ${res.deleted.length} 条${res.failed.length > 0 ? `，失败 ${res.failed.length} 条` : ""}`,
-      );
+      if (res.failed.length) {
+        message.warning(`已删除 ${res.deleted.length} 条，跳过 ${res.failed.length} 条。${res.failed[0]?.reason ?? ""}`);
+      } else {
+        message.success(`已删除 ${res.deleted.length} 条`);
+      }
     } catch (e) {
       message.error(
         e instanceof ApiError
@@ -256,6 +259,7 @@ export default function RoomRecordingHistory({
     setDanmakuAt(at);
   }, []);
 
+  const checkedItems = useRecordingAvailability(items, hidden || grouping !== "none");
   const { ref, layout } = useHistoryLayout();
   const columnsForLayout = useMemo(
     () =>
@@ -341,14 +345,6 @@ export default function RoomRecordingHistory({
               onFilterChange({ title: value.trim() || undefined })
             }
           />
-          <Select
-            allowClear
-            aria-label="按直播间筛选"
-            placeholder="按直播间筛选"
-            value={filters.roomId}
-            onChange={(roomId) => onFilterChange({ roomId })}
-            options={rooms.map((r) => ({ value: r.id, label: r.displayName }))}
-          />
           <Suspense fallback={<Input disabled placeholder="录制日期范围" />}>
             <RecordingDateFilter
               value={dateRange}
@@ -361,6 +357,14 @@ export default function RoomRecordingHistory({
               }}
             />
           </Suspense>
+          <Select
+            allowClear
+            aria-label="按直播间筛选"
+            placeholder="按直播间筛选"
+            value={filters.roomId}
+            onChange={(roomId) => onFilterChange({ roomId })}
+            options={rooms.map((r) => ({ value: r.id, label: r.displayName }))}
+          />
         </div>
         <Space
           wrap
@@ -425,7 +429,7 @@ export default function RoomRecordingHistory({
           rowKey="id"
           columns={resizedColumns}
           components={resizableComponents}
-          dataSource={items}
+          dataSource={checkedItems}
           loading={loading}
           sticky={{ offsetScroll: 8 }}
           onRow={(r) =>
@@ -434,7 +438,7 @@ export default function RoomRecordingHistory({
           rowSelection={rowSelection}
           className="lr-history-list"
           rowClassName={(row) => (hasWarning(row) ? "lr-history-alert" : "")}
-          expandable={recordingWarnings(items, openDanmakuPlayer)}
+          expandable={recordingWarnings(checkedItems, openDanmakuPlayer)}
           scroll={{ x: "100%" }}
           pagination={pagination}
         />
