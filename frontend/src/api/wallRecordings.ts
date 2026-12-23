@@ -1,4 +1,4 @@
-import type { Availability } from '../types/recording';
+import type { RecordingAvailability } from '../types/recording';
 import type { WallGrid } from '../stores/wallStore';
 import { http } from './client';
 
@@ -10,7 +10,7 @@ export interface WallSnapshot {
 }
 
 export interface WallRecording {
-  availability?: Availability;
+  availability?: RecordingAvailability;
   recordOnly?: boolean;
   id: string;
   title: string;

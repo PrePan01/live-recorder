@@ -6,6 +6,7 @@ import {
   type HistorySource,
 } from "../../../api/recordingAvailability";
 import { detectBridge } from "../../../bridge/nativeBridge";
+import { resolveAvailability } from "../../../utils/recording/availability";
 
 type Row = { id: string; state: string; filePath: string | null };
 
@@ -97,6 +98,7 @@ export function useRecordingAvailability<T extends Row>(
     [rows, hidden],
   );
   const [checks, setChecks] = useState<Map<string, Check>>(new Map());
+  const [scannedKey, setScannedKey] = useState<string | null>(null);
   useEffect(() => {
     if (!key || key === "[]") return;
     const paths = new Map(JSON.parse(key) as [string, string | null][]);
@@ -143,6 +145,7 @@ export function useRecordingAvailability<T extends Row>(
           ? previous
           : next,
       );
+      setScannedKey(key);
       const transient =
         items.length === 0 ||
         items.some(
@@ -158,6 +161,7 @@ export function useRecordingAvailability<T extends Row>(
       retry = false;
       if (reason === "device") {
         setChecks(new Map());
+        setScannedKey(null);
         return;
       }
       if (!document.hidden && !windowHidden)
@@ -172,29 +176,37 @@ export function useRecordingAvailability<T extends Row>(
     };
   }, [key, source]);
 
+  const pending = scannedKey !== key;
   // Preserve reference equality for untouched cells on live progress updates.
-  const decorate = useMemo(() => decorateRows<T>(checks), [checks]);
+  const decorate = useMemo(
+    () => decorateRows<T>(checks, pending),
+    [checks, pending],
+  );
   return useMemo(
     () => (hidden ? rows : rows?.map(decorate)),
     [rows, hidden, decorate],
   );
 }
 
-function decorateRows<T extends Row>(checks: Map<string, Check>) {
+function decorateRows<T extends Row>(
+  checks: Map<string, Check>,
+  pending: boolean,
+) {
   const cache = new WeakMap<T, T>();
   return (row: T) => {
     if (row.state !== "completed") return row;
     const cached = cache.get(row);
     if (cached) return cached;
-    const check = checks.get(row.id);
-    const valid =
-      check &&
-      (check.file === row.filePath || check.relocated === row.filePath);
+    const resolved = resolveAvailability(
+      checks.get(row.id),
+      row.filePath,
+      pending,
+    );
     const result = {
       ...row,
-      availability: valid ? check.status : "unknown",
-      filePath: valid && check.relocated ? check.relocated : row.filePath,
-      recordOnly: valid && check.recordOnly,
+      availability: resolved.availability,
+      filePath: resolved.relocated ?? row.filePath,
+      recordOnly: resolved.recordOnly,
     };
     cache.set(row, result);
     return result;

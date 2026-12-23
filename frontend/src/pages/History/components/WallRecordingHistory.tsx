@@ -184,7 +184,8 @@ export default function WallRecordingHistory() {
               row.state !== "completed" ||
               (!row.recordOnly &&
                 (row.availability === "offline" ||
-                  row.availability === "unknown"))
+                  row.availability === "unknown" ||
+                  row.availability === "checking"))
             }
             onPlay={() => void operate(row, "play")}
             onOpenDirectory={() => void operate(row, "open")}

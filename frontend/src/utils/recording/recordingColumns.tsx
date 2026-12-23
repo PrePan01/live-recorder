@@ -213,7 +213,9 @@ export function createRecordingColumns(
           title={
             canUpload
               ? "点击上传到 OpenList"
-              : "录制未完成或文件不存在，无法上传"
+              : r.availability === "checking"
+                ? "正在检查录像文件状态，请稍候"
+                : "录制未完成或文件不存在，无法上传"
           }
         >
           <span>
@@ -410,7 +412,9 @@ export function createRecordingColumns(
         r.state === "processing" ||
         (r.state === "completed" &&
           !r.recordOnly &&
-          (r.availability === "offline" || r.availability === "unknown"))
+          (r.availability === "offline" ||
+            r.availability === "unknown" ||
+            r.availability === "checking"))
       }
       onPlay={() => deps.openDanmakuPlayer(r)}
       onOpenDirectory={() =>
