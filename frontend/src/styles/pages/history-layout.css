@@ -214,17 +214,6 @@
   font-size: 11px;
   letter-spacing: 0;
 }
-.lr-history-room-list:is(
-    [data-layout="combined"],
-    [data-layout="vertical"],
-    [data-layout="stacked"]
-  )
-  .lr-history-list
-  .ant-table-tbody
-  > tr.ant-table-row
-  > td:is(.lr-history-state-cell, .lr-history-extras) {
-  padding-block: 4px !important;
-}
 [data-layout="stacked"] .lr-history-wall-time {
   font-size: 12px;
 }

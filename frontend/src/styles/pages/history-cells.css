@@ -281,13 +281,6 @@
 .lr-history-chat[data-saved="false"] {
   color: var(--lr-text-secondary);
 }
-.lr-history-list
-  .ant-table-tbody
-  > tr.ant-table-row
-  > td:is(.lr-history-state-cell, .lr-history-extras) {
-  vertical-align: top;
-  padding-block: 14px 3px !important;
-}
 .lr-history-extras-rows {
   justify-items: stretch;
 }
