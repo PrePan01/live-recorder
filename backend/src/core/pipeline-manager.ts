@@ -259,6 +259,41 @@ export class PipelineManager {
     });
   }
 
+  /**
+   * Reused historical artifacts must match the recording's previously trusted
+   * manifest identity. Never register/replace their fingerprint here.
+   */
+  private async verifyReusedArtifact(
+    recordingId: string,
+    artifact: PipelineArtifact,
+    label: string,
+    file: string,
+  ): Promise<{ outPath: string; sizeBytes: number }> {
+    const check = await this.services.recordingFiles.verifyTrackedVideoFile(recordingId, file);
+    if (check.ok) return { outPath: file, sizeBytes: check.sizeBytes };
+    const message = `历史${label}产物身份校验失败：${check.reason}，已保留原文件与可信记录`;
+    this.pipelineRepo.setArtifact(artifact.id, {
+      status: 'failed',
+      error: message,
+      endedAt: this.services.clock.iso(),
+    });
+    throw new Error(message);
+  }
+
+  /** Find an already trusted, identity-verified file for fallback after a bad reused artifact. */
+  private async findTrustedRecordingFile(
+    recordingId: string,
+    excludedPath: string,
+  ): Promise<{ path: string; sizeBytes: number } | null> {
+    const manifest = this.services.recordingFiles.manifestEntries(recordingId);
+    for (const row of manifest) {
+      if (row.path === excludedPath || row.state !== 'present') continue;
+      const check = await this.services.recordingFiles.verifyTrackedVideoFile(recordingId, row.path);
+      if (check.ok) return { path: row.path, sizeBytes: check.sizeBytes };
+    }
+    return null;
+  }
+
   private configForRun(run: PipelineRun): PipelineConfig {
     // Every queued run already has a complete snapshot.  Keep explicit defaults
     // for pre-snapshot rows created by older versions.
@@ -471,15 +506,26 @@ export class PipelineManager {
           const reportProgress = this.stepProgressReporter(run, 'convert', signal);
           const space = await this.services.diskGuard.inspect(path.dirname(recording.filePath));
           // 转换写同目录临时文件；可用空间不足时在启动 ffmpeg 前失败，源文件不会被触碰。
-          const converted = space.totalBytes > 0 && space.freeBytes < st.size
-            ? null
-            : this.stepDone(convertArt) && convertArt.path
-              ? { outPath: convertArt.path, sizeBytes: convertArt.sizeBytes ?? 0 }
-              : await convertToMp4(recording.filePath, {
-                  normalizeAudio: metadata.flvAudioChanged === true,
-                  ...(signal ? { signal } : {}),
-                  onProgress: ({ outTimeMs }) => reportProgress(outTimeMs, metadata.durationMs ?? 0),
-                });
+          let converted: { outPath: string; sizeBytes: number } | null = null;
+          let reusedConvert = false;
+          if (space.totalBytes > 0 && space.freeBytes < st.size) {
+            converted = null;
+          } else if (this.stepDone(convertArt) && convertArt.path) {
+            // 历史产物只能按原有可信清单验证后复用；不重新登记指纹。
+            converted = await this.verifyReusedArtifact(
+              recording.id,
+              convertArt,
+              '格式转换',
+              convertArt.path,
+            );
+            reusedConvert = true;
+          } else {
+            converted = await convertToMp4(recording.filePath, {
+              normalizeAudio: metadata.flvAudioChanged === true,
+              ...(signal ? { signal } : {}),
+              onProgress: ({ outTimeMs }) => reportProgress(outTimeMs, metadata.durationMs ?? 0),
+            });
+          }
           signal?.throwIfAborted();
           if (converted) {
             const sourcePath = recording.filePath;
@@ -494,7 +540,9 @@ export class PipelineManager {
             await this.services.danmaku.moveSidecar(recording.id, sourcePath, converted.outPath);
             await moveMarkerSidecar(sourcePath, converted.outPath);
             recording.filePath = converted.outPath;
-            this.pipelineRepo.setArtifact(convertArt.id, { status: 'ok', path: converted.outPath, sizeBytes: converted.sizeBytes, endedAt: this.services.clock.iso() });
+            if (!reusedConvert)
+              await this.services.recordingFiles.trackVideoFile(recording.id, converted.outPath, 'primary');
+            this.pipelineRepo.setArtifact(convertArt.id, { status: 'ok', error: null, path: converted.outPath, sizeBytes: converted.sizeBytes, endedAt: this.services.clock.iso() });
             // Keep the original bytes as the recovery target while a spool remains.
             if (config.deleteSourceAfterConvert && !hasPendingRecordingBuffer(this.services.recordingBufferDirectory, sourcePath)) {
               try {
@@ -503,6 +551,7 @@ export class PipelineManager {
                   !this.services.recordings.hasOtherOwner(recording.id, sourcePath));
                 // 定位索引跟随 FLV 字节偏移：源没了索引一并清（转出的 MP4 用不上它）。
                 await removeSeekIndexSidecar(sourcePath);
+                this.services.recordingFiles.untrackVideoFile(recording.id, sourcePath);
               } catch {
                 finalStatus = 'partial';
                 this.services.alerts.create({
@@ -528,25 +577,60 @@ export class PipelineManager {
         } else {
           this.pipelineRepo.setArtifact(compArt.id, { status: 'running', startedAt: this.services.clock.iso() });
           const reportProgress = this.stepProgressReporter(run, 'compress', signal);
-          const comp = this.stepDone(compArt) && compArt.path ? { outPath: compArt.path, sizeBytes: compArt.sizeBytes ?? 0 } : await compressOrRemux(recording.filePath, config.crf, {
-            encodingMode,
-            onEncoder: ({ actualEncoder, fallbackReason }) => {
-              this.pipelineRepo.setArtifact(compArt.id, { actualEncoder, fallbackReason });
-              const fresh = this.pipelineRepo.getRun(run.id);
-              if (fresh) this.services.events.emit({ type: 'pipeline:updated', data: { run: fresh, artifacts: this.pipelineRepo.listArtifacts(run.id) } });
-            },
-            ...(signal ? { signal } : {}),
-            onProgress: ({ outTimeMs }) => reportProgress(outTimeMs, metadata.durationMs ?? 0),
-          });
+          let comp: { outPath: string; sizeBytes: number; actualEncoder?: string; fallbackReason?: string | null } | null = null;
+          let reusedComp = false;
+          if (this.stepDone(compArt) && compArt.path) {
+            try {
+              comp = await this.verifyReusedArtifact(
+                recording.id,
+                compArt,
+                '压缩',
+                compArt.path,
+              );
+              reusedComp = true;
+            } catch (error) {
+              // 上一次运行可能已把 recording.filePath 切到被替换的压缩产物；
+              // 失败时回退到仍可信的源/转换文件，避免后续步骤继续使用未验证文件。
+              if (recording.filePath === compArt.path) {
+                const fallback = await this.findTrustedRecordingFile(recording.id, compArt.path);
+                if (fallback) {
+                  this.services.recordings.update(recording.id, {
+                    filePath: fallback.path,
+                    fileSizeBytes: fallback.sizeBytes,
+                  });
+                  recording.filePath = fallback.path;
+                }
+              }
+              throw error;
+            }
+          } else {
+            comp = await compressOrRemux(recording.filePath, config.crf, {
+              encodingMode,
+              onEncoder: ({ actualEncoder, fallbackReason }) => {
+                this.pipelineRepo.setArtifact(compArt.id, { actualEncoder, fallbackReason });
+                const fresh = this.pipelineRepo.getRun(run.id);
+                if (fresh) this.services.events.emit({ type: 'pipeline:updated', data: { run: fresh, artifacts: this.pipelineRepo.listArtifacts(run.id) } });
+              },
+              ...(signal ? { signal } : {}),
+              onProgress: ({ outTimeMs }) => reportProgress(outTimeMs, metadata.durationMs ?? 0),
+            });
+          }
           signal?.throwIfAborted();
           if (comp) {
             // 成功后只切换后续步骤的输入，始终保留源文件。
-            const sourcePath = recording.filePath;
-            this.services.recordings.update(recording.id, { filePath: comp.outPath, fileSizeBytes: comp.sizeBytes });
-            await this.services.danmaku.moveSidecar(recording.id, sourcePath, comp.outPath);
-            await moveMarkerSidecar(sourcePath, comp.outPath);
-            recording.filePath = comp.outPath;
-            this.pipelineRepo.setArtifact(compArt.id, { status: 'ok', path: comp.outPath, sizeBytes: comp.sizeBytes, endedAt: this.services.clock.iso(), actualEncoder: comp.actualEncoder ?? null, fallbackReason: comp.fallbackReason ?? null });
+            if (!reusedComp || recording.filePath !== comp.outPath) {
+              const sourcePath = recording.filePath;
+              this.services.recordings.update(recording.id, { filePath: comp.outPath, fileSizeBytes: comp.sizeBytes });
+              await this.services.danmaku.moveSidecar(recording.id, sourcePath, comp.outPath);
+              await moveMarkerSidecar(sourcePath, comp.outPath);
+              recording.filePath = comp.outPath;
+            }
+            if (!reusedComp) {
+              await this.services.recordingFiles.trackVideoFile(recording.id, comp.outPath, 'primary');
+              this.pipelineRepo.setArtifact(compArt.id, { status: 'ok', error: null, path: comp.outPath, sizeBytes: comp.sizeBytes, endedAt: this.services.clock.iso(), actualEncoder: comp.actualEncoder ?? null, fallbackReason: comp.fallbackReason ?? null });
+            } else {
+              this.pipelineRepo.setArtifact(compArt.id, { status: 'ok', error: null, endedAt: this.services.clock.iso() });
+            }
           } else {
             this.pipelineRepo.setArtifact(compArt.id, { status: 'failed', error: '压缩失败，已保留并使用源文件', endedAt: this.services.clock.iso() });
             finalStatus = 'partial';
@@ -568,12 +652,40 @@ export class PipelineManager {
       // ⑥ archive：归档（copy 到归档目录，保留源文件）。
       if (config.archiveDirectory) {
     const archArt = this.stepStart(run, 'archive', signal);
+        const reusePath = this.stepDone(archArt) && archArt.path ? archArt.path : null;
         this.pipelineRepo.setArtifact(archArt.id, { status: 'running', startedAt: this.services.clock.iso() });
         const reportProgress = this.stepProgressReporter(run, 'archive', signal);
-        const archived = this.stepDone(archArt) && archArt.path ? archArt.path : await archiveTo(recording.filePath, config.archiveDirectory, reportProgress, signal);
+        let archived: string | null = null;
+        let reusedArchive = false;
+        let reusedSize = 0;
+        if (reusePath) {
+          // 历史归档只能校验后复用，不重新登记指纹，也不覆盖被替换的归档文件。
+          const verified = await this.verifyReusedArtifact(
+            recording.id,
+            archArt,
+            '归档',
+            reusePath,
+          );
+          archived = verified.outPath;
+          reusedSize = verified.sizeBytes;
+          reusedArchive = true;
+        } else {
+          archived = await archiveTo(recording.filePath, config.archiveDirectory, reportProgress, signal);
+        }
         signal?.throwIfAborted();
         if (archived) {
-          this.pipelineRepo.setArtifact(archArt.id, { status: 'ok', path: archived, sizeBytes: (await stat(archived as string).catch(() => ({ size: 0 }))).size, endedAt: this.services.clock.iso() });
+          if (!reusedArchive) {
+            await this.services.recordingFiles.trackVideoFile(recording.id, archived, 'derived');
+          }
+          this.pipelineRepo.setArtifact(archArt.id, {
+            status: 'ok',
+            error: null,
+            path: archived,
+            sizeBytes: reusedArchive
+              ? reusedSize
+              : (await stat(archived as string).catch(() => ({ size: 0 }))).size,
+            endedAt: this.services.clock.iso(),
+          });
         } else {
           this.pipelineRepo.setArtifact(archArt.id, { status: 'failed', error: '归档失败', endedAt: this.services.clock.iso() });
           finalStatus = 'partial';

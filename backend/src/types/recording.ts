@@ -97,4 +97,12 @@ export interface Recording {
   seekIndexState?: 'ready' | 'building' | 'missing';
   /** 索引补建进度（0-100），仅 building 时携带。 */
   seekIndexProgress?: number;
+  /** 自动存储清理把本地视频移入系统回收站后的结果（历史记录与资料保留）。 */
+  trash?: RecordingTrashInfo;
+}
+
+export interface RecordingTrashInfo {
+  status: 'complete' | 'partial';
+  trashedAt: string;
+  movedFiles: string[];
 }

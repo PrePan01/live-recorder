@@ -1,38 +1,10 @@
-import { lstat } from 'node:fs/promises';
-import { recordingSpoolDirectory } from '../recorder/buffered-writer.js';
 import type { Services } from '../core/services.js';
 import type { Recording } from '../types/index.js';
-import { AppError } from '../types/error.js';
 import { removeMarkerSidecar, moveMarkerSidecar } from './recording-markers.js';
 import { removeSeekIndexSidecar, moveSeekIndexSidecar } from './seek-index.js';
+import { assertIdle, assertSettled } from './recording-file-guard.js';
 
-export function assertIdle(row: Recording) {
-  if (row.state === 'recording' || row.state === 'reconnecting' || row.state === 'pending')
-    throw new AppError('RECORDING_NOT_AVAILABLE', '录制进行中，请先停止录制再删除', { recordingId: row.id });
-  if (
-    row.state === 'processing' ||
-    row.highlightExportPending ||
-    ['queued', 'running'].includes(row.pipelineStatus ?? '')
-  )
-    throw new AppError('RECORDING_NOT_AVAILABLE', '录像正在处理，请稍后重试');
-}
-
-async function assertSettled(services: Services, row: Recording) {
-  assertIdle(row);
-  if (!row.filePath) return;
-  const pending = [recordingSpoolDirectory(services.recordingBufferDirectory, row.filePath)];
-  if (row.platform === 'youtube')
-    pending.push(row.filePath + '.youtube.json', row.filePath + '.youtube-publish.json');
-  for (const file of pending) {
-    if (
-      await lstat(file).catch((error) => {
-        if (error.code !== 'ENOENT') throw error;
-        return null;
-      })
-    )
-      throw new AppError('RECORDING_NOT_AVAILABLE', '录像包含尚未处理的分段或暂存文件，已保留原文件');
-  }
-}
+export { assertIdle } from './recording-file-guard.js';
 
 export async function renameHistoryFile(services: Services, row: Recording, to: string, title: string) {
   const from = row.filePath;
@@ -45,6 +17,7 @@ export async function renameHistoryFile(services: Services, row: Recording, to: 
       return;
     }
     services.recordings.update(row.id, { filePath: to, streamTitle: title });
+    files.syncManifestPath(row.id, from, to);
     if (!(await files.canCleanSidecars(row, generation))) return;
     await services.danmaku.moveSidecar(row.id, from, to);
     await moveMarkerSidecar(from, to);
@@ -58,7 +31,7 @@ export async function deleteHistoryFile(services: Services, row: Recording, reco
   assertIdle(row);
   await files.exclusive(row, false, async () => {
     if (!recordOnly) {
-      await assertSettled(services, row);
+      await assertSettled(services, row, filePath ? [filePath] : []);
       const generation = files.generation;
       const removed = await files.mutate(row, false);
       if (removed && filePath) {

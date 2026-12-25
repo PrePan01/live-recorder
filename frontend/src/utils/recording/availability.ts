@@ -14,7 +14,11 @@ export const availabilityStatus = {
   { label: string; mark: string }
 >;
 
-export function fileUnavailable(row: { availability?: RecordingAvailability }) {
+export function fileUnavailable(row: {
+  availability?: RecordingAvailability;
+  trash?: { status: "complete" | "partial" } | null;
+}) {
+  if (row.trash?.status === "complete") return true;
   return !!row.availability && row.availability !== "available";
 }
 

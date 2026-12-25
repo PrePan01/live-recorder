@@ -1,4 +1,5 @@
 import { access, constants, lstat, stat } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
 import { dirname, join, relative, isAbsolute, sep } from 'node:path';
 import { readYoutubeParts } from '../recorder/youtube-media.js';
 import { recordingSpoolDirectory } from '../recorder/buffered-writer.js';
@@ -15,18 +16,33 @@ export interface Target {
   fingerprint?: string | null;
   expectedSize?: number | null;
   endedAt?: string | null;
+  /** Check this exact file instead of expanding YouTube segment groups. */
+  raw?: boolean;
+}
+export interface AvailabilityCheckOptions {
+  /** Occupancy only needs deletion confirmation, not readability. */
+  requireReadable?: boolean;
 }
 
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
-async function checkFile(file: string, buffer: string, target?: Target): Promise<Availability> {
+async function checkFile(
+  file: string,
+  buffer: string,
+  target: Target | undefined,
+  requireReadable: boolean,
+): Promise<{ status: Availability; info: BigIntStats | null }> {
   try {
     const info = await lstat(file, { bigint: true });
-    if (!info.isFile() || !info.size) return 'unknown';
+    if (!info.isFile() || !info.size) return { status: 'unknown', info };
     const root = volumeRoot(file);
-    if (target?.fingerprint && !matchesFingerprint(info, target.fingerprint)) return 'unknown';
+    if (target?.fingerprint && !matchesFingerprint(info, target.fingerprint)) {
+      return { status: 'unknown', info };
+    }
     if (target && !target.fingerprint) {
-      if (target.expectedSize && BigInt(target.expectedSize) !== info.size) return 'unknown';
+      if (target.expectedSize && BigInt(target.expectedSize) !== info.size) {
+        return { status: 'unknown', info };
+      }
       if (root && !target.volume) {
         // Unbound legacy media is readable only with corroborating metadata.
         const ended = Date.parse(target.endedAt ?? '');
@@ -35,34 +51,34 @@ async function checkFile(file: string, buffer: string, target?: Target): Promise
           !Number.isFinite(ended) ||
           Math.abs(ended - Number(info.mtimeMs)) > 300000
         )
-          return 'unknown';
+          return { status: 'unknown', info };
       }
     }
-    await access(file, constants.R_OK);
-    return 'available';
+    if (requireReadable) await access(file, constants.R_OK);
+    return { status: 'available', info };
   } catch (error) {
-    if (!absent(error)) return 'unknown';
+    if (!absent(error)) return { status: 'unknown', info: null };
   }
   // A missing parent also makes the recorded path missing. Permission and
   // other I/O errors still leave availability unknown.
   const parent = dirname(file);
   try {
-    if (!(await stat(parent)).isDirectory()) return 'unknown';
+    if (!(await stat(parent)).isDirectory()) return { status: 'unknown', info: null };
     await access(parent, constants.R_OK | constants.X_OK);
   } catch (error) {
-    if (!absent(error)) return 'unknown';
+    if (!absent(error)) return { status: 'unknown', info: null };
   }
   try {
     await lstat(recordingSpoolDirectory(buffer, file));
-    return 'unknown';
+    return { status: 'unknown', info: null };
   } catch (error) {
-    if (!absent(error)) return 'unknown';
+    if (!absent(error)) return { status: 'unknown', info: null };
   }
   try {
     await lstat(file);
-    return 'unknown';
+    return { status: 'unknown', info: null };
   } catch (error) {
-    return absent(error) ? 'deleted' : 'unknown';
+    return { status: absent(error) ? 'deleted' : 'unknown', info: null };
   }
 }
 
@@ -71,29 +87,36 @@ async function checkMedia(
   file: string,
   buffer: string,
   stopped: () => boolean,
-): Promise<Availability> {
-  if (target.platform === 'youtube' && file.endsWith('.mkv')) {
+  requireReadable: boolean,
+): Promise<{ status: Availability; info: BigIntStats | null }> {
+  if (!target.raw && target.platform === 'youtube' && file.endsWith('.mkv')) {
     const parts = await readYoutubeParts(file);
     if (parts.length) {
       let found = false;
       let incomplete = false;
       for (const part of parts) {
-        if (stopped()) return 'unknown';
-        const state = await checkFile(part.path, buffer);
-        if (state === 'available') found = true;
-        else if (state !== 'deleted') return 'unknown';
+        if (stopped()) return { status: 'unknown', info: null };
+        const probed = await checkFile(part.path, buffer, undefined, true);
+        if (probed.status === 'available') found = true;
+        else if (probed.status !== 'deleted') return { status: 'unknown', info: null };
         else if (part.durationMs > 0) incomplete = true;
       }
-      if (found) return incomplete ? 'unknown' : 'available';
-      return (await checkFile(file, buffer)) === 'deleted' ? 'deleted' : 'unknown';
+      if (found) return { status: incomplete ? 'unknown' : 'available', info: null };
+      const probed = await checkFile(file, buffer, target, requireReadable);
+      return {
+        status: probed.status === 'deleted' ? 'deleted' : 'unknown',
+        info: probed.info,
+      };
     }
   }
-  return checkFile(file, buffer, target);
+  return checkFile(file, buffer, target, requireReadable);
 }
 
 export interface Checked extends Target {
   status: Availability;
   relocated?: string;
+  /** Metadata observed while probing, reused by storage occupancy. */
+  info?: BigIntStats | null;
 }
 
 export class RecordingAvailability {
@@ -105,7 +128,12 @@ export class RecordingAvailability {
     private cache = new VolumeCache(inspect),
   ) {}
 
-  async check(rows: Target[], signal?: AbortSignal): Promise<Checked[]> {
+  async check(
+    rows: Target[],
+    signal?: AbortSignal,
+    options: AvailabilityCheckOptions = {},
+  ): Promise<Checked[]> {
+    const requireReadable = options.requireReadable !== false;
     const result: Checked[] = rows.map((row) => ({ ...row, status: 'unknown' }));
     const groups = new Map<string, Checked[]>();
     for (const item of result) {
@@ -141,11 +169,12 @@ export class RecordingAvailability {
                 continue;
               }
             }
-            const status = await checkMedia(item, file, this.buffer, expired);
+            const probed = await checkMedia(item, file, this.buffer, expired, requireReadable);
+            item.info = probed.info;
             // An online volume without an ID can establish absence at this
             // path, but cannot confirm the identity of an existing recording.
-            if (!expired() && (volume?.state !== 'online' || volume.id || status === 'deleted'))
-              item.status = status;
+            if (!expired() && (volume?.state !== 'online' || volume.id || probed.status === 'deleted'))
+              item.status = probed.status;
           } catch {
             /* Preserve unknown on incomplete probes. */
           }
@@ -166,8 +195,8 @@ export class RecordingAvailability {
             for (const { item, next } of group) {
               if (expired()) break;
               if (disk.id !== item.volume) continue;
-              const status = await checkFile(next, this.buffer, item);
-              if (!expired() && status === 'available') item.relocated = next;
+              const probed = await checkFile(next, this.buffer, item, requireReadable);
+              if (!expired() && probed.status === 'available') item.relocated = next;
             }
           },
           signal,

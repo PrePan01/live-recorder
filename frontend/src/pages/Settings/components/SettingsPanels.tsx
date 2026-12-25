@@ -97,8 +97,12 @@ export function MonitoringPanel() {
     if (!container) return;
 
     const measure = () => {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const columns = Math.floor(container.clientWidth / (MONITORING_COLUMN_WIDTH_REM * rem));
+      const rem = parseFloat(
+        getComputedStyle(document.documentElement).fontSize,
+      );
+      const columns = Math.floor(
+        container.clientWidth / (MONITORING_COLUMN_WIDTH_REM * rem),
+      );
       setColumnsPerRow(Math.max(1, Math.min(MAX_MONITORING_COLUMNS, columns)));
     };
     measure();
@@ -242,7 +246,7 @@ export function DirectoryRow({
           正在校验目录…
         </p>
       ) : result?.error ? (
-        <p role="alert" className="lr-settings-directory-error">
+        <p role="alert" className="lr-settings-error">
           {result.error}
         </p>
       ) : result?.ok || automaticallyValidated ? (

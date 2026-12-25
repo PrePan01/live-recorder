@@ -3,7 +3,7 @@ import { ensureCriticalColumns } from '../migrations/index.js';
 import type { ErrorObject, Platform, Quality, Recording, RecordingEndReason, RecordingIntegrity, RecordingMetadata, RecordingOrigin, RecordingState, PipelineStatus, UploadJobStatus } from '../../types/index.js';
 import { newId, nowIso } from '../../utils/id.js';
 
-interface RecordingRow {
+export interface RecordingRow {
   id: string;
   room_id: string;
   room_name: string;
@@ -197,7 +197,38 @@ export class RecordingRepository {
 
   get(id: string): Recording | null {
     const row = this.db.prepare("SELECT *, EXISTS(SELECT 1 FROM recording_gaps WHERE recording_id = recordings.id AND kind = 'system_sleep') AS system_sleep_interrupted FROM recordings WHERE id = ?").get(id) as RecordingRow | undefined;
-    return row ? rowToRecording(row) : null;
+    if (!row) return null;
+    const rec = rowToRecording(row);
+    this.attachTrash([rec]);
+    return rec;
+  }
+
+  private attachTrash(recs: Recording[]): void {
+    if (!recs.length) return;
+    const table = this.db
+      .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='recording_trash'")
+      .get();
+    if (!table) return;
+    const ids = recs.map((rec) => rec.id);
+    const rows = this.db
+      .prepare(
+        `SELECT recording_id, status, trashed_at, moved_files FROM recording_trash
+         WHERE recording_id IN (${ids.map(() => '?').join(',')})`,
+      )
+      .all(...ids) as Array<{ recording_id: string; status: 'complete' | 'partial'; trashed_at: string; moved_files: string }>;
+    const byId = new Map(rows.map((row) => [row.recording_id, row]));
+    for (const rec of recs) {
+      const trash = byId.get(rec.id);
+      if (!trash) continue;
+      let movedFiles: string[] = [];
+      try {
+        const parsed = JSON.parse(trash.moved_files) as unknown;
+        if (Array.isArray(parsed)) movedFiles = parsed.filter((v): v is string => typeof v === 'string');
+      } catch {
+        movedFiles = [];
+      }
+      rec.trash = { status: trash.status, trashedAt: trash.trashed_at, movedFiles };
+    }
   }
 
   missingIds(ids: readonly string[]): string[] {
@@ -232,7 +263,9 @@ export class RecordingRepository {
       rows.push(...bySession.values());
     }
     this.attachUploadSnapshots(rows);
-    return { items: rows.map(rowToRecording), total, page, pageSize };
+    const items = rows.map(rowToRecording);
+    this.attachTrash(items);
+    return { items, total, page, pageSize };
   }
 
   listGroups(groupBy: RecordingGroupBy, query: Omit<RecordingListQuery, 'groupBy' | 'recordingId'>) {
@@ -288,7 +321,9 @@ export class RecordingRepository {
     const whereSql = whereClause(where);
     const rows = this.db.prepare(`SELECT * FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ?`)
       .all(...params, Math.min(500, Math.max(1, pageSize))) as RecordingRow[];
-    return rows.map(rowToRecording);
+    const items = rows.map(rowToRecording);
+    this.attachTrash(items);
+    return items;
   }
 
   /** 批量附最近上传任务快照：单次窗口函数查询取每录制最新任务，避免 N+1。 */

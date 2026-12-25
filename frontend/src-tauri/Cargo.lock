@@ -93,6 +93,8 @@ dependencies = [
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
  "tempfile",
+ "windows",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

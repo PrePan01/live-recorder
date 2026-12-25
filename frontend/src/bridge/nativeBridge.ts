@@ -24,6 +24,7 @@ export interface NativeBridge {
   diagnosticEnvironment(): Promise<DiagnosticEnvironment>;
   openDiagnosticDirectory(kind: 'logs' | 'data'): Promise<void>;
   getWindowVisible(): Promise<boolean>;
+  getWindowActive(): Promise<boolean>;
   getFloatingRecorderTarget(): Promise<string | null>;
   onFloatingRecorderTarget(cb: (roomId: string | null) => void): () => void;
   showFloatingRecorder(roomId: string, buttonSize: number): Promise<void>;
@@ -49,6 +50,7 @@ export interface NativeBridge {
   onTray(cb: (action: 'restart' | 'diagnostics' | 'quit') => void): () => void;
   onExistingInstance(cb: () => void): () => void;
   onWindowVisibility(cb: (visible: boolean) => void): () => void;
+  onWindowActive(cb: (active: boolean) => void): () => void;
 }
 
 const isTauriRuntime = (): boolean =>
@@ -114,6 +116,14 @@ class TauriBridge implements NativeBridge {
 
   async getWindowVisible(): Promise<boolean> {
     try { return await this.invoke<boolean>('get_window_visible'); } catch { return true; }
+  }
+
+  async getWindowActive(): Promise<boolean> {
+    try {
+      return await this.invoke<boolean>('get_window_active');
+    } catch {
+      return !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+    }
   }
 
   async showFloatingRecorder(roomId: string, buttonSize: number): Promise<void> {
@@ -297,6 +307,16 @@ class TauriBridge implements NativeBridge {
     });
     return () => { disposed = true; unlisten?.(); };
   }
+
+  onWindowActive(cb: (active: boolean) => void): () => void {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void import('@tauri-apps/api/event').then(async ({ listen }) => {
+      const off = await listen<boolean>('window:active', (e) => { if (!disposed) cb(e.payload); });
+      if (disposed) off(); else unlisten = off;
+    });
+    return () => { disposed = true; unlisten?.(); };
+  }
 }
 
 class BrowserBridge implements NativeBridge {
@@ -382,6 +402,9 @@ class BrowserBridge implements NativeBridge {
   }
 
   async getWindowVisible(): Promise<boolean> { return !document.hidden; }
+  async getWindowActive(): Promise<boolean> {
+    return !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+  }
   async getFloatingRecorderTarget(): Promise<string | null> { return null; }
   onFloatingRecorderTarget(_cb: (roomId: string | null) => void): () => void { return () => {}; }
   async showFloatingRecorder(_roomId: string, _buttonSize: number): Promise<void> { throw new Error('全局录制按钮仅限桌面客户端'); }
@@ -452,6 +475,18 @@ class BrowserBridge implements NativeBridge {
   }
 
   onWindowVisibility(_cb: (visible: boolean) => void): () => void { return () => {}; }
+
+  onWindowActive(cb: (active: boolean) => void): () => void {
+    const activate = () =>
+      cb(!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus()));
+    const deactivate = () => cb(false);
+    window.addEventListener('focus', activate);
+    window.addEventListener('blur', deactivate);
+    return () => {
+      window.removeEventListener('focus', activate);
+      window.removeEventListener('blur', deactivate);
+    };
+  }
 }
 
 declare global {

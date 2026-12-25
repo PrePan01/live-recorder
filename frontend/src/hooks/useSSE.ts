@@ -72,6 +72,8 @@ function toServerEvent(type: ServerEvent['type'], payload: Record<string, unknow
       return { type, health: payload as unknown as StreamHealth };
     case 'clip-queue:updated':
       return { type };
+    case 'storage:updated':
+      return { type, storage: payload as { batchId: string | null; status: string } };
   }
 }
 

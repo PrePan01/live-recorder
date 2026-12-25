@@ -61,6 +61,7 @@ export class UploadManager {
   private timers = new Map<string, unknown>();
   private work = new Set<Promise<void>>();
   private pending = new Set<Promise<UploadJob | null>>();
+  private creations = new Map<string, Promise<UploadJob | null>>();
   private stopping = false;
   failures = 0;
   resetAccount() {
@@ -118,6 +119,7 @@ export class UploadManager {
     for (const jobId of jobIds) {
       const job = this.repo.get(jobId);
       if (!job || job.status !== "failed" || !job.error?.includes(OPENLIST_2FA_REQUIRED)) continue;
+      if (this.services.recordingFiles.isLocked(job.recordingId)) continue;
       this.repo.update(job.id, { status: "queued", error: null });
       this.emit(job.id);
       this.enqueueJob(job.id);
@@ -184,7 +186,16 @@ export class UploadManager {
     { automatic = false }: { automatic?: boolean } = {},
   ): Promise<UploadJob | null> {
     if (this.stopping) return null;
-    const creation = this.createJob(recordingId, automatic);
+    // Concurrent triggers for the same recording share one idempotent creation
+    // instead of racing each other into the cleanup lock.
+    const inFlight = this.creations.get(recordingId);
+    if (inFlight) return inFlight;
+    const creation = this.services.recordingFiles.claim(
+      [recordingId],
+      false,
+      () => this.createJob(recordingId, automatic),
+    );
+    this.creations.set(recordingId, creation);
     this.pending.add(creation);
     try {
       return await creation;
@@ -193,6 +204,7 @@ export class UploadManager {
       throw e;
     } finally {
       this.pending.delete(creation);
+      if (this.creations.get(recordingId) === creation) this.creations.delete(recordingId);
     }
   }
 
@@ -272,6 +284,19 @@ export class UploadManager {
   async retry(
     jobId: string,
     action: "retry" | "verify" | "restart" | "continue" = "retry",
+  ): Promise<UploadJob | null> {
+    const initial = this.repo.get(jobId);
+    if (!initial) return null;
+    return this.services.recordingFiles.claim(
+      [initial.recordingId],
+      false,
+      () => this.retryClaimed(jobId, action),
+    );
+  }
+
+  private async retryClaimed(
+    jobId: string,
+    action: "retry" | "verify" | "restart" | "continue",
   ): Promise<UploadJob | null> {
     const job = this.repo.get(jobId);
     if (!job) return null;

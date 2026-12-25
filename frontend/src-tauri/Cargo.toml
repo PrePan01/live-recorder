@@ -1,5 +1,6 @@
 [package]
 name = "app"
+default-run = "app"
 version = "1.7.4"
 description = "A Tauri App"
 authors = ["you"]
@@ -45,5 +46,9 @@ libc = "0.2"
 libloading = "0.7.4"
 block2 = "0.6.2"
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSHTTPCookie", "NSString"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSHTTPCookie", "NSString", "NSURL", "NSFileManager", "NSError"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "WKHTTPCookieStore", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Registry"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_Security"] }

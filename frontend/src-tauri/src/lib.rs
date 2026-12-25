@@ -72,6 +72,7 @@ impl ShellState {
 
 const BOOT_EVENT: &str = "boot:state";
 const WINDOW_VISIBILITY_EVENT: &str = "window:visibility";
+const WINDOW_ACTIVE_EVENT: &str = "window:active";
 const DOUYIN_AUTHORIZED_EVENT: &str = "douyin:authorized";
 const DOUYIN_AUTH_WINDOW: &str = "douyin-auth";
 const DOUYIN_CONTROLS_WEBVIEW: &str = "douyin-auth-controls";
@@ -331,6 +332,20 @@ fn main_window_visible(app: &AppHandle) -> bool {
 
 fn emit_window_visibility(app: &AppHandle) {
     let _ = app.emit(WINDOW_VISIBILITY_EVENT, main_window_visible(app));
+}
+
+fn main_window_active(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .map(|window| {
+            window.is_visible().unwrap_or(false)
+                && !window.is_minimized().unwrap_or(false)
+                && window.is_focused().unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+fn emit_window_active(app: &AppHandle) {
+    let _ = app.emit(WINDOW_ACTIVE_EVENT, main_window_active(app));
 }
 
 fn show_douyin_auth_windows(app: &AppHandle) -> Result<(), String> {
@@ -1181,10 +1196,14 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.set_focus();
     }
     emit_window_visibility(app);
+    emit_window_active(app);
 }
 
 #[tauri::command]
 fn get_window_visible(app: AppHandle) -> bool { main_window_visible(&app) }
+
+#[tauri::command]
+fn get_window_active(app: AppHandle) -> bool { main_window_active(&app) }
 
 #[tauri::command]
 async fn get_app_instance() -> Option<contract::AppInstance> {
@@ -1410,6 +1429,7 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     emit_window_visibility(&window.app_handle());
+                    emit_window_active(&window.app_handle());
                 }
                 if window.label() == FLOATING_RECORDER_WINDOW {
                     api.prevent_close();
@@ -1453,9 +1473,15 @@ pub fn run() {
                 }
                 platform::chinese_live::on_resize(window, *size);
                 emit_window_visibility(&window.app_handle());
+                if window.label() == "main" {
+                    emit_window_active(&window.app_handle());
+                }
             }
             if matches!(event, tauri::WindowEvent::Focused(_)) {
                 emit_window_visibility(&window.app_handle());
+                if window.label() == "main" {
+                    emit_window_active(&window.app_handle());
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1472,6 +1498,7 @@ pub fn run() {
             diagnostic_environment,
             open_diagnostic_directory,
             get_window_visible,
+            get_window_active,
             show_floating_recorder,
             get_floating_recorder_state,
             hide_floating_recorder,

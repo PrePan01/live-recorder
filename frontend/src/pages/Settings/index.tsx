@@ -36,7 +36,8 @@ import { ConnectionPanel } from "./components/ConnectionPanel";
 import ResetSettingsCard from "./components/ResetSettingsCard";
 import SelfDiagnosticsCard from "./components/SelfDiagnosticsCard";
 import AlertsCard from "./components/AlertsCard";
-import { RecordingCachePanel } from "./components/RecordingCachePanel";
+import MemphisRadioGroup from "../../components/MemphisRadioGroup";
+import { StorageManagementPanel, type StorageTab } from "./components/storage/StorageManagementPanel";
 import { ShortcutsPanel } from "./components/ShortcutsPanel";
 import SettingsFooter from "./components/SettingsFooter";
 import SettingsConfigImportExport from "./components/SettingsConfigImportExport";
@@ -60,6 +61,7 @@ function SettingsContent() {
   const status = useServiceStore((s) => s.status);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<string>("appearance");
+  const [storageTab, setStorageTab] = useState<StorageTab>("cache");
   const [menuOpen, setMenuOpen] = useState(false);
   const [checks, setChecks] = useState<SelfCheckItem[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -144,14 +146,33 @@ function SettingsContent() {
     return () => cancelAnimationFrame(frame);
   }, []);
   const settingsLoaded = !!model.models.settings;
+  const initialHashHandled = useRef(false);
   useEffect(() => {
-    if (hash) return locate(decodeURIComponent(hash.slice(1)));
+    if (!hash) return;
+    const id = decodeURIComponent(hash.slice(1));
+    if (!initialHashHandled.current) {
+      initialHashHandled.current = true;
+      if (id === "storage-files") {
+        setStorageTab("files");
+        return locate("cache-management");
+      }
+      if (id === "cache-management") setStorageTab("cache");
+    }
+    return locate(id === "storage-files" ? "cache-management" : id);
   }, [hash, locate, settingsLoaded]);
   const jump = (id: string) => {
+    let target = id;
+    if (id === "storage-files") {
+      setStorageTab("files");
+      target = "cache-management";
+    } else if (id === "storage-cache") {
+      setStorageTab("cache");
+      target = "cache-management";
+    }
     setQuery("");
     setMenuOpen(false);
-    navigate({ hash: `#${id}` });
-    locate(id);
+    navigate({ hash: `#${target}` });
+    locate(target);
   };
   useEffect(() => {
     const root = rootRef.current;
@@ -210,11 +231,22 @@ function SettingsContent() {
     : [];
   const cacheResults =
     shortcutQuery &&
-    "缓存管理 录像数据文件 录制文件 清理 磁盘空间".includes(shortcutQuery)
+    "缓存 缓存管理 录像数据文件 录制文件 清理 磁盘空间".includes(shortcutQuery)
       ? [
           {
-            id: "cache-management",
-            label: "缓存管理",
+            id: "storage-cache",
+            label: "缓存",
+            section: "cache-management",
+          },
+        ]
+      : [];
+  const storageFileResults =
+    shortcutQuery &&
+    "存储上限 回收站 自动清理 存储管理 文件".includes(shortcutQuery)
+      ? [
+          {
+            id: "storage-files",
+            label: "存储上限与回收站",
             section: "cache-management",
           },
         ]
@@ -226,6 +258,7 @@ function SettingsContent() {
     ...searchSettings(query, false, () => false),
     ...shortcutResults,
     ...cacheResults,
+    ...storageFileResults,
   ];
   const cacheDirectory = String(
     model.models.settings?.recordingDirectory ?? "",
@@ -243,7 +276,12 @@ function SettingsContent() {
         <NamingPanel />
       </>
     ),
-    "cache-management": <RecordingCachePanel directory={cacheDirectory} />,
+    "cache-management": (
+      <StorageManagementPanel
+        directory={cacheDirectory}
+        tab={storageTab}
+      />
+    ),
     highlights: (
       <>
         <OrdinaryRow id="highlight-enabled" />
@@ -357,7 +395,28 @@ function SettingsContent() {
         </nav>
         <div className="lr-settings-content">
           {SECTIONS.map(([id, title]) => (
-            <SettingsSection key={id} id={id} title={title}>
+            <SettingsSection
+              key={id}
+              id={id}
+              title={title}
+              action={
+                id === "cache-management" ? (
+                  <MemphisRadioGroup
+                    aria-label="存储管理内容"
+                    value={storageTab}
+                    options={[
+                      { value: "cache", label: "缓存" },
+                      { value: "files", label: "文件" },
+                    ]}
+                    onChange={(e) =>
+                      setStorageTab(
+                        e.target.value === "files" ? "files" : "cache",
+                      )
+                    }
+                  />
+                ) : undefined
+              }
+            >
               {id !== "maintenance" ? (
                 panels[id]
               ) : (

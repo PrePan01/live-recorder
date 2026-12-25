@@ -14,6 +14,8 @@
 @import './components/platform-logo.css';
 @import './components/platform-authorization.css';
 @import './pages/settings/settings.css';
+@import './pages/settings/storage.css';
+@import './pages/settings/storage-tables.css';
 @import './pages/settings/pipeline.css';
 @import './pages/settings/notifications.css';
 @import './pages/settings/alerts.css';

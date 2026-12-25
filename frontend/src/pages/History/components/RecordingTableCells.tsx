@@ -20,21 +20,32 @@ export function RecordingStatusCell({
   state,
   label,
   availability,
+  trash,
   detail,
 }: {
   state: RecordingState;
   label?: string;
   availability?: Recording["availability"];
+  trash?: Recording["trash"];
   detail?: ReactNode;
 }) {
   const file = state === "completed" ? availability : undefined;
-  const status = file && availabilityStatus[file];
+  const trashStatus:
+    { label: string; mark: "unknown" | "interrupted" } | undefined =
+    state === "completed" && trash
+      ? {
+          label:
+            trash.status === "complete" ? "已移入回收站" : "部分移入回收站",
+          mark: trash.status === "complete" ? "interrupted" : "unknown",
+        }
+      : undefined;
+  const status = trashStatus ?? (file && availabilityStatus[file]);
   return (
     <Popover content={detail} trigger={["hover", "focus"]}>
       <span
         className="lr-history-light"
         data-state={state}
-        data-availability={file}
+        data-availability={trashStatus ? "trashed" : file}
         tabIndex={0}
         style={{ cursor: detail ? "help" : undefined }}
       >
@@ -51,6 +62,7 @@ interface RecordingActionsProps {
   deleteDisabled?: boolean;
   recordOnly?: boolean;
   fileMissing?: boolean;
+  trashed?: boolean;
   onPlay: () => void;
   onOpenDirectory: () => void;
   onDelete: () => void | Promise<void>;
@@ -63,6 +75,7 @@ export function RecordingActions({
   deleteDisabled,
   recordOnly,
   fileMissing,
+  trashed,
   onPlay,
   onOpenDirectory,
   onDelete,
@@ -110,9 +123,11 @@ export function RecordingActions({
           title={
             confirmMissingRemoval
               ? null
-              : recordOnly
-              ? "仅移除历史记录，保留文件"
-              : "将连带删除录制文件，且不可恢复"
+              : trashed
+                ? "移除所有缓存"
+                : recordOnly
+                  ? "仅移除历史记录"
+                  : "将连带删除录制文件，且不可恢复"
           }
           icon={confirmMissingRemoval ? null : undefined}
           classNames={

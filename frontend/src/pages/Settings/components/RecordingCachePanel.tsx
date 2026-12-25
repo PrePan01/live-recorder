@@ -8,7 +8,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { FolderViewOutlined } from "@ant-design/icons";
+import { FolderViewOutlined, InboxOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
@@ -80,13 +80,13 @@ const cacheColumns = [
   {
     title: "大小",
     key: "bytes",
-    width: 95,
+    width: 104,
     render: (_: unknown, row: CacheGroup) => size(row.bytes),
   },
   {
     title: "状态",
     key: "status",
-    width: 210,
+    width: 180,
     render: (_: unknown, row: CacheGroup) => (
       <>
         <Tag
@@ -330,10 +330,10 @@ function RecordingCacheContent({
   }, [cacheUsage]);
 
   return (
-    <div className="lr-settings-cache">
-      <div className="lr-settings-cache-toolbar">
-        <div className="lr-settings-cache-paths">
-          <div className="lr-settings-note">扫描路径</div>
+    <div className="lr-storage-panel">
+      <div className="lr-storage-toolbar">
+        <div className="lr-storage-context">
+          <span className="lr-settings-note">扫描路径</span>
           <strong>{directory || "请先设置录像保存路径"}</strong>
         </div>
         <Button
@@ -375,11 +375,10 @@ function RecordingCacheContent({
       {snapshot && totals && (
         <>
           <div className="lr-settings-cache-overview">
-            <div className="lr-settings-cache-stats">
+            <div className="lr-storage-occupancy">
               <div>
                 <span>总占用</span>
                 <strong>{size(totals.bytes)}</strong>
-                <small>{totals.files} 个录像数据文件</small>
               </div>
               <div>
                 <span>可清理</span>
@@ -408,12 +407,17 @@ function RecordingCacheContent({
             />
           )}
           {totals.files === 0 ? (
-            <p className="lr-settings-note">
-              当前目录没有找到可管理的录像数据文件。
-            </p>
+            <div className="lr-storage-empty">
+              <InboxOutlined aria-hidden="true" />
+              <strong>{totals.files} 个录像数据文件</strong>
+              <span className="lr-settings-note">
+                当前目录没有找到可管理的录像数据文件。
+              </span>
+            </div>
           ) : (
             <>
-              <div className="lr-settings-cache-toolbar">
+              <div className="lr-storage-toolbar">
+                <strong>{totals.files} 个录像数据文件</strong>
                 <Select
                   className="lr-settings-cache-filter"
                   aria-label="按缓存状态筛选"
@@ -428,9 +432,9 @@ function RecordingCacheContent({
                     })),
                   ]}
                 />
-                <Space wrap>
+                <Space wrap className="lr-storage-selection">
                   {selected.files > 0 && (
-                    <span>
+                    <span className="lr-storage-selected">
                       已选 {selected.files} 个文件（{size(selected.bytes)}）
                     </span>
                   )}
@@ -447,6 +451,7 @@ function RecordingCacheContent({
                     {selection.all ? "取消全选" : "全选"}
                   </Button>
                   <Popconfirm
+                    classNames={{ root: "lr-storage-popconfirm" }}
                     title={`永久清理 ${selected.files} 个文件？`}
                     description="清理后无法恢复。移到其他目录的录像可能仍需要这些数据文件。"
                     okText="确认清理"
@@ -465,6 +470,7 @@ function RecordingCacheContent({
                 </Space>
               </div>
               <Table<CacheGroup>
+                className="lr-storage-cache-table"
                 size="small"
                 rowKey="id"
                 columns={cacheColumns}

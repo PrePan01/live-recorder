@@ -19,10 +19,12 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
     }
     if (services.resetting || otherWrites() > 1 || services.scheduler.isChecking ||
         services.manager.busy || services.pipeline.busy || services.uploader.busy ||
-        services.exporter.busy || services.notifier.busy || services.qmsg.busy) {
-      throw new AppError('DIAGNOSTIC_CONFLICT', '存在进行中的检测、录制、转码、上传或导出任务，请结束后重试');
+        services.exporter.busy || services.notifier.busy || services.qmsg.busy ||
+        services.storageCleanup.busy) {
+      throw new AppError('DIAGNOSTIC_CONFLICT', '存在进行中的检测、录制、转码、上传、导出或自动清理任务，请结束后重试');
     }
     services.resetting = true;
+    services.storageCleanup.beginReset();
     const wasRunning = services.scheduler.isRunning;
     services.scheduler.stop();
     const staged: Array<{ original: string; temporary: string }> = [];
@@ -90,10 +92,17 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
           DELETE FROM rooms;
           DELETE FROM alerts;
           DELETE FROM settings;
+          DELETE FROM storage_limits;
+          DELETE FROM storage_cleanup_state;
+          DELETE FROM storage_protected;
+          DELETE FROM storage_trash_ops;
+          DELETE FROM storage_trash_batches;
+          DELETE FROM storage_cleanup_results;
           DELETE FROM sqlite_sequence;
         `);
       })();
       committed = true;
+      services.storageCleanup.resetRuntimeState();
       services.rooms.clearLiveObservations();
       services.schedules.clearIndex();
       services.keywordPlans.clearIndex();
@@ -124,6 +133,7 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
       throw new AppError('CONFIG_LOAD_FAILED', '重置失败，未清空配置数据，请检查文件权限或钥匙串访问权限');
     } finally {
       services.resetting = false;
+      services.storageCleanup.endReset();
       if (wasRunning) services.scheduler.start();
     }
   });

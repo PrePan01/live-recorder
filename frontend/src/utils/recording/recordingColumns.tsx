@@ -171,9 +171,17 @@ export function createRecordingColumns(
   function status(s: Recording["state"], r: Recording) {
     const reason = describeEndReason(r.endReason);
     const exporting = s === "processing" && r.progressPercent != null;
+    const trashDetail = r.trash
+      ? r.trash.status === "complete"
+        ? `本地视频已移入系统回收站（${r.trash.movedFiles.length} 个文件）`
+        : `部分视频已移入系统回收站（${r.trash.movedFiles.length} 个文件）`
+      : null;
     const content =
-      reason || exporting ? (
+      reason || exporting || trashDetail ? (
         <Space orientation="vertical" size={4} style={{ maxWidth: 320 }}>
+          {trashDetail ? (
+            <Typography.Text type="secondary">{trashDetail}</Typography.Text>
+          ) : null}
           {exporting ? (
             <div
               className="pipeline-step-progress"
@@ -200,6 +208,7 @@ export function createRecordingColumns(
       <RecordingStatusCell
         state={s}
         availability={r.availability}
+        trash={r.trash}
         detail={content}
       />
     );
@@ -207,7 +216,10 @@ export function createRecordingColumns(
   function upload(u: Recording["upload"], r: Recording) {
     if (!u) {
       const canUpload =
-        r.state === "completed" && !!r.filePath && !fileUnavailable(r);
+        r.state === "completed" &&
+        !!r.filePath &&
+        !fileUnavailable(r) &&
+        !r.trash;
       return (
         <Tooltip
           title={
@@ -400,11 +412,19 @@ export function createRecordingColumns(
   const actions = cell((r) => (
     <RecordingActions
       playDisabled={
-        r.state !== "completed" || !r.filePath || fileUnavailable(r)
+        r.state !== "completed" ||
+        !r.filePath ||
+        fileUnavailable(r) ||
+        !!r.trash
       }
-      directoryDisabled={!r.filePath || r.availability === "offline"}
+      directoryDisabled={
+        !r.filePath ||
+        r.availability === "offline" ||
+        r.trash?.status === "complete"
+      }
       recordOnly={r.recordOnly}
       fileMissing={r.availability === "deleted"}
+      trashed={!!r.trash}
       deleteDisabled={
         (!r.filePath && !r.recordOnly) ||
         r.state === "recording" ||
@@ -441,7 +461,10 @@ export function createRecordingColumns(
         type="link"
         icon={<ExperimentOutlined />}
         disabled={
-          !r.filePath || r.state === "recording" || r.state === "reconnecting"
+          !r.filePath ||
+          r.state === "recording" ||
+          r.state === "reconnecting" ||
+          !!r.trash
         }
         onClick={() => setPipelineRec(r)}
       >

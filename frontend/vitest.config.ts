@@ -1,10 +1,10 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from "vitest/config";
 
-// 前端单测：纯函数（uploadError/uploadProgress/format 等）用 node 环境快速验证。
-// 不加载 react plugin，保持轻量；DOM 组件测试如需后续再扩展。
+// 纯函数单测运行在 node；组件测试通过文件头 `// @vitest-environment jsdom` 启用 DOM。
 export default defineConfig({
   test: {
-    environment: 'node',
-    include: ['src/**/*.test.ts'],
+    environment: "node",
+    include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["src/test/setup.ts"],
   },
 });

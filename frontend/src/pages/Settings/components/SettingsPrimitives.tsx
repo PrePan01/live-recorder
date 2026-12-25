@@ -32,10 +32,12 @@ export function SaveStatus({ id }: { id?: string }) {
 export function SettingsSection({
   id,
   title,
+  action,
   children,
 }: {
   id: string;
   title: string;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -50,6 +52,9 @@ export function SettingsSection({
         <div>
           <h2 id={`${id}-heading`}>{title}</h2>
         </div>
+        {action ? (
+          <div className="lr-settings-section__action">{action}</div>
+        ) : null}
       </header>
       <div className="lr-settings-section__body">{children}</div>
     </section>

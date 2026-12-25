@@ -126,6 +126,12 @@ export interface Recording {
   highlightExportPending?: boolean;
   highlightConfirmationDecision?: boolean | null;
   highlightConfirmationFileName?: string | null;
+  /** 自动存储清理把本地视频移入系统回收站后的结果（资料仍保留）。 */
+  trash?: {
+    status: "complete" | "partial";
+    trashedAt: string;
+    movedFiles: string[];
+  } | null;
 }
 
 export interface RecordingFilters {

@@ -2,7 +2,7 @@
 import { bundleYoutube } from "./bundle-youtube.mjs";
 import { stageBackend } from "./stage-backend.mjs";
 import { createRequire } from "node:module";
-import { copyFileSync, mkdirSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -42,7 +42,6 @@ const candidates = [
 // nvm 最高版本
 try {
   const nvmDir = join(process.env.HOME ?? "", ".nvm", "versions", "node");
-  const { readdirSync } = await import("node:fs");
   if (existsSync(nvmDir)) {
     const versions = readdirSync(nvmDir)
       .filter((v) => existsSync(join(nvmDir, v, "bin", "node")))
@@ -77,6 +76,34 @@ stageBackend(join(root, '../backend'), stagedBackend, {
   platform: process.platform, arch: process.arch,
   musl: process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime,
 });
+
+// Tauri 构建脚本在编译任何 target 前都会校验并复制打包资源；Windows 上
+// WebView2Loader.dll 必须先生成，否则独立构建回收站助手会触发缺失资源错误。
+if (isWin) await ensureWebView2Loader();
+
+// 回收站自动清理依赖随应用分发的本机原生助手；缺失或构建失败时中止打包，
+// 运行期助手不可用会失败关闭（不退回永久删除）。
+const helperName = isWin ? 'lr-trash-helper.exe' : 'lr-trash-helper';
+if (process.env.LR_SKIP_TRASH_HELPER_BUILD !== '1') {
+  const helperBuild = spawnSync('cargo', ['build', '--release', '--locked', '--bin', 'lr-trash-helper'], {
+    cwd: join(root, 'src-tauri'),
+    stdio: 'inherit',
+    shell: isWin,
+  });
+  if (helperBuild.status !== 0 || helperBuild.error) {
+    console.error('[bundle-resources] 原生回收站助手构建失败，停止打包', helperBuild.error ?? helperBuild.status);
+    process.exit(1);
+  }
+}
+const helperSource = join(root, 'src-tauri', 'target', 'release', helperName);
+if (!existsSync(helperSource)) {
+  console.error(`[bundle-resources] 缺少原生回收站助手：${helperSource}`);
+  process.exit(1);
+}
+const helperDest = join(stagedBackend, helperName);
+copyFileSync(helperSource, helperDest);
+if (!isWin) chmodSync(helperDest, 0o755);
+console.log(`[bundle-resources] ${helperName} -> ${helperDest}`);
 
 // 使用实际随包运行时检查原生依赖、迁移和路由编译；原生崩溃同样使打包失败。
 const smoke = spawnSync(
@@ -180,14 +207,12 @@ async function ensureWebView2Loader() {
 }
 
 if (isWin) {
-  await ensureWebView2Loader();
   const { buildWindowsIntegrity } = await import('./windows-integrity.mjs');
   buildWindowsIntegrity(destDir);
   console.log("[bundle-resources] Windows 平台跳过 dmg 残留清理");
   process.exit(0);
 }
 
-import { readdirSync, rmSync } from "node:fs";
 
 const dmgDir = join(root, "src-tauri", "target", "release", "bundle", "dmg");
 try {

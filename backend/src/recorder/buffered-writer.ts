@@ -59,11 +59,11 @@ export interface BufferedWriterOptions {
   idleTimeoutMs?: number;
   recordingId?: string;
 }
+export function recordingSpoolKey(target: string): string {
+  return createHash("sha256").update(path.resolve(target)).digest("hex");
+}
 export function recordingSpoolDirectory(root: string, target: string): string {
-  return path.join(
-    root,
-    createHash("sha256").update(path.resolve(target)).digest("hex"),
-  );
+  return path.join(root, recordingSpoolKey(target));
 }
 
 /** One ordered writer for both recording paths. Admission applies backpressure;

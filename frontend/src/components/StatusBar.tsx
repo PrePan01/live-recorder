@@ -20,6 +20,7 @@ import { diskDisplay } from "../utils/diskDisplay";
 import { alertSourceText } from "../utils/error/alertText";
 import GlobalSearch from "./GlobalSearch";
 import { TaskProgressEntry } from "./TaskProgressEntry";
+import { StorageTrashEntry } from "./StorageTrashEntry";
 import { fetchRecordingDownloadSpeed } from "../api/service";
 import { EndpointResolver } from "../api/endpoint";
 import { stopAllRecordings } from "../api/rooms";
@@ -295,6 +296,7 @@ export default function StatusBar() {
           </Popover>
         )}
         <TaskProgressEntry />
+        <StorageTrashEntry />
       </div>
     </div>
   );

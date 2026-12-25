@@ -202,7 +202,10 @@ export class RecordingCompletion {
             fileSizeBytes: size,
             failureReason: null,
           });
-          if (merged) void this.services.recordingFiles.capture(merged);
+          if (merged)
+            void this.services.recordingFiles.capture(merged, false, {
+              refresh: true,
+            });
           this.finishSegmentProcessing(recordingId);
         })
         .catch(() => {

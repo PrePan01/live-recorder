@@ -13,6 +13,7 @@ import { WallRecorder } from '../recorder/wall-recording.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerClipQueueRoutes } from './routes/clip-queue.js';
 import { registerRecordingCacheRoutes } from './routes/recording-cache.js';
+import { registerStorageRoutes } from './routes/storage.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerServiceRoutes } from './routes/service.js';
@@ -198,6 +199,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   registerTaskRoutes(app, services);
   registerSettingsRoutes(app, services);
   registerRecordingCacheRoutes(app, services, () => recordingWrites.size > 0);
+  registerStorageRoutes(app, services);
   registerAlertRoutes(app, services);
   registerServiceRoutes(app, services, () => taskWrites.size > 0);
   registerConfigRoutes(app, services, () => analytics.invalidate());

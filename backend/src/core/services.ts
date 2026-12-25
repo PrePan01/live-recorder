@@ -22,6 +22,7 @@ import { ClipQueueManager } from "./clip-queue.js";
 import { ClipQueueRepo } from "../db/repositories/clip-queue.repo.js";
 import type { RecordingEngine } from "../recorder/engine.js";
 import type { DiskGuard } from "../storage/disk-guard.js";
+import { StorageCleanup } from "../storage/cleanup/storage-cleanup.js";
 import type { Mailer } from "../mail/mailer.js";
 import type { SecretStore } from "../security/secret-store.js";
 import type { Clock } from "./clock.js";
@@ -113,6 +114,7 @@ export interface Services {
   exporter: ExportManager;
   /** 跳播服务（正在录的这条：索引状态/预热/起流）。 */
   seek: SeekService;
+  storageCleanup: StorageCleanup;
   adapterFor(platform: Platform): PlatformAdapter;
   engineFor(platform?: Platform): RecordingEngine;
   recordingBufferDirectory: string;
@@ -317,6 +319,7 @@ export function buildServices(opts: BuildOptions = {}): Services {
     uploader: undefined as unknown as UploadManager,
     exporter: undefined as unknown as ExportManager,
     seek: undefined as unknown as SeekService,
+    storageCleanup: undefined as unknown as StorageCleanup,
   };
   services.mailer = useKeychain
     ? new SmtpMailer(() => services.secretStore.get(MAIL_PASSWORD_KEY))
@@ -347,6 +350,7 @@ export function buildServices(opts: BuildOptions = {}): Services {
   services.uploader = new UploadManager(services);
   services.exporter = new ExportManager(services);
   services.seek = new SeekService(services);
+  services.storageCleanup = new StorageCleanup(services);
   services.verificationQueue = new VerificationQueue(services);
   services.clipQueueManager.reconcileOnBoot();
   recordingFiles.isActive = (id,file) => services.manager.ownsActiveFile(id,file);
