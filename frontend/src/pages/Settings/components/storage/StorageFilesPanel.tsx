@@ -1,11 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { StorageSectionToggle } from "./StorageSectionToggle";
 import { FileSearchOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Space, Switch, Typography } from "antd";
+import { fetchRecordings } from "../../../../api/recordings";
+import { RecordingPlaybackModal } from "../../../../components/danmuku/RecordingPlaybackModal";
 import { StorageActionButton } from "../../../../components/StorageActionButton";
 import { useStorageStore } from "../../../../stores/storageStore";
 import type { StorageRoom } from "../../../../api/storage";
+import type { Recording } from "../../../../types/recording";
 import { formatBytes } from "../../../../utils/format";
+import { fileUnavailable } from "../../../../utils/recording/availability";
 import {
   bytesToUnitValue,
   draftToBytes,
@@ -21,7 +25,7 @@ import { StorageRoomLimits } from "./StorageRoomLimits";
 
 const size = (bytes: number) => (bytes > 0 ? formatBytes(bytes) : "0 B");
 
-export function StorageFilesPanel() {
+export function StorageFilesPanel({ active = true }: { active?: boolean }) {
   const { message } = App.useApp();
   const snapshot = useStorageStore((s) => s.snapshot);
   const loading = useStorageStore((s) => s.loading);
@@ -50,10 +54,47 @@ export function StorageFilesPanel() {
   const [enableConfirmOpen, setEnableConfirmOpen] = useState(false);
   const [missingConfirm, setMissingConfirm] = useState<Record<string, boolean>>({});
   const [blockedExpanded, setBlockedExpanded] = useState(false);
+  const [playingRecording, setPlayingRecording] = useState<Recording | null>(
+    null,
+  );
+  const playbackRequest = useRef<AbortController | null>(null);
+  if (!active && playingRecording) setPlayingRecording(null);
 
   useEffect(() => {
     init();
   }, [init]);
+
+  useEffect(() => {
+    if (active) return () => playbackRequest.current?.abort();
+  }, [active]);
+
+  const openRecording = async (recordingId: string) => {
+    playbackRequest.current?.abort();
+    const controller = new AbortController();
+    playbackRequest.current = controller;
+    try {
+      const { items } = await fetchRecordings(
+        { recordingId, pageSize: 1 },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      const recording = items.find((item) => item.id === recordingId);
+      if (
+        recording?.state !== "completed" ||
+        !recording.filePath ||
+        recording.trash ||
+        fileUnavailable(recording)
+      ) {
+        message.warning("录像当前无法播放");
+        return;
+      }
+      setPlayingRecording(recording);
+    } catch {
+      if (!controller.signal.aborted) message.error("读取录像失败，请稍后重试");
+    } finally {
+      if (playbackRequest.current === controller) playbackRequest.current = null;
+    }
+  };
 
   useEffect(() => {
     if (!snapshot) return;
@@ -250,18 +291,22 @@ export function StorageFilesPanel() {
   ));
   const hiddenBlockedCount = Math.max(0, blockedLines.length - 2);
   const blockedReasons = snapshot.blocked.map((item) => item.reason);
+  const blockedHasProtected = blockedReasons.some((reason) =>
+    reason.includes("部分旧录像已加入保护"),
+  );
   const blockedHasLegacy = blockedReasons.some((reason) =>
-    reason.includes("旧录像"),
+    reason.includes("部分旧录像无法自动清理"),
   );
   const blockedHasActive = blockedReasons.some(
     (reason) => reason.includes("正在录制") || reason.includes("处理"),
   );
-  const blockedTitle =
-    blockedHasLegacy && blockedHasActive
-      ? "部分旧录像无法自动清理，部分录像正在录制/处理"
-      : blockedHasLegacy
-        ? "部分旧录像无法自动清理"
-        : "正在录制/处理";
+  const blockedTitles = [
+    blockedHasProtected || blockedHasLegacy ? "部分旧录像无法自动清理" : "",
+    blockedHasProtected ? "存在加入保护的录像" : "",
+  ].filter(Boolean);
+  if (blockedHasActive && blockedTitles.length)
+    blockedTitles.push("部分录像正在录制/处理");
+  const blockedTitle = blockedTitles.join("，") || "正在录制/处理";
   type StorageNotice = {
     key: string;
     tone: "error" | "warning" | "info";
@@ -495,6 +540,9 @@ export function StorageFilesPanel() {
             rooms={snapshot.rooms}
             pendingItems={pendingItems}
             uncleanable={snapshot.uncleanable ?? []}
+            protectedIds={
+              new Set(snapshot.protected.map((item) => item.recordingId))
+            }
             executing={executing}
             drafts={roomDrafts}
             editingRoomId={editingRoomId}
@@ -506,8 +554,15 @@ export function StorageFilesPanel() {
               setRoomDrafts((current) => ({ ...current, [roomId]: draft }))
             }
             onApply={(room) => void applyRoom(room)}
+            onPlay={(recordingId) => void openRecording(recordingId)}
             onRemoveItem={(recordingId) => void removeItem(recordingId)}
           />
+          {playingRecording && (
+            <RecordingPlaybackModal
+              recording={playingRecording}
+              onClose={() => setPlayingRecording(null)}
+            />
+          )}
 
           <div>
             {snapshot.protected.length > 0 && (

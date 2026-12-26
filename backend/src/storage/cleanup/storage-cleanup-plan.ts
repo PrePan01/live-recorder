@@ -345,22 +345,27 @@ export function selectQuotaEntries<T>(input: {
 }
 
 const LEGACY_BLOCKED_REASON = "部分旧录像无法自动清理";
+const PROTECTED_BLOCKED_REASON = "部分旧录像已加入保护";
 const BUSY_BLOCKED_REASON = "有录像正在录制或处理，暂时无法自动清理";
-const MIXED_BLOCKED_REASON =
-  "部分旧录像无法自动清理，部分录像正在录制或处理";
 
 function blockedReasonText(
   rejected: RejectedRecording[],
   roomId: string | null,
+  protectedIds: ReadonlySet<string>,
 ): string {
   const scoped = rejected.filter(
     (item) => item.heldBytes > 0 && (roomId === null || item.roomId === roomId),
   );
-  const legacy = scoped.some((item) => item.kind === "legacy");
+  const legacy = scoped.filter((item) => item.kind === "legacy");
+  const reasons: string[] = [];
+  if (legacy.some((item) => protectedIds.has(item.recordingId)))
+    reasons.push(PROTECTED_BLOCKED_REASON);
+  if (legacy.some((item) => !protectedIds.has(item.recordingId)))
+    reasons.push(LEGACY_BLOCKED_REASON);
   const busy = scoped.some((item) => item.kind === "busy");
-  if (legacy && busy) return MIXED_BLOCKED_REASON;
-  if (legacy) return LEGACY_BLOCKED_REASON;
-  return BUSY_BLOCKED_REASON;
+  if (!reasons.length) return BUSY_BLOCKED_REASON;
+  if (busy) reasons.push("部分录像正在录制或处理");
+  return reasons.join("，");
 }
 
 export async function planStorageSelection(
@@ -419,13 +424,13 @@ export async function planStorageSelection(
   const reasons: BlockedReason[] = outcome.roomOver.map((over) => ({
     scope: "room:" + over.roomId,
     overBytes: over.overBytes,
-    reason: blockedReasonText(rejected, over.roomId),
+    reason: blockedReasonText(rejected, over.roomId, safety.protectedIds),
   }));
   if (outcome.globalOverBytes > 0) {
     reasons.push({
       scope: "global",
       overBytes: outcome.globalOverBytes,
-      reason: blockedReasonText(rejected, null),
+      reason: blockedReasonText(rejected, null, safety.protectedIds),
     });
   }
   return {

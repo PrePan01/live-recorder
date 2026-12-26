@@ -240,6 +240,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.lr-storage-room-pending__play {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  text-align: inherit;
+  text-transform: inherit;
+}
 .lr-storage-room-pending__size {
   flex: 0 0 auto;
   color: var(--lr-muted);

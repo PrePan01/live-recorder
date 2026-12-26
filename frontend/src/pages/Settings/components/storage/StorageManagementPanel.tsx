@@ -20,7 +20,7 @@ export function StorageManagementPanel({
         <RecordingCachePanel directory={directory} />
       </div>
       <div hidden={tab !== "files"}>
-        {filesMounted ? <StorageFilesPanel /> : null}
+        {filesMounted ? <StorageFilesPanel active={tab === "files"} /> : null}
       </div>
     </div>
   );

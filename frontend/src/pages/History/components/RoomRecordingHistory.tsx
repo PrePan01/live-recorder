@@ -23,6 +23,7 @@ import { fetchUploads, uploadRecording } from "../../../api/openlist";
 import { verifyRecordings } from "../../../api/recordings";
 import DirectoryPicker from "../../../components/DirectoryPicker";
 import RouteLoading from "../../../components/RouteLoading";
+import { RecordingPlaybackModal } from "../../../components/danmuku/RecordingPlaybackModal";
 import { useHistoryColumns, useHistoryLayout } from "./useHistoryLayout";
 import {
   groupInset,
@@ -31,7 +32,6 @@ import {
 import { useRecordingAvailability } from "./useRecordingAvailability";
 import { useRecordingStore } from "../../../stores/recordingStore";
 import { useRoomStore } from "../../../stores/roomStore";
-import { useSettingsStore } from "../../../stores/settingsStore";
 import { retryUploadAndSync } from "../../../stores/uploadStore";
 import { ApiError } from "../../../types/error";
 import type {
@@ -42,18 +42,12 @@ import type {
 import { describeError } from "../../../utils/error/errorMap";
 import { hasWarning, recordingWarnings } from "./RecordingWarning";
 import { createRecordingColumns } from "../../../utils/recording/recordingColumns";
-import { roomSavesDanmaku } from "../../../utils/room/roomDanmaku";
 import RecordingBackupExport from "./RecordingBackupExport";
 
 const GroupedRecordingHistory = lazy(() => import("./GroupedRecordingHistory"));
 const RecordingDateFilter = lazy(() => import("./RecordingDateFilter"));
 const PipelineDrawer = lazy(() => import("./PipelineDrawer"));
 const UploadErrorDetailsModal = lazy(() => import("./UploadErrorDetailsModal"));
-const DanmakuPlayerModal = lazy(() =>
-  import("../../../components/danmuku/DanmakuPlayerModal").then((module) => ({
-    default: module.DanmakuPlayerModal,
-  })),
-);
 
 export type RecordingGrouping = "none" | RecordingGroupBy;
 
@@ -88,9 +82,6 @@ export default function RoomRecordingHistory({
     exportCsv,
   } = useRecordingStore();
   const rooms = useRoomStore((s) => s.rooms);
-  const globalDanmakuEnabled = useSettingsStore(
-    (state) => state.settings?.danmaku?.enabled ?? false,
-  );
   const [titleInput, setTitleInput] = useState("");
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [renaming, setRenaming] = useState<Recording | null>(null);
@@ -99,7 +90,6 @@ export default function RoomRecordingHistory({
     () => new Map(rooms.map((r) => [r.id, r])),
     [rooms],
   );
-  const danmakuRoom = danmakuRec ? roomsById.get(danmakuRec.roomId) : undefined;
   const [danmakuAt, setDanmakuAt] = useState<number>();
   const [renameValue, setRenameValue] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
@@ -451,25 +441,13 @@ export default function RoomRecordingHistory({
           />
         </Suspense>
       )}
-      {danmakuRec ? (
-        <Suspense fallback={<RouteLoading label="正在加载弹幕播放器" />}>
-          <DanmakuPlayerModal
-            key={`${danmakuRec.id}:${danmakuAt}`}
-            recordingId={danmakuRec.id}
-            platform={danmakuRec.platform}
-            durationSeconds={(danmakuRec.metadata?.durationMs ?? 0) / 1000}
-            roomId={danmakuRec.roomId}
-            title={danmakuRec.streamTitle || danmakuRec.roomName}
-            filePath={danmakuRec.filePath ?? undefined}
-            hasDanmaku={
-              danmakuRec.hasDanmaku ?? (danmakuRec.danmakuCount ?? 0) > 0
-            }
-            savesDanmaku={roomSavesDanmaku(danmakuRoom, globalDanmakuEnabled)}
-            initialSecond={danmakuAt}
-            onClose={() => setDanmakuRec(null)}
-          />
-        </Suspense>
-      ) : null}
+      {danmakuRec && (
+        <RecordingPlaybackModal
+          recording={danmakuRec}
+          initialSecond={danmakuAt}
+          onClose={() => setDanmakuRec(null)}
+        />
+      )}
       <Modal
         title="重命名录制"
         open={renaming !== null}

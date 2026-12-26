@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { App } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchRecordings } from "../../../../api/recordings";
 import { useStorageStore } from "../../../../stores/storageStore";
 import { formatBytes, formatTime } from "../../../../utils/format";
 import { StorageFilesPanel } from "./StorageFilesPanel";
@@ -23,6 +24,15 @@ import {
   makeRoom,
   makeSnapshot,
 } from "../../../../test/storageFixtures";
+
+vi.mock("../../../../api/recordings", { spy: true });
+vi.mock("../../../../components/danmuku/DanmakuPlayerModal", () => ({
+  DanmakuPlayerModal: ({ title, onClose }: { title: string; onClose: () => void }) => (
+    <div role="dialog" aria-label={title}>
+      <button type="button" onClick={onClose}>关闭播放器</button>
+    </div>
+  ),
+}));
 
 const actions = {
   init: vi.fn(),
@@ -1117,7 +1127,7 @@ describe("StorageFilesPanel", () => {
     );
   });
 
-  it("待清理直播间的折叠行展示文件名、大小并可移除", async () => {
+  it("待清理直播间的折叠行可播放主录像并单独移除候选", async () => {
     const user = userEvent.setup();
     const batch = makeBatch({
       status: "pending",
@@ -1195,6 +1205,44 @@ describe("StorageFilesPanel", () => {
     expect(within(pending).getByText("1.0 MB")).toBeInTheDocument();
     expect(within(pending).getByText("2.0 MB")).toBeInTheDocument();
     expect(screen.queryByText("beta.mp4")).not.toBeInTheDocument();
+
+    vi.mocked(fetchRecordings).mockResolvedValueOnce({
+      items: [{
+        id: "rec-a",
+        roomId: "room-a",
+        roomName: "Alpha",
+        streamTitle: "Alpha 录像",
+        streamSessionId: null,
+        platform: "bilibili",
+        quality: null,
+        expectedQuality: null,
+        integrity: null,
+        state: "completed",
+        pipelineStatus: null,
+        upload: null,
+        metadata: null,
+        coverPath: null,
+        startedAt: "2026-12-26T00:00:00Z",
+        endedAt: "2026-12-26T01:00:00Z",
+        filePath: "/recordings/alpha.mp4",
+        fileSizeBytes: MB,
+        failureReason: null,
+        retryCount: 0,
+      }],
+      total: 1,
+      page: 1,
+      pageSize: 1,
+    });
+    expect(within(pending).queryByRole("button", { name: /alpha-derived/ })).toBeNull();
+    await user.click(within(pending).getByRole("button", { name: "播放录像：alpha.mp4" }));
+    expect(fetchRecordings).toHaveBeenCalledWith(
+      { recordingId: "rec-a", pageSize: 1 },
+      expect.any(AbortSignal),
+    );
+    const player = await screen.findByRole("dialog", { name: "Alpha 录像" });
+    expect(actions.removeItem).not.toHaveBeenCalled();
+    await user.click(within(player).getByRole("button", { name: "关闭播放器" }));
+    expect(player).not.toBeInTheDocument();
 
     const remove = within(pending).getByRole("button", { name: /移\s*除/ });
     expect(remove).toBeEnabled();
@@ -1352,6 +1400,56 @@ describe("StorageFilesPanel", () => {
       expect(screen.getByText("上次失败: 权限不足")).toBeInTheDocument(),
     );
     expect(screen.queryByText("自动清理已暂停")).not.toBeInTheDocument();
+  });
+
+  it("受保护的录像在列表和上限告警中展示保护状态", async () => {
+    const user = userEvent.setup();
+    const file = { path: "/records/protected.mp4", sizeBytes: 2 * MB };
+    const recording = {
+      recordingId: "rec-protected",
+      roomId: "room-1",
+      roomName: "直播间甲",
+      title: "受保护录像",
+      sizeBytes: file.sizeBytes,
+    };
+    const snapshot = makeSnapshot({
+      enabled: true,
+      rooms: [makeRoom({ id: recording.roomId, name: recording.roomName })],
+      protected: [{
+        ...recording,
+        paths: [file.path],
+        createdAt: "2026-12-26T00:00:00Z",
+      }],
+      uncleanable: [{ ...recording, files: [file] }],
+      blocked: [
+        { scope: "global", overBytes: MB, reason: "部分旧录像已加入保护" },
+      ],
+    });
+    await setStore({ snapshot });
+    renderPanel();
+
+    expect(
+      screen.getByText("部分旧录像无法自动清理，存在加入保护的录像"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", {
+      name: /展开 直播间甲 的.*1 条录像已加入保护/,
+    }));
+    expect(screen.getByText("录像已加入保护")).toBeInTheDocument();
+    expect(screen.queryByText("无法自动清理")).not.toBeInTheDocument();
+
+    await setStore({
+      snapshot: {
+        ...snapshot,
+        blocked: [{
+          scope: "global",
+          overBytes: MB,
+          reason: "部分旧录像已加入保护，部分旧录像无法自动清理，部分录像正在录制或处理",
+        }],
+      },
+    });
+    expect(screen.getByText(
+      "部分旧录像无法自动清理，存在加入保护的录像，部分录像正在录制/处理",
+    )).toBeInTheDocument();
   });
 
   it("F6d blocked 原因为正在录制或处理时显示对应提示", async () => {

@@ -101,6 +101,12 @@ describe("G1. API 契约与事件", () => {
       const afterRemove = await f.app.inject({ method: "GET", url: storage, headers: HOST });
       expect(afterRemove.json().batch).toBeNull();
       expect(afterRemove.json().protected.map((item: { recordingId: string }) => item.recordingId)).toEqual([rec.id]);
+      expect(afterRemove.json().blocked).toEqual([
+        expect.objectContaining({
+          scope: "global",
+          reason: "部分旧录像已加入保护",
+        }),
+      ]);
 
       const restored = await f.app.inject({ method: "DELETE", url: `${storage}/protected/${rec.id}`, headers: HOST });
       expect(restored.statusCode).toBe(200);

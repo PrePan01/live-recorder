@@ -31,11 +31,13 @@ function PendingCleanupList({
   items,
   loading,
   executing,
+  onPlay,
   onRemoveItem,
 }: {
   items: StorageBatchItem[];
   loading: boolean;
   executing: boolean;
+  onPlay: (recordingId: string) => void;
   onRemoveItem: (recordingId: string) => void;
 }) {
   return (
@@ -60,12 +62,24 @@ function PendingCleanupList({
                     key={file.path}
                     className="lr-storage-room-pending__file"
                   >
-                    <span
-                      className="lr-storage-room-pending__name"
-                      title={file.path}
-                    >
-                      {fileNameOf(file.path)}
-                    </span>
+                    {file.path === item.primaryPath ? (
+                      <button
+                        type="button"
+                        className="lr-storage-room-pending__name lr-storage-room-pending__play"
+                        title={file.path}
+                        aria-label={`播放录像：${fileNameOf(file.path)}`}
+                        onClick={() => onPlay(item.recordingId)}
+                      >
+                        {fileNameOf(file.path)}
+                      </button>
+                    ) : (
+                      <span
+                        className="lr-storage-room-pending__name"
+                        title={file.path}
+                      >
+                        {fileNameOf(file.path)}
+                      </span>
+                    )}
                     <span className="lr-storage-room-pending__size">
                       {size(file.sizeBytes)}
                     </span>
@@ -87,12 +101,26 @@ function PendingCleanupList({
   );
 }
 
-function UncleanableList({ items }: { items: StorageUncleanable[] }) {
+function UncleanableList({
+  items,
+  protectedIds,
+}: {
+  items: StorageUncleanable[];
+  protectedIds: ReadonlySet<string>;
+}) {
+  const allProtected = items.every((item) =>
+    protectedIds.has(item.recordingId),
+  );
   return (
     <div className="lr-storage-room-pending lr-storage-room-uncleanable">
-      <div className="lr-storage-room-pending__title">无法自动清理的文件</div>
+      <div className="lr-storage-room-pending__title">
+        {allProtected ? "已加入保护的录像" : "无法自动清理的文件"}
+      </div>
       <ul className="lr-storage-room-pending__list" role="list">
         {items.map((item) => {
+          const status = protectedIds.has(item.recordingId)
+            ? "录像已加入保护"
+            : "无法自动清理";
           const files = item.files.length
             ? item.files
             : [
@@ -124,7 +152,7 @@ function UncleanableList({ items }: { items: StorageUncleanable[] }) {
                         color="error"
                         className="lr-storage-uncleanable-tag"
                       >
-                        无法自动清理
+                        {status}
                       </Tag>
                     </span>
                     <span className="lr-storage-room-pending__size">
@@ -145,6 +173,7 @@ export function StorageRoomLimits({
   rooms,
   pendingItems,
   uncleanable,
+  protectedIds,
   executing,
   drafts,
   editingRoomId,
@@ -154,11 +183,13 @@ export function StorageRoomLimits({
   onStartEdit,
   onDraftChange,
   onApply,
+  onPlay,
   onRemoveItem,
 }: {
   rooms: StorageRoom[];
   pendingItems: StorageBatchItem[];
   uncleanable: StorageUncleanable[];
+  protectedIds: ReadonlySet<string>;
   executing: boolean;
   drafts: Record<string, LimitDraft>;
   editingRoomId: string | null;
@@ -168,6 +199,7 @@ export function StorageRoomLimits({
   onStartEdit: (room: StorageRoom) => void;
   onDraftChange: (roomId: string, draft: LimitDraft) => void;
   onApply: (room: StorageRoom) => void;
+  onPlay: (recordingId: string) => void;
   onRemoveItem: (recordingId: string) => void;
 }) {
   const normalizedRoomQuery = roomQuery.trim().toLowerCase();
@@ -228,23 +260,31 @@ export function StorageRoomLimits({
         expandIcon: ({ expanded, onExpand, expandable, record }) => {
           if (!expandable) return null;
           const pendingCount = pendingByRoom.get(record.id)?.length ?? 0;
-          const uncleanableCount =
-            uncleanableByRoom.get(record.id)?.length ?? 0;
+          const blockedItems = uncleanableByRoom.get(record.id) ?? [];
+          const protectedCount = blockedItems.filter((item) =>
+            protectedIds.has(item.recordingId),
+          ).length;
+          const uncleanableCount = blockedItems.length - protectedCount;
+          const blockedDetails = [
+            protectedCount ? `${protectedCount} 条录像已加入保护` : "",
+            uncleanableCount ? `无法自动清理 ${uncleanableCount} 条录像` : "",
+          ].filter(Boolean);
           const detail =
-            uncleanableCount > 0
-              ? `待清理 ${pendingCount} 条录像，无法自动清理 ${uncleanableCount} 条录像`
+            blockedDetails.length > 0
+              ? [`待清理 ${pendingCount} 条录像`, ...blockedDetails].join("，")
               : `待清理文件，共 ${pendingCount} 条录像`;
+          const title = protectedCount
+            ? detail
+            : uncleanableCount
+              ? `待清理 ${pendingCount} 条，无法自动清理 ${uncleanableCount} 条`
+              : `待清理 ${pendingCount} 条录像`;
           return (
             <Button
               type="text"
               size="small"
               className="lr-storage-room-expand"
               aria-label={`${expanded ? "收起" : "展开"} ${record.name || record.id} 的${detail}`}
-              title={
-                uncleanableCount > 0
-                  ? `待清理 ${pendingCount} 条，无法自动清理 ${uncleanableCount} 条`
-                  : `待清理 ${pendingCount} 条录像`
-              }
+              title={title}
               aria-expanded={expanded}
               icon={expanded ? <DownOutlined /> : <RightOutlined />}
               onClick={(event) => {
@@ -252,7 +292,7 @@ export function StorageRoomLimits({
                 onExpand(record, event);
               }}
             >
-              <span>{pendingCount + uncleanableCount}</span>
+              <span>{pendingCount + blockedItems.length}</span>
             </Button>
           );
         },
@@ -266,11 +306,15 @@ export function StorageRoomLimits({
                   items={items}
                   loading={loading}
                   executing={executing}
+                  onPlay={onPlay}
                   onRemoveItem={onRemoveItem}
                 />
               )}
               {uncleanableItems.length > 0 && (
-                <UncleanableList items={uncleanableItems} />
+                <UncleanableList
+                  items={uncleanableItems}
+                  protectedIds={protectedIds}
+                />
               )}
             </div>
           );
