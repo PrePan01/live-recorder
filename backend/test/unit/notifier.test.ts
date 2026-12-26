@@ -26,9 +26,9 @@ describe('Notifier', () => {
     await notifier.notify('live_started', 'room1', { title: '主播A' });
     expect(mailer.sent).toHaveLength(1);
 
-    await notifier.notify('live_started', 'room2', { title: '主播B', streamTitle: '今晚的直播', autoRecordingStarted: true });
+    await notifier.notify('live_started', 'room2', { title: '主播B', streamTitle: '今晚的直播', autoRecordingStarted: true, roomUrl: 'https://live.douyin.com/123456' });
     expect(mailer.sent).toHaveLength(2);
-    expect(mailer.sent[1]!.subject).toBe('[直播录制助手] 开播提醒：主播B 已开播 — 今晚的直播，自动录制已开始');
+    expect(mailer.sent[1]!.subject).toBe('[直播录制助手] 开播提醒：主播B 已开播 — 今晚的直播，自动录制已开始 https://live.douyin.com/123456');
 
     await notifier.notify('recording_failed', 'room1', { title: '主播A' });
     expect(mailer.sent).toHaveLength(3);

@@ -38,7 +38,7 @@ describe("QQ notification delivery", () => {
     "pipeline_failed",
   ])("sends and deduplicates %s even with email disabled", async (event) => {
     const { services, queue, notifier, send } = setup();
-    const context = { title: "主播", streamTitle: "今晚的直播" };
+    const context = { title: "主播", streamTitle: "今晚的直播", roomUrl: "https://live.douyin.com/123456" };
     await notifier.notify(event, "room", context);
     await notifier.notify(event, "room", context);
     await settle();
@@ -48,6 +48,7 @@ describe("QQ notification delivery", () => {
         "key",
         "[直播录制助手] 开播提醒：主播 已开播 — 今晚的直播",
         expect.any(AbortSignal),
+        context.roomUrl,
       );
     }
     await queue.dispose();

@@ -58,15 +58,26 @@ export class Notifier {
     private roomSubscribed: (roomId: string) => boolean = () => true,
   ) {}
 
-  async notify(event: NotifyEvent, roomId: string, context: { title?: string; streamTitle?: string | null; autoRecordingStarted?: boolean } = {}): Promise<void> {
+  async notify(
+    event: NotifyEvent,
+    roomId: string,
+    context: {
+      title?: string;
+      streamTitle?: string | null;
+      autoRecordingStarted?: boolean;
+      roomUrl?: string | undefined;
+    } = {},
+  ): Promise<void> {
     if (this.stopping) return;
     const title = context.title ?? '直播';
     const streamTitle = context.streamTitle?.trim();
     const streamTitleSuffix = streamTitle ? ` — ${streamTitle}` : '';
     const recordingSuffix = context.autoRecordingStarted ? '，自动录制已开始' : '';
-    const subject = event === 'live_started'
+    const message = event === 'live_started'
       ? `[直播录制助手] 开播提醒：${title} 已开播${streamTitleSuffix}${recordingSuffix}`
       : SUBJECTS[event].replace('{title}', title);
+    const roomUrl = event === 'live_started' ? context.roomUrl : undefined;
+    const subject = roomUrl ? `${message} ${roomUrl}` : message;
     const preferenceKey = PREFERENCE_KEY[event];
     const preferences = this.preferences();
     const desktopKey = `desktop:${roomId}:${event}`;
@@ -78,8 +89,12 @@ export class Notifier {
     const qqKey = `qq:${roomId}:${event}`;
     if (this.qmsg && this.qqEnabled() && preferences.qq?.[preferenceKey] && this.canSend(qqKey) && !this.qqPending.has(qqKey)) {
       this.qqPending.add(qqKey);
-      const qqText = event === 'live_started' ? subject : '[直播录制助手] ' + QQ_MESSAGES[event].replace('{title}', title);
-      void this.qmsg.enqueue(qqText, () => !this.stopping && this.qqEnabled() && this.preferences().qq[preferenceKey] && (event !== 'live_started' || this.roomSubscribed(roomId)))
+      const qqText = event === 'live_started' ? message : '[直播录制助手] ' + QQ_MESSAGES[event].replace('{title}', title);
+      void this.qmsg.enqueue(
+        qqText,
+        () => !this.stopping && this.qqEnabled() && this.preferences().qq[preferenceKey] && (event !== 'live_started' || this.roomSubscribed(roomId)),
+        roomUrl,
+      )
         .then(result => { if (result === 'submitted') this.lastSent.set(qqKey, this.clock.now()); })
         .catch(() => {
           if (this.qmsg?.disposed) return;

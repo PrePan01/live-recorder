@@ -164,7 +164,9 @@ describe('Scheduler', () => {
       notifications: DEFAULT_NOTIFICATION_PREFERENCE,
     });
     const room = services.rooms.create({ platform: 'bilibili', url: 'https://live.bilibili.com/601', displayName: '主播A', liveNotificationEnabled: true, liveEmailNotificationEnabled: true });
-    (services.adapterFor('bilibili') as FakePlatformAdapter).setScript([{ status: 'offline' }, { status: 'live', streamTitle: '今晚聊新游戏' }, { status: 'live', streamTitle: '更新后的标题' }]);
+    const adapter = services.adapterFor('bilibili');
+    adapter.getRoomPageUrl = () => 'https://live.bilibili.com/1601';
+    (adapter as FakePlatformAdapter).setScript([{ status: 'offline' }, { status: 'live', streamTitle: '今晚聊新游戏' }, { status: 'live', streamTitle: '更新后的标题' }]);
     const notices: Array<{ title: string; body: string }> = [];
     services.events.on((event) => {
       if (event.type === 'desktop:notification') notices.push(event.data);
@@ -174,10 +176,11 @@ describe('Scheduler', () => {
     await services.scheduler.triggerImmediateCheck(room.id);
     await services.scheduler.triggerImmediateCheck(room.id);
 
-    expect(notices).toEqual([{ title: 'Live Recorder提醒', body: '[直播录制助手] 开播提醒：主播A 已开播 — 今晚聊新游戏' }]);
+    const expected = '[直播录制助手] 开播提醒：主播A 已开播 — 今晚聊新游戏 https://live.bilibili.com/1601';
+    expect(notices).toEqual([{ title: 'Live Recorder提醒', body: expected }]);
     const mailer = services.mailer as FakeMailer;
     expect(mailer.sent).toHaveLength(1);
-    expect(mailer.sent[0]!.subject).toBe('[直播录制助手] 开播提醒：主播A 已开播 — 今晚聊新游戏');
+    expect(mailer.sent[0]!).toMatchObject({ subject: expected, text: expected });
     expect(services.liveEvents.list(room.id, '2000-01-01T00:00:00.000Z')).toHaveLength(1);
   });
 
@@ -260,7 +263,7 @@ describe('Scheduler', () => {
     const notices: string[] = [];
     services.events.on(event => { if (event.type === 'desktop:notification') notices.push(event.data.body); });
     await services.scheduler.triggerImmediateCheck(room.id);
-    expect(notices).toEqual(['[直播录制助手] 开播提醒：启动失败 已开播']);
+    expect(notices).toEqual(['[直播录制助手] 开播提醒：启动失败 已开播 https://live.bilibili.com/608']);
     expect(services.rooms.get(room.id)!.lastError?.code).toBe('RECORDING_START_FAILED');
     services.db.close();
   });
