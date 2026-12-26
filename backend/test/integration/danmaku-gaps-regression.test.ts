@@ -15,12 +15,19 @@ it('returns evidence, subtracts earlier missing time, and summarizes without loa
     services.recordings.insertGap({ recordingId: rec.id, startedAt: at(60), endedAt: at(120), missingMs: 60000, kind: 'source_stall' });
     const evidence = JSON.stringify({ cause: { code: 'NETWORK_UNAVAILABLE' } });
     services.recordings.insertGap({ recordingId: rec.id, startedAt: at(180), endedAt: at(190), missingMs: 10000, kind: 'stream_disconnect', evidence });
+    services.recordings.insertGap({ recordingId: rec.id, startedAt: at(200), endedAt: at(230), missingMs: 30000, kind: 'recording_tail' });
     const gaps = (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/gaps`, headers })).json();
+    expect(gaps.gaps).toHaveLength(2);
     expect(gaps.gaps[1]).toMatchObject({ positionMs: 120000, estimated: true, evidence });
     const lists = vi.spyOn(services.recordings, 'listGaps');
     const list = (await app.inject({ method: 'GET', url: '/api/v1/recordings', headers })).json();
-    expect(list.items[0].gapSummary).toMatchObject({ gapCount: 2, totalMissingMs: 70000 });
+    expect(list.items[0].gapSummary).toMatchObject({ gapCount: 2, totalMissingMs: 70000, estimated: true });
     expect(lists).not.toHaveBeenCalled();
+    // 原始累计值还包含未单独记明细的短中断，不能只保留有明细的 70 秒。
+    const saved = services.recordings.update(rec.id, { state: 'completed', endedAt: at(230), missingMs: 100250 });
+    expect(saved).toMatchObject({ gapCount: 2, missingMs: 70250, gapSummary: { gapCount: 2, totalMissingMs: 70250, estimated: false } });
+    const detail = (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/gaps`, headers })).json();
+    expect(detail.summary).toMatchObject({ gapCount: 2, totalMissingMs: 70250, unlocatedMissingMs: 250 });
     const empty = (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku`, headers })).json();
     expect(empty.status).toMatchObject({ recordingId: rec.id, state: 'unavailable' });
     const heat = await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku/heatmap`, headers });

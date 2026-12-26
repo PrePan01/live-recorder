@@ -74,6 +74,7 @@ export interface Recording {
   verifyQueuePosition?: number | null;
   /** 本场中断次数（与缺失时长同口径：主表聚合「N 次中断·共 X 秒」；空=旧数据只显秒数）。 */
   gapCount?: number;
+  gapSummary?: { gapCount: number; totalMissingMs: number; estimated: boolean };
   /** V5 后处理管线状态（未参与管线时缺省）。 */
   pipelineStatus?: PipelineStatus;
   /** V5 后处理 sidecar 元数据（真实时长/片段数/清晰度/大小）。 */

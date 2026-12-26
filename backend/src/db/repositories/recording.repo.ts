@@ -25,7 +25,6 @@ export interface RecordingRow {
   integrity_last_attempt: string | null;
   integrity_error: string | null;
   gap_count: number | null;
-  system_sleep_interrupted?: number;
   pipeline_status: string | null;
   metadata: string | null;
   cover_path: string | null;
@@ -83,7 +82,6 @@ export function rowToRecording(row: RecordingRow): Recording {
   if (row.integrity_last_attempt) rec.integrityLastAttempt = row.integrity_last_attempt;
   if (row.integrity_error) rec.integrityError = row.integrity_error;
   if (row.gap_count != null) rec.gapCount = row.gap_count;
-  if (row.system_sleep_interrupted) rec.systemSleepInterrupted = true;
   if (row.pipeline_status) rec.pipelineStatus = row.pipeline_status as PipelineStatus;
   const metadata = parseMetadata(row.metadata);
   if (metadata) rec.metadata = metadata;
@@ -196,9 +194,10 @@ export class RecordingRepository {
   }
 
   get(id: string): Recording | null {
-    const row = this.db.prepare("SELECT *, EXISTS(SELECT 1 FROM recording_gaps WHERE recording_id = recordings.id AND kind = 'system_sleep') AS system_sleep_interrupted FROM recordings WHERE id = ?").get(id) as RecordingRow | undefined;
+    const row = this.db.prepare("SELECT * FROM recordings WHERE id = ?").get(id) as RecordingRow | undefined;
     if (!row) return null;
     const rec = rowToRecording(row);
+    this.attachGapSummaries([rec]);
     this.attachTrash([rec]);
     return rec;
   }
@@ -249,7 +248,7 @@ export class RecordingRepository {
     }
     const whereSql = whereClause(where);
     const total = (this.db.prepare(`SELECT COUNT(*) AS c FROM recordings ${whereSql}`).get(...params) as { c: number }).c;
-    const sql = `SELECT *, EXISTS(SELECT 1 FROM recording_gaps WHERE recording_id = recordings.id AND kind = 'system_sleep') AS system_sleep_interrupted FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`;
+    const sql = `SELECT * FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`;
     const rows = this.db.prepare(sql).all(...params, pageSize, (page - 1) * pageSize) as RecordingRow[];
     if (query.groupBy === 'session') {
       // 同场直播多段（重连续录）合并为一组，取每组最新状态代表
@@ -264,6 +263,7 @@ export class RecordingRepository {
     }
     this.attachUploadSnapshots(rows);
     const items = rows.map(rowToRecording);
+    this.attachGapSummaries(items);
     this.attachTrash(items);
     return { items, total, page, pageSize };
   }
@@ -414,12 +414,31 @@ export class RecordingRepository {
       .run(input.recordingId);
   }
 
-  gapSummaries(recordingIds: string[]): Map<string, { gapCount: number; totalMissingMs: number }> {
-    if (!recordingIds.length) return new Map();
-    const rows = this.db.prepare(`SELECT recording_id AS recordingId, COUNT(*) AS gapCount,
-      SUM(missing_ms) AS totalMissingMs FROM recording_gaps WHERE recording_id IN (${recordingIds.map(() => '?').join(',')})
-      GROUP BY recording_id`).all(...recordingIds) as { recordingId: string; gapCount: number; totalMissingMs: number }[];
-    return new Map(rows.map(row => [row.recordingId, { gapCount: row.gapCount, totalMissingMs: row.totalMissingMs }]));
+  /** 主表保留原始统计，历史列表与录制状态推送统一排除未恢复的末尾静默。 */
+  private attachGapSummaries(items: Recording[]): void {
+    if (!items.length) return;
+    const rows = this.db.prepare(`SELECT recording_id AS recordingId,
+      COUNT(*) FILTER (WHERE kind <> 'recording_tail') AS gapCount,
+      COALESCE(SUM(missing_ms) FILTER (WHERE kind <> 'recording_tail'), 0) AS detailMs,
+      SUM(missing_ms) FILTER (WHERE kind = 'recording_tail') AS tailMs,
+      MAX(kind = 'system_sleep') AS sleep
+      FROM recording_gaps WHERE recording_id IN (${items.map(() => '?').join(',')})
+      GROUP BY recording_id`).all(...items.map(item => item.id)) as {
+        recordingId: string; gapCount: number; detailMs: number; tailMs: number | null; sleep: number;
+      }[];
+    const byId = new Map(rows.map(row => [row.recordingId, row]));
+    for (const item of items) {
+      const detail = byId.get(item.id);
+      if (!detail) continue;
+      if (detail.sleep) item.systemSleepInterrupted = true;
+      // 主表还可能含未单独存证的短中断，只扣除有明确记录的尾段。
+      const totalMissingMs = Math.max(detail.detailMs, (item.missingMs ?? 0) - (detail.tailMs ?? 0));
+      if (detail.tailMs != null) {
+        item.gapCount = detail.gapCount;
+        if (item.missingMs != null) item.missingMs = totalMissingMs;
+      }
+      item.gapSummary = { gapCount: detail.gapCount, totalMissingMs, estimated: item.missingMs == null };
+    }
   }
 
   listGaps(recordingId: string): Array<{ id: string; startedAt: string; endedAt: string; missingMs: number; kind: string; evidence: string | null }> {

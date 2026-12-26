@@ -307,7 +307,6 @@ export function registerRecordingRoutes(
       groupBy: q.groupBy === "session" ? "session" : undefined,
     });
     const savedChat = await historyDanmaku(services.recordingFiles,rawResult.items);
-    const gapSummaries = services.recordings.gapSummaries(rawResult.items.map(item => item.id));
     const result = {
       ...rawResult,
       items: rawResult.items.map((item) => ({
@@ -315,14 +314,11 @@ export function registerRecordingRoutes(
         // 弹幕记账：sidecar 存在且非空=该录像有弹幕（列表入口灰/亮的依据）。
         hasDanmaku: savedChat.get(item.id),
         // 中断记账：次数与累计缺失分开出（历史列「N 次中断·共 X 秒」直接渲染）。
-        gapSummary: (() => {
-          const detail = gapSummaries.get(item.id);
-          return {
-            gapCount: detail?.gapCount ?? item.gapCount ?? 0,
-            totalMissingMs: Math.max(item.missingMs ?? 0, detail?.totalMissingMs ?? 0),
-            estimated: item.missingMs == null,
-          };
-        })(),
+        gapSummary: item.gapSummary ?? {
+          gapCount: item.gapCount ?? 0,
+          totalMissingMs: item.missingMs ?? 0,
+          estimated: item.missingMs == null,
+        },
         verifyQueuePosition: services.verificationQueue.positionOf(item.id),
         progressPercent:
           item.origin === "clip" && item.state === "processing"
@@ -452,7 +448,7 @@ export function registerRecordingRoutes(
       throw new AppError("RECORDING_NOT_AVAILABLE", "录制不存在", {
         details: { recordingId: id },
       });
-    const rawGaps = services.recordings.listGaps(id);
+    const rawGaps = services.recordings.listGaps(id).filter(gap => gap.kind !== "recording_tail");
     let previousMissingMs = 0;
     const gaps = rawGaps.map((g) => {
       let mediaPositionMs: number | null = null;

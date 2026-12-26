@@ -771,7 +771,7 @@ export class RecordingSessions {
     const session = this.active.get(room.id);
     const endedAtMs = this.services.clock.now();
     const tailMs = tailSilenceMs(session, endedAtMs);
-    // 末尾未恢复的缺失也要存证，否则主表累计值会大于历史页中断明细之和。
+    // 保留尾段证据，系统唤醒通知晚到时可据此确认休眠中断。
     if (session && tailMs > 0) {
       this.services.recordings.insertGap({
         recordingId,
@@ -804,8 +804,7 @@ export class RecordingSessions {
       endReason:
         options.endReason ??
         (endReason === "stream_lost" ? "interrupted" : "natural"),
-      // 收尾时若已经静默很久（断网后连接没断、或重连期间），把这段也算进缺失：
-      // 否则用户点了停止只会看到一条"手动停止"，完全不知道最后一段没录进去。
+      // 保持新旧记录的原始累计方式一致，读取时按事件类型扣除末尾静默。
       missingMs: Math.round((session?.missingMs ?? 0) + tailMs),
       failureReason: options.failure ?? null,
     });
