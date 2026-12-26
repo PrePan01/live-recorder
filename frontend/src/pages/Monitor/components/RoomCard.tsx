@@ -32,6 +32,7 @@ import RoomHealth from "./RoomHealth";
 import { monitorLiveStatus } from "../../../utils/room/liveStatus";
 import LiveStatusTag from "../../../components/LiveStatusTag";
 import { renderRoomPlanTags } from "../../../components/RoomPlanTags";
+import { LiveRecordingSize } from "../../../components/LiveRecordingSize";
 import { RoomQualityLight } from "../../../components/QualityLight";
 import LivePredictionBadge from "./LivePredictionBadge";
 import { useRoomSortableItem } from "../../../components/RoomSortable";
@@ -197,7 +198,7 @@ export const RoomCard = memo(function RoomCard({
                       <RoomAvatar
                         platform={room.platform}
                         roomId={room.id}
-              avatarUrl={room.avatarUrl}
+                        avatarUrl={room.avatarUrl}
                         name={room.displayName}
                         live={onAir}
                         size={120}
@@ -215,7 +216,7 @@ export const RoomCard = memo(function RoomCard({
                     <RoomAvatar
                       platform={room.platform}
                       roomId={room.id}
-              avatarUrl={room.avatarUrl}
+                      avatarUrl={room.avatarUrl}
                       name={room.displayName}
                       live={onAir}
                       size={40}
@@ -249,7 +250,9 @@ export const RoomCard = memo(function RoomCard({
         extra={
           <Space size={0} className="lr-room-card__header-actions">
             {recording ? (
-              <RoomQualityLight recordingId={room.activeRecording?.recordingId} />
+              <RoomQualityLight
+                recordingId={room.activeRecording?.recordingId}
+              />
             ) : null}
             {onAir ? (
               <Tooltip
@@ -293,11 +296,7 @@ export const RoomCard = memo(function RoomCard({
       >
         {showLiveRoomCover && onAir && layout === "card" ? (
           <>
-            <RoomCover
-              key={room.id}
-              room={room}
-              onWatch={onWatch}
-            />
+            <RoomCover key={room.id} room={room} onWatch={onWatch} />
           </>
         ) : null}
         <Space className="lr-room-card__status" style={{ marginBottom: 10 }}>
@@ -359,11 +358,28 @@ export const RoomCard = memo(function RoomCard({
           />
         </div>
         <div className="lr-room-card__health" style={{ marginBottom: 10 }}>
-          <RoomHealth
-            insight={insight}
-            loading={insightsLoading}
-            failed={insightsFailed}
-          />
+          {recording ? (
+            <>
+              <Typography.Text type="secondary">
+                当前录制文件大小
+              </Typography.Text>{" "}
+              <Typography.Text strong>
+                {room.activeRecording ? (
+                  <LiveRecordingSize
+                    recordingId={room.activeRecording.recordingId}
+                  />
+                ) : (
+                  "-"
+                )}
+              </Typography.Text>
+            </>
+          ) : (
+            <RoomHealth
+              insight={insight}
+              loading={insightsLoading}
+              failed={insightsFailed}
+            />
+          )}
         </div>
         <div
           className={`lr-room-card__actions ${(onAir || recording) && layout === "card" ? "lr-room-card__actions--live" : ""}`}

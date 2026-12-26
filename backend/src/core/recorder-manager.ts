@@ -411,6 +411,15 @@ export class RecorderManager {
     });
     return { stopped, failed };
   }
+  /** 只读写入计数器。共享预览录制直接在写入完成时更新 session.size。 */
+  activeRecordingSizes(): Record<string, number> {
+    const sizes: Record<string, number> = {};
+    for (const session of this.active.values()) {
+      sizes[session.recordingId] = session.readFileSize?.() ?? session.size;
+    }
+    return sizes;
+  }
+
   recordingDownloadBytesPerSecond(): number {
     const now = this.services.clock.now();
     let speed = 0;

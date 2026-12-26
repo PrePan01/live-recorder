@@ -25,6 +25,7 @@ import type {
   RecordingResumeOptions,
   StreamInput,
 } from "./engine.js";
+import { recordingFileCreated } from "./engine.js";
 
 /** 标签信息：跳播定位索引在写盘链顺手记录（关键帧/序列头 → 文件字节偏移）。 */
 export interface FlvTagInfo {
@@ -606,7 +607,7 @@ export class StreamRecordingEngine implements RecordingEngine {
     // The first body read needs the same deadline as every subsequent read.
     health.received(false);
     try {
-      if (outputPath) yield { type: "file_created", filePath: outputPath };
+      if (outputPath && ws) yield recordingFileCreated(outputPath, ws, existing?.size);
       while (!this.stopped) {
         early?.begin();
         health.begin();
@@ -699,7 +700,7 @@ export class StreamRecordingEngine implements RecordingEngine {
     const writer = ws ? new BufferedRecordingWriter(ws, outputPath, { ...this.writerOptions, baseBytes: existing?.size ?? 0, ...(resume?.recordingId ? { recordingId: resume.recordingId } : {}) }) : null;
     let size = existing?.size ?? 0;
     const seen = new Set<string>();
-    if (outputPath) yield { type: "file_created", filePath: outputPath };
+    if (outputPath && ws) yield recordingFileCreated(outputPath, ws, existing?.size);
     let quietMs = 0;
     try {
       while (!this.stopped) {

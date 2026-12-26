@@ -840,9 +840,14 @@ describe('recording and preview timelines', () => {
     ])));
     const previews: Buffer[] = [];
     const disk: Buffer[] = [];
+    let readFileSize: (() => number) | undefined;
     for await (const event of engine.start({ url: 'https://x/live.flv', format: 'flv' }, out, {
       append: true, timestampOffsetMs: 2_400_000,
     })) {
+      if (event.type === 'file_created') {
+        readFileSize = event.readFileSize;
+        expect(readFileSize?.()).toBe(original.length);
+      }
       if (event.type === 'preview_data') {
         previews.push(event.chunk);
         if (event.recordingOffsetMs != null) expect(event.recordingOffsetMs).toBe(2_400_000);
@@ -855,6 +860,7 @@ describe('recording and preview timelines', () => {
     expect(Buffer.concat(previews)).toEqual(Buffer.concat([head, media(0), media(40)]));
     expect(Buffer.concat(disk)).toEqual(Buffer.concat([media(2_400_000), media(2_400_040)]));
     expect(await readFile(out)).toEqual(Buffer.concat([original, ...disk]));
+    expect(readFileSize?.()).toBe((await stat(out)).size);
   });
 
   it.each([0x01020304, 0x81020304])('preserves all timestamp bits for long recordings (offset=%s)', (offset) => {

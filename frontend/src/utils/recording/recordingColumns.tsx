@@ -13,6 +13,7 @@ import type { ColumnsType } from "antd/es/table";
 import { ApiError } from "../../types/error";
 import { describeError } from "../error/errorMap";
 import { formatBytes } from "../format";
+import { LiveRecordingSize } from "../../components/LiveRecordingSize";
 import { IntegrityMark } from "../../pages/History/components/RecordingSymbols";
 import { IntegrityTag } from "../../components/StatusTags";
 import {
@@ -396,7 +397,11 @@ export function createRecordingColumns(
       <RecordingDuration ms={r.metadata?.durationMs} />
       <div className="lr-history-spec">
         <span>{quality(r.quality, r)}</span>
-        {formatBytes(r.fileSizeBytes)}
+        {r.state === "recording" || r.state === "reconnecting" ? (
+          <LiveRecordingSize recordingId={r.id} fallbackBytes={r.fileSizeBytes} />
+        ) : (
+          formatBytes(r.fileSizeBytes)
+        )}
       </div>
     </>
   ));

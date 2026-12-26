@@ -37,6 +37,7 @@ export function registerServiceRoutes(app: FastifyInstance, services: Services, 
   // 高频轻量采样，不触发磁盘检测或数据库查询。
   app.get('/api/v1/service/download-speed', async (_req, reply) => reply.send({
     bytesPerSecond: services.manager.recordingDownloadBytesPerSecond(),
+    recordingSizes: services.manager.activeRecordingSizes(),
   }));
   // The native shell polls independently of WebView visibility. A new recording
   // or a failed upload remains observable even if it ended between two polls.

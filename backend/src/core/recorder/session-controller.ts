@@ -409,6 +409,7 @@ export class RecordingSessions {
       // 第 2 段起接着写同一个文件：追加写入 + 时间戳顺延到上一段结尾之后。
       const resume = {
         append: session.segments > 0,
+        previousBytes: session.size,
         recordingId,
         timestampOffsetMs: session.timestampOffsetMs,
         ...(session.hlsCursor ? { hlsCursor: session.hlsCursor } : {}),
@@ -491,6 +492,8 @@ export class RecordingSessions {
             break;
           }
           case "file_created": {
+            if (event.readFileSize) session.readFileSize = event.readFileSize;
+            else delete session.readFileSize;
             session.previewOffsetMs = null;
             startedConfirmed = true;
             this.services.recordings.update(recordingId, {

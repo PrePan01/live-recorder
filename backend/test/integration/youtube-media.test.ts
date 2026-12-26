@@ -528,14 +528,21 @@ describe("YouTube original-media lifecycle", () => {
       expect(streams.map((stream: { codec_name: string }) => stream.codec_name)).toEqual(['h264', 'aac']);
       expect(previews).toBe(0);
       expect(mediaTime).toBeGreaterThan(2900);
+      let readFileSize: (() => number) | undefined;
       for await (const event of new YoutubeRecordingEngine().start(
         input,
         file,
-        { append: true, timestampOffsetMs: mediaTime },
-      ))
+        { append: true, timestampOffsetMs: mediaTime, previousBytes: firstPart.length },
+      )) {
         expect(event.type).not.toBe("error");
+        if (event.type === "file_created") {
+          readFileSize = event.readFileSize;
+          expect(readFileSize?.()).toBe(firstPart.length);
+        }
+      }
       const parts = await readYoutubeParts(file);
       expect(parts).toHaveLength(2);
+      expect(readFileSize?.()).toBe(firstPart.length + (await stat(parts[1]!.path)).size);
       expect(parts[0]?.path).not.toBe(parts[1]?.path);
       expect(await readFile(file)).toEqual(firstPart);
     } finally {

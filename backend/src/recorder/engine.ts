@@ -13,6 +13,8 @@ export interface HlsCursor { sequence: number; discontinuitySequence: number }
 export interface RecordingResumeOptions {
   /** 追加到已存在的文件（保留已录内容），而不是截断重建。 */
   append: boolean;
+  /** 分段写入时，前面各段的累计大小。 */
+  previousBytes?: number;
   /** 本段媒体时间戳统一加上的偏移（上一段结尾时间戳），保证拼接处播放连续。 */
   timestampOffsetMs: number;
   hlsCursor?: HlsCursor;
@@ -52,12 +54,25 @@ export type RecordingEvent =
   | { type: "media_recovery"; recovery: MediaRecovery }
   | { type: "flv_audio_changed" }
   | { type: "media_info"; source: { width: number; height: number; videoCodec: string; audioCodec: string } }
-  | { type: "file_created"; filePath: string }
+  | { type: "file_created"; filePath: string; readFileSize?: () => number }
   | { type: "data"; chunk: Buffer; previewForwarded?: boolean; mediaTimestampMs?: number; receivedAt?: number }
   | { type: "preview_data"; chunk: Buffer; recordingOffsetMs?: number | null }
   | { type: "completed"; fileSize: number; endTimestampMs?: number; hlsCursor?: HlsCursor }
   | { type: "error"; error: ErrorObject; endTimestampMs?: number; hlsCursor?: HlsCursor }
   | { type: "stream_format_changed" };
+
+/** bytesWritten 不包含排队中的数据，也不包含追加前已有的文件内容。 */
+export function recordingFileCreated(
+  filePath: string,
+  stream: { readonly bytesWritten: number },
+  previousBytes = 0,
+): RecordingEvent {
+  return {
+    type: "file_created",
+    filePath,
+    readFileSize: () => previousBytes + stream.bytesWritten,
+  };
+}
 
 export interface RecordingEngine {
   /** 在网络块到达时采样，独立于归一化、暂存及写盘进度。 */

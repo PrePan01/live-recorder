@@ -21,43 +21,11 @@ import { alertSourceText } from "../utils/error/alertText";
 import GlobalSearch from "./GlobalSearch";
 import { TaskProgressEntry } from "./TaskProgressEntry";
 import { StorageTrashEntry } from "./StorageTrashEntry";
-import { fetchRecordingDownloadSpeed } from "../api/service";
-import { EndpointResolver } from "../api/endpoint";
+import { useRecordingStats } from "../hooks/useRecordingStats";
 import { stopAllRecordings } from "../api/rooms";
 
 function RecordingDownloadSpeed() {
-  const sseConnected = useServiceStore((s) => s.sseConnected);
-  const [downloadSpeed, setDownloadSpeed] = useState(0);
-
-  useEffect(() => {
-    if (!sseConnected) return;
-    let disposed = false;
-    let pending = false;
-    const refresh = async () => {
-      if (pending || document.visibilityState === "hidden") return;
-      pending = true;
-      const endpoint = EndpointResolver.base;
-      try {
-        const speed = await fetchRecordingDownloadSpeed();
-        if (!disposed && endpoint === EndpointResolver.base) setDownloadSpeed(speed);
-      } catch {
-        if (!disposed) setDownloadSpeed(0);
-      } finally {
-        pending = false;
-      }
-    };
-    void refresh();
-    const timer = setInterval(() => void refresh(), 1000);
-    const onVisibilityChange = () => void refresh();
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      disposed = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [sseConnected]);
-
-  const speed = sseConnected ? downloadSpeed : 0;
+  const speed = useRecordingStats((stats) => stats.bytesPerSecond);
   return (
     <span className="lr-statusbar__download-speed" title="录制任务总下载速度">
       ↓ {speed > 0 ? formatBytes(speed) : "0 B"}/s
