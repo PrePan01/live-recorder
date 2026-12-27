@@ -85,6 +85,14 @@ beforeEach(() => {
   vi.resetAllMocks();
 });
 
+it("shows the green live tag only in place of idle", () => {
+  const room = { ...DEFAULT_ROOM_POLICY, tags: [], monitorState: "idle", lastLiveStatus: "live" } as unknown as Room;
+  const live = elements(render(room).stateRow).find(el => el.type === "tag");
+  expect(live?.props).toMatchObject({ children: "直播中", style: { background: "rgb(14, 122, 99)" } });
+  const recording = elements(render({ ...room, monitorState: "recording" }).stateRow);
+  expect(recording.find(el => el.type === "status")?.props.state).toBe("recording");
+});
+
 it("preserves the default on cancel, saves a custom path and locks it during recording", async () => {
   const room = { id: "directory-room", displayName: "测试房间", tags: [], monitorState: "idle", ...DEFAULT_ROOM_POLICY } as unknown as Room;
   hooks.store.editRoom.mockResolvedValue(undefined);

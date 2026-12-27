@@ -20,6 +20,7 @@ import { renderRoomPlanTags } from "../../../components/RoomPlanTags";
 import RoomAvatar from "../../Monitor/components/RoomAvatar";
 import { ApiError } from "../../../types/error";
 import { describeError } from "../../../utils/error/errorMap";
+import { roomListState } from "../utils/filterRooms";
 import {
   roomPolicy,
   DEFAULT_ROOM_POLICY,
@@ -299,7 +300,11 @@ export default memo(function RoomManagementCard({
           )}
           <div className="lr-room-policy-state-row">
             <div className="lr-channel-state">
-              <MonitorStateTag state={room.monitorState} />
+              {roomListState(room) === "live" ? (
+                <Tag style={{ background: "rgb(14, 122, 99)", color: "#fff" }}>直播中</Tag>
+              ) : (
+                <MonitorStateTag state={room.monitorState} />
+              )}
               {renderRoomPlanTags(room.enabledPlans)}
             </div>
             <div className="lr-room-policy-tags">

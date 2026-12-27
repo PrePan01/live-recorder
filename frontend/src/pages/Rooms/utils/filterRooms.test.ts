@@ -28,6 +28,21 @@ function inherited(source: "tag" | "global", value: boolean) {
 }
 
 describe("room management filters", () => {
+  it("separates live from idle and preserves other monitor states", () => {
+    const rooms = [
+      room("live", { lastLiveStatus: "live" }),
+      room("offline", { lastLiveStatus: "offline" }),
+      room("pending", { lastLiveStatus: null }),
+      room("recording", { monitorState: "recording", lastLiveStatus: "live" }),
+      room("checking", { monitorState: "checking", lastLiveStatus: "live" }),
+    ];
+    const ids = (state: string) => filterRooms(rooms, { ...defaults, state }).map(r => r.id);
+    expect(ids("live")).toEqual(["live"]);
+    expect(ids("idle")).toEqual(["offline", "pending"]);
+    expect(ids("recording")).toEqual(["recording"]);
+    expect(ids("checking")).toEqual(["checking"]);
+  });
+
   it("reuses the original list when no filter is active", () => {
     const rooms = [room("first"), room("second")];
     expect(filterRooms(rooms, { ...defaults, keyword: "  " })).toBe(rooms);
