@@ -13,7 +13,6 @@ import {
 import {
   Button,
   Modal,
-  Popconfirm,
   Space,
   Tooltip,
   Typography,
@@ -48,7 +47,7 @@ import {
 } from "./danmuku/DanmakuListModalLayout";
 import DanmakuSettingsPopover from "./danmuku/DanmakuSettings";
 import { QualityLight } from "./QualityLight";
-import RecordingStopIcon from "./RecordingStopIcon";
+import RoomStopButton, { type StopPanel } from "./RoomStopButton";
 import VideoPlayer from "./VideoPlayer";
 
 import { HighlightActions } from "./preview/HighlightActions";
@@ -77,7 +76,7 @@ export default function PreviewModal({
   const shortcutOverrides = usePreviewShortcutStore((state) => state.overrides);
   const shortcutAnchor = useRef<HTMLDivElement>(null);
   const trackControls = useRef<PreviewTrackControls>(null);
-  const [stopConfirmationRoom, setStopConfirmationRoom] = useState<string>();
+  const [stopPanel, setStopPanel] = useState<StopPanel>(null);
   const [screenshotFrameReady, setScreenshotFrameReady] = useState(false);
   const [previewVideo, setPreviewVideo] = useState<HTMLVideoElement | null>(
     null,
@@ -291,14 +290,18 @@ export default function PreviewModal({
   };
   const canStart = !recording && onAir && !busy && !recentStop;
   const canStop = recording && !busy;
-  const confirmationOpen = canStop && !pictureInPicture && stopConfirmationRoom === room.id;
-  if (stopConfirmationRoom && !confirmationOpen) setStopConfirmationRoom(undefined);
+  const stopSession = canStop && !pictureInPicture ? activeRecordingId ?? room.id : null;
+  const [panelSession, setPanelSession] = useState(stopSession);
+  if (panelSession !== stopSession) {
+    setPanelSession(stopSession);
+    setStopPanel(null);
+  }
   usePreviewShortcuts({
     enabled: !pictureInPicture,
     anchor: shortcutAnchor,
     playerPortalId,
     selectionActive: () => trackControls.current?.selectionActive ?? false,
-    dismissConfirmation: confirmationOpen ? () => setStopConfirmationRoom(undefined) : undefined,
+    dismissConfirmation: stopPanel ? () => setStopPanel(null) : undefined,
     run(action) {
       switch (action) {
         case "startRecording":
@@ -307,7 +310,7 @@ export default function PreviewModal({
           break;
         case "stopRecording":
           if (!canStop) return false;
-          setStopConfirmationRoom(room.id);
+          setStopPanel("now");
           break;
         case "screenshot":
           if (!screenshot.enabled || screenshot.saving) return false;
@@ -462,27 +465,19 @@ export default function PreviewModal({
           </div>
           <div className="lr-preview-modal__footer">
             {recording ? (
-              <Popconfirm
-                title="确定停止当前录制？"
-                open={confirmationOpen}
-                onOpenChange={(open) => setStopConfirmationRoom(open && canStop ? room.id : undefined)}
-                onConfirm={handleStop}
-                destroyOnHidden
-                cancelButtonProps={{ autoFocus: true }}
-              >
-                <Button
-                  size="small"
-                  danger
-                  className="lr-record-stop-button"
-                  icon={<RecordingStopIcon />}
-                  loading={busy && actingAction === "stop"}
-                  disabled={!canStop}
-                  title={shortcutTitle("停止录制", previewBinding(shortcutOverrides, "stopRecording"))}
-                >
-                  停止录制（
-                  {playbackClock(trackElapsedSeconds)}）
-                </Button>
-              </Popconfirm>
+              <RoomStopButton
+                key={activeRecordingId ?? room.id}
+                room={live}
+                loading={busy && actingAction === "stop"}
+                onStop={handleStop}
+                preview={{
+                  elapsed: playbackClock(trackElapsedSeconds),
+                  shortcutTitle: shortcutTitle("停止录制", previewBinding(shortcutOverrides, "stopRecording")),
+                  disabled: !canStop,
+                  panel: stopPanel,
+                  setPanel: setStopPanel,
+                }}
+              />
             ) : (
               <Space>
                 <Tooltip title={shortcutTitle(

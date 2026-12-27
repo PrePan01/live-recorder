@@ -203,7 +203,7 @@
 }
 
 .lr-room-card__actions--live {
-  grid-template-columns: 34px 34px minmax(0, 1fr) minmax(0, 1.35fr);
+  grid-template-columns: 34px 34px minmax(0, 1fr) minmax(0, 1.65fr);
   gap: 6px;
 }
 
@@ -211,8 +211,11 @@
   width: 34px;
 }
 
-.lr-room-card__actions--live > :nth-child(n + 3) .ant-btn {
+.lr-room-card__actions--live > :nth-child(n + 3) .ant-btn:where(:not(.lr-room-stop__choices)) {
   padding-inline: 4px;
+}
+
+.lr-room-card__actions--live > :nth-child(n + 3):where(:not(.lr-room-stop)) .ant-btn {
   font-size: 12px;
 }
 
@@ -406,4 +409,19 @@
   .lr-room-card:hover {
     transform: translateY(-2px);
   }
+}
+
+.lr-room-card__actions--live:has(.lr-room-stop) {
+  container: recording-actions / inline-size;
+}
+
+@container recording-actions (width < 230px) {
+  .lr-room-card__actions--live > :nth-child(3).ant-btn .ant-btn-icon {
+    display: none !important;
+  }
+}
+
+.lr-room-card__actions--live .lr-room-stop:has(.lr-room-stop__countdown) > button {
+  container-type: inline-size;
+  padding-inline: 0;
 }

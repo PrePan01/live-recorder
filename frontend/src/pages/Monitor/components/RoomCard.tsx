@@ -7,7 +7,6 @@ import {
   Button,
   Card,
   Popover,
-  Popconfirm,
   Space,
   Tag,
   Tooltip,
@@ -22,7 +21,7 @@ import {
   VideoCameraAddOutlined,
 } from "@ant-design/icons";
 import { PlatformLogoTag } from "../../../components/PlatformLogo";
-import RecordingStopIcon from "../../../components/RecordingStopIcon";
+import RoomStopButton from "../../../components/RoomStopButton";
 import RoomWarningMarquee, { type RoomWarning } from "./RoomWarningMarquee";
 import RoomCover from "./RoomCover";
 import { useAppearanceStore } from "../../../stores/appearanceStore";
@@ -424,23 +423,12 @@ export const RoomCard = memo(function RoomCard({
           ) : null}
           {room.monitorState === "recording" ||
           room.monitorState === "reconnecting" ? (
-            <Popconfirm
-              title="确定停止当前录制？"
-              onConfirm={() => onStop(room)}
-            >
-              <Tooltip title="停止录制">
-                <Button
-                  size="middle"
-                  danger
-                  className="lr-record-stop-button"
-                  aria-label="停止录制"
-                  loading={acting && actingAction === "stop"}
-                  icon={<RecordingStopIcon />}
-                >
-                  <span className="lr-room-card__action-label">停止录制</span>
-                </Button>
-              </Tooltip>
-            </Popconfirm>
+            <RoomStopButton
+              key={room.activeRecording?.recordingId}
+              room={room}
+              loading={!!acting && actingAction === "stop"}
+              onStop={onStop}
+            />
           ) : onAir ? (
             <Tooltip title="开始录制">
               <Button

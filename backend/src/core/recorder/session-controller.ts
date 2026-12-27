@@ -297,11 +297,28 @@ export class RecordingSessions {
     return Math.max(0, (session.mediaPositionMs ?? 0) / 1000);
   }
 
+  clearDelayedStop(session: ActiveSession): void {
+    if (!session.delayedStop) return;
+    this.services.clock.clearTimeout(session.delayedStop.timer);
+    delete session.delayedStop;
+  }
+
+  private beginFinishing(roomId: string, recordingId: string): void {
+    const session = this.active.get(roomId);
+    if (session?.recordingId !== recordingId) return;
+    session.finishing = true;
+    this.clearDelayedStop(session);
+  }
+
   /** 当前录制会话信息（未录制返回 null），供监控总览显示录制时长。 */
   activeRecordingFor(roomId: string): Room["activeRecording"] {
     const session = this.active.get(roomId);
     return session
-      ? { recordingId: session.recordingId, startedAt: session.startedAt }
+      ? {
+          recordingId: session.recordingId,
+          startedAt: session.startedAt,
+          ...(session.delayedStop && { scheduledStopAt: session.delayedStop.at }),
+        }
       : null;
   }
 
@@ -712,6 +729,7 @@ export class RecordingSessions {
       failure?: ErrorObject | null;
     } = {},
   ): Promise<void> {
+    this.beginFinishing(room.id, recordingId);
     await this.services.danmaku.stopForRecording(
       recordingId,
       this.active.get(room.id)?.mediaPositionMs,
@@ -865,6 +883,7 @@ export class RecordingSessions {
     source: string,
     preservePreview = false,
   ): Promise<void> {
+    this.beginFinishing(room.id, recordingId);
     if (this.host.shuttingDown) {
       this.active.get(room.id)?.resolveDone?.();
       this.active.delete(room.id);

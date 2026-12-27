@@ -151,6 +151,9 @@
   --paper: color-mix(in srgb, var(--lr-primary) 6%, var(--lr-surface));
   --history-line: var(--history-accent);
 }
+.lr-history-room-list .ant-table-tbody > tr.ant-table-row:hover {
+  --paper: color-mix(in srgb, var(--group-color) 8%, var(--lr-surface));
+}
 .lr-history-list .ant-table-tbody > tr.ant-table-row.ant-table-row-selected {
   --paper: color-mix(in srgb, var(--lr-primary) 15%, var(--lr-surface));
   --history-line: var(--history-accent);

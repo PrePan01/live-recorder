@@ -89,6 +89,7 @@ export interface Room {
 }
 
 export interface ActiveRecordingInfo {
+  scheduledStopAt?: string;
   recordingId: string;
   startedAt: string;
   /** 仅包含本次录制的采集状态，供错过启动事件的客户端恢复显示。 */

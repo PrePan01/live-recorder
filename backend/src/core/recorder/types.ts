@@ -33,6 +33,8 @@ export interface PreviewSink {
 }
 
 export interface ActiveSession {
+  finishing?: boolean;
+  delayedStop?: { at: string; timer: unknown };
   expectedQuality: import("../../types/index.js").Quality;
   downloadSpeed: DownloadSpeed;
   recordingId: string;

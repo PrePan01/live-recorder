@@ -78,6 +78,7 @@ export interface Room {
 }
 
 export interface ActiveRecording {
+  scheduledStopAt?: string;
   recordingId: string;
   startedAt: string;
   danmakuStatus?: DanmakuStatus;

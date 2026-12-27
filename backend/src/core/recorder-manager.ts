@@ -136,6 +136,7 @@ export class RecorderManager {
     for (const abort of this.clipExportAborts.values()) abort.abort();
     pending.push(...this.clipExportJobs.values());
     for (const session of [...this.active.values()]) {
+      this.sessionController.clearDelayedStop(session);
       session.wakeReconnect?.();
       pending.push(
         session.engine?.stop().catch(() => undefined) ?? Promise.resolve(),
@@ -1153,6 +1154,7 @@ export class RecorderManager {
     );
     if (!entry) return;
     const [roomId, session] = entry;
+    this.sessionController.clearDelayedStop(session);
     session.stopRequested = true;
     session.wakeReconnect?.();
     session.requestedEndReason = "stopped";
@@ -1182,12 +1184,44 @@ export class RecorderManager {
     }
   }
 
+  setDelayedStop(roomId: string, recordingId: string, minutes: number | null): string | null {
+    const session = this.active.get(roomId);
+    if (!session || session.recordingId !== recordingId ||
+        session.stopRequested || session.finishing || this.shuttingDown) {
+      throw new AppError("PREVIEW_NOT_RECORDING", "该次录制已结束或正在停止", { roomId });
+    }
+    if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 5999)) {
+      throw new AppError("CONFIG_INVALID", "延迟时间应为 1 至 5999 分钟的整数", { roomId });
+    }
+
+    this.sessionController.clearDelayedStop(session);
+    if (minutes !== null) {
+      const delay = minutes * 60_000;
+      const clock = this.services.clock;
+      const at = new Date(clock.now() + delay).toISOString();
+      const timer = clock.setTimeout(() => {
+        if (session.delayedStop?.timer !== timer || this.active.get(roomId) !== session ||
+            session.stopRequested || this.shuttingDown) return;
+        void this.stopRecording(roomId).catch(() => {
+          this.emitRoomUpdate(roomId);
+          this.raiseAlert("error", "recorder", new AppError(
+            "SERVICE_UNAVAILABLE", "延迟停止录制失败，请检查录制状态", { roomId, recordingId },
+          ));
+        });
+      }, delay);
+      session.delayedStop = { at, timer };
+    }
+    this.emitRoomUpdate(roomId);
+    return session.delayedStop?.at ?? null;
+  }
+
   async stopRecording(
     roomId: string,
     endReason: RecordingEndReason = "stopped",
   ): Promise<void> {
     const session = this.active.get(roomId);
     if (!session) return;
+    this.sessionController.clearDelayedStop(session);
     session.stopRequested = true;
     session.wakeReconnect?.();
     session.requestedEndReason = endReason;

@@ -444,6 +444,15 @@ export function registerRoomRoutes(
     });
   });
 
+  app.post("/api/v1/rooms/:id/delayed-stop", async (req) => {
+    const { id } = req.params as { id: string };
+    const { recordingId, minutes } = (req.body ?? {}) as { recordingId?: unknown; minutes?: unknown };
+    if (typeof recordingId !== "string" || (minutes !== null && typeof minutes !== "number")) {
+      throw new AppError("CONFIG_INVALID", "请指定当前录制和延迟分钟数", { roomId: id });
+    }
+    return { scheduledStopAt: services.manager.setDelayedStop(id, recordingId, minutes) };
+  });
+
   app.post("/api/v1/rooms/:id/stop-recording", async (req, reply) => {
     const { id } = req.params as { id: string };
     const room = services.rooms.get(id);
