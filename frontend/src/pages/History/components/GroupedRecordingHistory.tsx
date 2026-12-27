@@ -1,19 +1,25 @@
-import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import {
-  App,
-  Collapse,
-  Empty,
-  Pagination,
-  Space,
-  Spin,
-  Table,
-  Typography,
-} from "antd";
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
+import { App, Empty, Pagination, Spin, Table } from "antd";
 import {
   hasWarning,
   recordingWarnings,
   type OpenRecording,
 } from "./RecordingWarning";
+import RecordingGroupPanel from "./RecordingGroupPanel";
+import GroupedRecordingRow from "./GroupedRecordingRow";
+import { afterGroupedRows } from "./groupedRowQueue";
+import RoomAvatar from "../../Monitor/components/RoomAvatar";
+import { PlatformIcon } from "../../../components/PlatformLogo";
+import type { Platform, Room } from "../../../types/room";
+import { PLATFORM_LABEL } from "../../../constant/platformDisplayConstants";
 import dayjs from "dayjs";
 import {
   useCachedHistoryPage,
@@ -91,15 +97,17 @@ function useRecordingPage<Query extends object, Item>(
   };
 }
 
-function RecordingGroupTable({
+const RecordingGroupTable = memo(function RecordingGroupTable({
   filters,
   group,
+  onReady,
   columns,
   components,
   open,
   hidden,
 }: TableLayout & {
   filters: RecordingFilters;
+  onReady: () => void;
   group: RecordingGroup;
   hidden: boolean;
 }) {
@@ -121,16 +129,37 @@ function RecordingGroupTable({
   );
 
   const checkedItems = useRecordingAvailability(result?.items, hidden);
+  const table = useRef<React.ComponentRef<typeof Table>>(null);
+  const [pageHeight, setPageHeight] = useState<number>();
+  const tableComponents = useMemo(
+    () => ({ ...components, body: { row: GroupedRecordingRow } }),
+    [components],
+  );
+  useEffect(() => {
+    if (!loading) return afterGroupedRows(onReady);
+  }, [loading, onReady]);
+
+  // Keep an already open group in place while switching pages.
+  if (loading)
+    return pageHeight ? (
+      <div style={{ height: pageHeight, textAlign: "center" }}>
+        <Spin />
+      </div>
+    ) : null;
   return (
     <Table
+      ref={table}
       rowKey="id"
       size="small"
       columns={columns}
-      components={components}
+      components={tableComponents}
       dataSource={checkedItems}
-      loading={loading}
       pagination={{
         ...pagination,
+        onChange: (page, size) => {
+          setPageHeight(table.current?.nativeElement.offsetHeight);
+          pagination.onChange(page, size);
+        },
         hideOnSinglePage: true,
         showSizeChanger: false,
       }}
@@ -141,12 +170,75 @@ function RecordingGroupTable({
       scroll={{ x: "100%" }}
     />
   );
+});
+
+function GroupHeader({
+  group,
+  room,
+  platform,
+  avatarUrl,
+  byRoom,
+}: {
+  group: RecordingGroup;
+  room: string;
+  platform?: Platform;
+  avatarUrl?: string | null;
+  byRoom: boolean;
+}) {
+  const [missingIcon, setMissingIcon] = useState<Platform>();
+  const title = group.streamTitle || "未命名场次";
+  const roomName = (
+    <span className="lr-history-group-room" title={room}>
+      {platform && (
+        <span onErrorCapture={() => setMissingIcon(platform)}>
+          {missingIcon === platform ? (
+            PLATFORM_LABEL[platform]
+          ) : (
+            <PlatformIcon platform={platform} size={byRoom ? 18 : 16} />
+          )}
+        </span>
+      )}
+      <span>{room}</span>
+    </span>
+  );
+  return (
+    <span className="lr-history-group">
+      <span className="lr-history-art">
+        {platform ? (
+          <RoomAvatar
+            platform={platform}
+            roomId={group.roomId}
+            avatarUrl={avatarUrl}
+            size={48}
+            name={room}
+          />
+        ) : (
+          <span className="lr-room-avatar">{Array.from(room)[0]}</span>
+        )}
+      </span>
+      <span className="lr-history-group-info">
+        {byRoom ? (
+          <strong>{roomName}</strong>
+        ) : (
+          <strong title={title}>{title}</strong>
+        )}
+        <span className="lr-history-group-meta">
+          {!byRoom && roomName}
+          <span>最近录制 {dayjs(group.startedAt).format("MM-DD HH:mm")}</span>
+        </span>
+      </span>
+      <span className="lr-history-group-count">
+        <b>{group.count}</b> 段
+      </span>
+    </span>
+  );
 }
 
 export default function GroupedRecordingHistory({
   grouping,
   filters,
   roomLabel,
+  roomsById,
   columns,
   components,
   open,
@@ -154,6 +246,7 @@ export default function GroupedRecordingHistory({
 }: TableLayout & {
   grouping: RecordingGroupBy;
   filters: RecordingFilters;
+  roomsById: ReadonlyMap<string, Room>;
   roomLabel: (group: Pick<RecordingGroup, "roomId" | "roomName">) => string;
   hidden: boolean;
 }) {
@@ -172,47 +265,47 @@ export default function GroupedRecordingHistory({
   return (
     <Spin spinning={loading}>
       {result?.items.length ? (
-        <Collapse
-          className="lr-history-groups"
-          key={result.page}
-          destroyOnHidden
-          items={result.items.map((group) => ({
-            key: JSON.stringify([
-              group.roomId,
-              group.sessionId,
-              group.recordingId,
-            ]),
-            label: (
-              <Space>
-                <Typography.Text strong>
-                  {byRoom
-                    ? roomLabel(group)
-                    : group.streamTitle || "未命名场次"}
-                </Typography.Text>
-                <Typography.Text type="secondary">
-                  {byRoom ? (
-                    `${group.count} 段`
-                  ) : (
-                    <>
-                      {dayjs(group.startedAt).format("MM-DD HH:mm")} ·{" "}
-                      {group.count} 段 · {roomLabel(group)}
-                    </>
-                  )}
-                </Typography.Text>
-              </Space>
-            ),
-            children: (
-              <RecordingGroupTable
-                group={group}
-                open={open}
-                filters={filters}
-                columns={columns}
-                components={components}
-                hidden={hidden}
-              />
-            ),
-          }))}
-        />
+        <div className="lr-history-groups" key={result.page}>
+          {result.items.map((group) => {
+            const room = roomsById.get(group.roomId);
+            const source = group.platform ?? room?.platform;
+            const platform =
+              source && Object.hasOwn(PLATFORM_LABEL, source)
+                ? source
+                : undefined;
+            return (
+              <RecordingGroupPanel
+                key={JSON.stringify([
+                  group.roomId,
+                  group.sessionId,
+                  group.recordingId,
+                ])}
+                className={platform && `lr-group-${platform}`}
+                label={
+                  <GroupHeader
+                    group={group}
+                    room={roomLabel(group)}
+                    platform={platform}
+                    avatarUrl={room?.avatarUrl}
+                    byRoom={byRoom}
+                  />
+                }
+              >
+                {(onReady) => (
+                  <RecordingGroupTable
+                    onReady={onReady}
+                    group={group}
+                    open={open}
+                    filters={filters}
+                    columns={columns}
+                    components={components}
+                    hidden={hidden}
+                  />
+                )}
+              </RecordingGroupPanel>
+            );
+          })}
+        </div>
       ) : (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
       )}

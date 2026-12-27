@@ -1,3 +1,4 @@
+@import "./history-groups.css";
 @import "./history-cells.css";
 @import "./history-layout.css";
 
@@ -93,17 +94,6 @@
 }
 .lr-history-remove-confirm .ant-popconfirm-message {
   display: none;
-}
-.lr-history-groups .ant-collapse-header {
-  border-top: 3px solid var(--lr-ink);
-  background: var(--lr-surface-alt);
-}
-.lr-history-groups .ant-collapse-header .ant-typography strong {
-  display: inline-block;
-  padding: 4px 12px;
-  border: 2px solid var(--lr-ink);
-  background: var(--lr-yellow);
-  color: #161423;
 }
 
 .lr-history-list {

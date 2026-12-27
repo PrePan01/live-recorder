@@ -115,6 +115,7 @@ export interface RecordingListQuery extends RecordingFilters {
 export type RecordingGroupBy = 'room' | 'session';
 
 interface RecordingGroup {
+  platform: Platform;
   roomId: string;
   roomName: string;
   sessionId: string | null;
@@ -286,9 +287,9 @@ export class RecordingRepository {
     `).get(...params) as { total: number };
     const page = Math.min(Math.max(1, query.page ?? 1), Math.max(1, Math.ceil(total / pageSize)));
     const items = this.db.prepare(`
-      SELECT roomId, roomName, sessionId, recordingId, streamTitle, startedAt, count
+      SELECT roomId, roomName, platform, sessionId, recordingId, streamTitle, startedAt, count
       FROM (
-        SELECT room_id AS roomId, room_name AS roomName, ${session} AS sessionId,
+        SELECT room_id AS roomId, room_name AS roomName, platform, ${session} AS sessionId,
           ${recording} AS recordingId, stream_title AS streamTitle, started_at AS startedAt, id,
           COUNT(*) OVER (PARTITION BY ${partition}) AS count,
           ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY started_at DESC, id DESC) AS position

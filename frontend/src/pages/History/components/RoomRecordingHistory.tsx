@@ -408,6 +408,7 @@ export default function RoomRecordingHistory({
             grouping={grouping}
             filters={filters}
             roomLabel={roomLabel}
+            roomsById={roomsById}
             open={openDanmakuPlayer}
             columns={resizedColumns}
             components={resizableComponents}
@@ -423,10 +424,13 @@ export default function RoomRecordingHistory({
           loading={loading}
           sticky={{ offsetScroll: 8 }}
           onRow={(r) =>
-            ({ "data-rec-id": r.id }) as React.HTMLAttributes<HTMLElement>
+            ({
+              "data-rec-id": r.id,
+              "data-history-platform": r.platform,
+            }) as React.HTMLAttributes<HTMLElement>
           }
           rowSelection={rowSelection}
-          className="lr-history-list"
+          className="lr-history-list lr-history-ungrouped"
           rowClassName={(row) => (hasWarning(row) ? "lr-history-alert" : "")}
           expandable={recordingWarnings(checkedItems, openDanmakuPlayer)}
           scroll={{ x: "100%" }}

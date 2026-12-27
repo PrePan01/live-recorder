@@ -153,6 +153,7 @@ export interface RecordingQuery extends RecordingFilters {
 export type RecordingGroupBy = "room" | "session";
 
 export interface RecordingGroup {
+  platform?: Platform;
   roomId: string;
   roomName: string;
   sessionId: string | null;
