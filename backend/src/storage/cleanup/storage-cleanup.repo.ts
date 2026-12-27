@@ -77,6 +77,10 @@ export interface PendingTrashOp {
 export class StorageCleanupRepo {
   constructor(private readonly db: DB) {}
 
+  hasLimits(): boolean {
+    return !!this.db.prepare('SELECT 1 FROM storage_limits WHERE limit_bytes>0 LIMIT 1').get();
+  }
+
   limit(scope: string): number {
     const row = this.db
       .prepare("SELECT limit_bytes FROM storage_limits WHERE scope=?")
@@ -120,34 +124,10 @@ export class StorageCleanupRepo {
     return this.policyVersion();
   }
 
-  /**
-   * Cheap aggregate digest of everything that feeds occupancy. Compared before
-   * every quota decision so a manifest/recording change that never touched a
-   * watched directory (a new derived file, a finished recording) still forces a
-   * re-scan instead of a stale over-count.
-   */
   stateDigest(): string {
-    const manifest = this.db
-      .prepare(
-        `SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes),0) AS bytes,
-                COALESCE(SUM(state='present'),0) AS present,
-                COALESCE(MAX(updated_at),'') AS updated
-         FROM recording_video_files`,
-      )
-      .get() as Record<string, unknown>;
-    const recordings = this.db
-      .prepare(
-        `SELECT COUNT(*) AS rows, COALESCE(SUM(COALESCE(file_size_bytes,0)),0) AS bytes,
-                COALESCE(SUM(state='completed'),0) AS completed
-         FROM recordings`,
-      )
-      .get() as Record<string, unknown>;
-    const trash = this.db
-      .prepare(
-        "SELECT COUNT(*) AS rows, COALESCE(MAX(updated_at),'') AS updated FROM recording_trash",
-      )
-      .get() as Record<string, unknown>;
-    return JSON.stringify([manifest, recordings, trash]);
+    const row = this.db.prepare('SELECT revision FROM storage_occupancy_revision WHERE id=1')
+      .get() as { revision: number } | undefined;
+    return String(row?.revision ?? 0);
   }
 
   createConfirmation(
@@ -439,12 +419,10 @@ export class StorageCleanupRepo {
       .all() as Array<{ recording_id: string; path: string }>;
   }
 
-  restorableFileRows(): Array<{ recording_id: string; path: string }> {
-    return this.db
-      .prepare(
-        "SELECT recording_id, path FROM recording_video_files WHERE state IN ('trashed','missing')",
-      )
-      .all() as Array<{ recording_id: string; path: string }>;
+  restorableFileRows(state: 'trashed' | 'missing', after: number) {
+    return this.db.prepare(
+      'SELECT rowid AS cursor, * FROM recording_video_files WHERE state=? AND rowid>? ORDER BY rowid LIMIT 128',
+    ).all(state, after) as (ManifestRow & { cursor: number })[];
   }
 
   legacyBinding(id: string):
@@ -518,12 +496,12 @@ export class StorageCleanupRepo {
       .run(recordingId);
   }
 
-  markManifestTrashed(recordingId: string, filePath: string, iso: string): void {
-    this.db
-      .prepare(
-        "UPDATE recording_video_files SET state='trashed', moved_at=?, updated_at=? WHERE recording_id=? AND path=?",
-      )
-      .run(iso, iso, recordingId, filePath);
+  markManifestTrashed(file: ManifestRow, iso: string): void {
+    const result = this.db.prepare(
+      `UPDATE recording_video_files SET state='trashed', moved_at=?, updated_at=?
+       WHERE recording_id=? AND path=? AND state='present' AND fingerprint=? AND size_bytes=?`,
+    ).run(iso, iso, file.recording_id, file.path, file.fingerprint, file.size_bytes);
+    if (result.changes !== 1) throw new Error('移动期间录像清单已变化');
   }
 
   markManifestMissing(recordingId: string, filePath: string, iso: string): void {
@@ -534,12 +512,13 @@ export class StorageCleanupRepo {
       .run(iso, recordingId, filePath);
   }
 
-  restoreManifestPresent(recordingId: string, filePath: string, iso: string): void {
-    this.db
-      .prepare(
-        "UPDATE recording_video_files SET state='present', moved_at=NULL, updated_at=? WHERE recording_id=? AND path=?",
-      )
-      .run(iso, recordingId, filePath);
+  restoreManifestPresent(row: ManifestRow, iso: string): boolean {
+    return this.db.prepare(
+      `UPDATE recording_video_files SET state='present', moved_at=NULL, updated_at=?
+       WHERE recording_id=? AND path=? AND state=? AND fingerprint=? AND size_bytes=?
+         AND volume_root IS ? AND volume_id IS ? AND moved_at IS ?`,
+    ).run(iso, row.recording_id, row.path, row.state, row.fingerprint, row.size_bytes,
+      row.volume_root, row.volume_id, row.moved_at).changes === 1;
   }
 
   listProtectedRows(): Array<{
@@ -793,11 +772,14 @@ export class StorageCleanupRepo {
   }
 
   updateTrashOp(id: string, status: string, error: string | null, iso: string): void {
-    this.db
-      .prepare(
-        "UPDATE storage_trash_ops SET status=?, error=?, updated_at=? WHERE id=?",
-      )
-      .run(status, error, iso, id);
+    const result = this.db.prepare(
+      "UPDATE storage_trash_ops SET status=?, error=?, updated_at=? WHERE id=? AND status='pending'",
+    ).run(status, error, iso, id);
+    if (result.changes !== 1) throw new Error('移动操作日志已变化');
+  }
+
+  hasPendingOperations(): boolean {
+    return !!this.db.prepare("SELECT 1 FROM storage_trash_ops WHERE status='pending' LIMIT 1").get();
   }
 
   pendingOpsForBatch(batchId: string): PendingTrashOp[] {

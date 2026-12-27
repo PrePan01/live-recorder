@@ -107,9 +107,9 @@ export function registerStorageRoutes(app: FastifyInstance, services: Services):
 
   app.get("/api/v1/settings/storage/batch", () => ({ batch: cleanup.batchView() }));
 
-  app.post<{ Params: { batchId: string } }>(
+  app.post<{ Params: { batchId: string }; Querystring: { revision?: string } }>(
     "/api/v1/settings/storage/batch/:batchId/tick",
-    ({ params }) => cleanup.tick(params.batchId).then((batch) => ({ batch })),
+    ({ params, query }) => cleanup.tick(params.batchId, Number(query.revision)).then((batch) => ({ batch })),
   );
 
   app.post<{ Params: { batchId: string } }>(

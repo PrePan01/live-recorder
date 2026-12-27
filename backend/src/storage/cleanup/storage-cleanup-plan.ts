@@ -526,10 +526,10 @@ export function selectNeededBatchOrder(input: BatchNeededInput): string[] {
 
 export interface FirstNeededBatchInput {
   /** Batch items already sorted by execution priority (oldest endedAt first). */
-  items: BatchItemRow[];
+  items: BatchItemRow[] | Map<string, BatchItemRow>;
   roomIds?: string[];
   /** Optional per-room priority queues maintained incrementally by the executor. */
-  roomQueues?: Map<string, BatchItemRow[]>;
+  roomQueues?: ReadonlyMap<string, BatchItemRow[] | Map<string, BatchItemRow>>;
   globalHeld: number;
   heldByRoom: Map<string, number>;
   heldByRecording: Map<string, number>;
@@ -547,19 +547,19 @@ export function firstNeededBatchId(
   input: FirstNeededBatchInput,
 ): string | null {
   const items = input.items;
-  const roomIds = input.roomIds ?? batchRoomOrder(items);
+  const roomIds = input.roomIds ?? batchRoomOrder([...items.values()]);
   for (const roomId of roomIds) {
     const limit = input.roomLimit(roomId);
     if (limit <= 0) continue;
     if ((input.heldByRoom.get(roomId) ?? 0) <= limit) continue;
     const queue = input.roomQueues?.get(roomId);
     if (queue) {
-      for (const item of queue) {
+      for (const item of queue.values()) {
         if ((input.heldByRecording.get(item.recording_id) ?? 0) <= 0) continue;
         return item.recording_id;
       }
     } else {
-      for (const item of items) {
+      for (const item of items.values()) {
         if (item.room_id !== roomId) continue;
         if ((input.heldByRecording.get(item.recording_id) ?? 0) <= 0) continue;
         return item.recording_id;
@@ -567,7 +567,7 @@ export function firstNeededBatchId(
     }
   }
   if (input.globalLimit > 0 && input.globalHeld > input.globalLimit) {
-    for (const item of items) {
+    for (const item of items.values()) {
       if ((input.heldByRecording.get(item.recording_id) ?? 0) <= 0) continue;
       return item.recording_id;
     }

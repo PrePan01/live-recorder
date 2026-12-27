@@ -61,6 +61,8 @@ interface StorageState {
   ) => Promise<StorageReviewResult>;
 }
 
+let ticking: StorageBatch | null = null;
+let refreshPending = false;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let visibilityBound = false;
 let eventRefreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -144,29 +146,40 @@ export const useStorageStore = create<StorageState>()((set, get) => ({
     }
   },
   refresh: async () => {
-    if (get().refreshing) return get().snapshot;
+    if (get().refreshing) {
+      refreshPending = true;
+      return get().snapshot;
+    }
+    const previous = get().snapshot;
     set({ refreshing: true });
     try {
       const snapshot = await fetchStorageSnapshot();
+      if (previous !== get().snapshot) return get().snapshot;
       set({
         snapshot,
         batch: snapshot.batch,
         error: null,
       });
       return snapshot;
-    } catch (error) {
+    } catch {
       // Do not replace a valid panel with noisy transient fetch errors.
       return get().snapshot;
     } finally {
       set({ refreshing: false });
+      if (refreshPending) {
+        refreshPending = false;
+        void get().refresh();
+      }
     }
   },
   applySnapshot: (snapshot) => set({ snapshot, batch: snapshot.batch, error: null }),
   tick: async () => {
     const batch = get().batch;
-    if (!batch) return;
+    if (!batch || ticking === batch) return;
+    ticking = batch;
     try {
-      const next = await tickTrashBatch(batch.id);
+      const next = await tickTrashBatch(batch.id, batch.revision);
+      if (get().batch !== batch) return;
       if (!next || !["pending", "executing"].includes(next.status)) {
         set({ batch: null });
         void get().refresh();
@@ -174,9 +187,23 @@ export const useStorageStore = create<StorageState>()((set, get) => ({
       }
       // Executing ticks stay lightweight; full occupancy scans happen when the
       // batch finishes or when an SSE storage update arrives.
-      set({ batch: next });
+      if (next.id !== batch.id) return;
+      if ("items" in next) {
+        const snapshot = get().snapshot;
+        set({ batch: next, snapshot: snapshot && { ...snapshot, batch: next } });
+      } else if (next.revision === batch.revision) {
+        const updated = { ...batch, ...next };
+        const snapshot = get().snapshot;
+        set(batch.status !== next.status && snapshot
+          ? { batch: updated, snapshot: { ...snapshot, batch: updated } }
+          : { batch: updated });
+      } else {
+        void get().refresh();
+      }
     } catch {
       /* Next visible tick or SSE refresh reconciles. */
+    } finally {
+      if (ticking === batch) ticking = null;
     }
   },
   pauseCountdown: async () => {

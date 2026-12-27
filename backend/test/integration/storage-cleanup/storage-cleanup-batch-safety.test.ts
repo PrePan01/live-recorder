@@ -156,7 +156,7 @@ describe("D. 回收站移动、身份校验与保护", () => {
     await f.services.storageCleanup.manualCheck();
     expect(f.services.storageCleanup.batchView()).toBeNull();
     expect(f.trash.moved).toHaveLength(1);
-    expect(f.trash.calls).toHaveLength(1);
+    expect(f.trash.calls.map(files => files.map(file => file.path))).toEqual([[rec.file], [derived.file]]);
   });
 
   it("D3 预览后文件大小变化时拒绝移动并记录 not_moved", async () => {

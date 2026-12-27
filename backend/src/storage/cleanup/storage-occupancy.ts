@@ -285,13 +285,6 @@ export class StorageOccupancyService {
   }
 
   private async reconcileRestoredFiles(): Promise<void> {
-    const rows = this.repo.restorableFileRows();
-    if (!rows.length) return;
-    const manifests = new Map(
-      this.repo
-        .allManifests()
-        .map((row) => [row.recording_id + '\0' + row.path, row] as const),
-    );
     const now = this.services.clock.iso();
     // Volume identity (diskutil/mountvol) is expensive and identical for every
     // row on the same volume; resolve each volume root at most once per scan.
@@ -304,10 +297,22 @@ export class StorageOccupancyService {
       }
       return pending;
     };
-    for (const file of rows) {
-      const full = manifests.get(file.recording_id + '\0' + file.path);
-      if (!full) continue;
-      await this.verifyAndRestoreFile(full, now, inspect);
+    for (const state of ['trashed', 'missing'] as const) {
+      let after = 0;
+      while (true) {
+        const rows = this.repo.restorableFileRows(state, after);
+        if (!rows.length) break;
+        after = rows[rows.length - 1]!.cursor;
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < rows.length) {
+            const row = rows[cursor++]!;
+            if (!this.services.recordingFiles.isLocked(row.recording_id))
+              await this.verifyAndRestoreFile(row, now, inspect);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker));
+      }
     }
   }
 
@@ -354,7 +359,8 @@ export class StorageOccupancyService {
 
   /** Apply manifest/trash bookkeeping after a verified file is restored. */
   applyRestoredFile(row: ManifestRow, iso: string): void {
-    this.repo.restoreManifestPresent(row.recording_id, row.path, iso);
+    if (!this.repo.restoreManifestPresent(row, iso))
+      throw new Error('文件清单已变化，保留原状态并等待重新核对');
     const trash = this.repo.recordingTrashRow(row.recording_id);
     if (trash) {
       const moved = parseJsonArray<string>(trash.moved_files);
@@ -385,7 +391,8 @@ export class StorageOccupancyService {
     const check = await this.inspectManifestFile(row, inspect);
     if (check.status === 'missing') return '视频文件不在原位置，无法解除保护';
     if (check.status === 'problem') return check.reason;
-    this.applyRestoredFile(row, iso);
+    if (this.services.recordingFiles.isLocked(row.recording_id)) return '录像正在操作';
+    this.repo.transaction(() => this.applyRestoredFile(row, iso));
     return null;
   }
 
@@ -495,7 +502,7 @@ export class StorageOccupancyService {
       const state = await this.collect();
       // Keep calling the public seam so tests/hooks observe watch creation.
       const after = await this.createWatch(state).catch(() => null);
-      if (!after) continue;
+      if (!after || before.stateDigest !== after.stateDigest || after.stateDigest !== this.repo.stateDigest()) continue;
       const stateDirs = this.watchDirectoriesForState(state);
       if (after.directories.size !== stateDirs.size) continue;
       let consistent = true;
@@ -649,48 +656,7 @@ export class StorageOccupancyService {
     return this.filesIntact(watch);
   }
 
-  /**
-   * Fold a successful move of our own into the baselines. The files we moved
-   * must be gone and every remaining occupancy file must still be the exact
-   * file the snapshot counted; anything else (an external deletion, a
-   * re-created file with the same name, a replaced file) is reported as
-   * inconsistent so the caller re-scans instead of trusting a patched
-   * baseline. Directory baselines are only refreshed for the fast reject and
-   * are never used to decide occupancy.
-   */
-  async applyWatchMoves(
-    watch: OccupancyWatch,
-    movedPaths: string[],
-  ): Promise<boolean> {
-    const byDir = new Map<string, Set<string>>();
-    for (const file of movedPaths) {
-      if (!watch.files.delete(file)) return false;
-      const dir = path.dirname(file);
-      const names = byDir.get(dir) ?? new Set<string>();
-      names.add(path.basename(file));
-      byDir.set(dir, names);
-    }
-    for (const file of movedPaths) {
-      const stillThere = await lstat(file).then(
-        () => true,
-        (error) => (error as NodeJS.ErrnoException).code !== 'ENOENT',
-      );
-      if (stillThere) return false;
-    }
-    for (const [dir, movedNames] of byDir) {
-      const snapshot = watch.directories.get(dir);
-      if (!snapshot || snapshot.signature === 'missing') return false;
-      for (const name of movedNames) snapshot.entries.delete(name);
-      const signature = await this.directorySignature(dir).catch(() => null);
-      if (!signature || signature === 'missing') return false;
-      snapshot.signature = signature;
-    }
-    if (!(await this.filesIntact(watch))) return false;
-    // Our own manifest writes are part of the new baseline; any other writer
-    // is caught by the next freshness check.
-    watch.stateDigest = this.repo.stateDigest();
-    return true;
-  }
+
 }
 
 export type ManifestFileCheck =

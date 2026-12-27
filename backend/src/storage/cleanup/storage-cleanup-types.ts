@@ -40,6 +40,7 @@ export interface BatchView {
   id: string;
   status: string;
   createdAt: string;
+  revision?: number;
   remainingMs: number;
   totalFiles: number;
   totalBytes: number;
@@ -101,6 +102,7 @@ export interface SelectedCandidate {
 export interface BatchRow {
   id: string;
   created_at: string;
+  revision: number;
   remaining_ms: number;
   last_seen_at: number | null;
   status: string;

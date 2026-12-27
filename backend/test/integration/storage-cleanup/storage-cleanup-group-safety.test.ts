@@ -220,7 +220,7 @@ describe("S1 同组文件变化后不得多清理", () => {
   it("移动完成后结果写入失败：暂停自动清理、保留待核对且不自动重试", async () => {
     const f = await fixture();
     await f.services.storageCleanup.setEnabled(true);
-    const { rec } = await group(f, "afterfail");
+    const { rec, copy } = await group(f, "afterfail");
     const saved = await confirmGlobal(f, 2 * MB);
     expect(saved.status).toBe("saved");
     const batch = f.services.storageCleanup.batchView()!;
@@ -254,7 +254,7 @@ describe("S1 同组文件变化后不得多清理", () => {
     for (const op of ops) expect(op.status).toBe("pending");
     // 未确认结果不得自动重试。
     await f.services.storageCleanup.manualCheck();
-    expect(f.trash.calls).toHaveLength(1);
+    expect(f.trash.calls.map(files => files.map(file => file.path))).toEqual([[rec.file], [copy.file]]);
   });
 
   it("操作日志写入失败时不得发起任何移动", async () => {
@@ -716,4 +716,65 @@ describe("S5 HTTP 入口与原生助手契约", () => {
     expect(await readFile(rec.file)).toHaveLength(2 * MB);
     expect(await readFile(copy.file)).toHaveLength(2 * MB);
   });
+});
+
+it.each(["pause", "pause-resume"])("文件组内 %s 后不能继续移动，剩余文件进入待核对", async action => {
+  const f = await fixture();
+  const c = f.services.storageCleanup;
+  const { rec, copy } = await group(f);
+  const extra = await f.addDerivedFile(rec.id, "another.mp4", 1);
+  const later = await f.makeRecording("other.flv", 2, "2026-08-26T00:00:00.000Z", "2026-08-26T01:00:00.000Z");
+  await c.setEnabled(true);
+  await confirmGlobal(f, MB);
+  const batch = c.batchView()!;
+  expect(batch.items[0]?.recordingId).toBe(rec.id);
+  const move = f.trash.move.bind(f.trash);
+  vi.spyOn(f.trash, "move").mockImplementationOnce(async files => {
+    const results = await move(files);
+    await c.pause();
+    if (action === "pause-resume") await c.resume();
+    return results;
+  });
+  await c.executeBatchNow(batch.id);
+  await waitFor(() => !c.busy);
+  expect(f.trash.moved.map(file => file.path)).toEqual([rec.file]);
+  for (const path of [copy.file, extra.file, later.file]) {
+    expect((await readFile(path)).length).toBeGreaterThan(0);
+  }
+  const ops = f.services.db.prepare("SELECT path, status FROM storage_trash_ops").all();
+  expect(ops).toHaveLength(3);
+  expect(ops).toEqual(expect.arrayContaining([
+    { path: rec.file, status: "moved" },
+    { path: copy.file, status: "not_attempted" },
+    { path: extra.file, status: "not_attempted" },
+  ]));
+  const snapshot = await c.snapshot();
+  expect(snapshot.paused).toBe(true);
+  expect(snapshot.pendingReview.map(item => item.recordingId)).toContain(rec.id);
+  expect(f.services.recordings.get(rec.id)?.trash?.status).toBe("partial");
+});
+
+it.each(["before", "between"])("逐文件授权时检查正在写入的派生路径 %s", async phase => {
+  const f = await fixture();
+  const c = f.services.storageCleanup;
+  const { rec, copy } = await group(f);
+  await c.setEnabled(true);
+  await confirmGlobal(f, MB);
+  const batch = c.batchView()!;
+  const owner = f.services.recordingFiles;
+  const active = owner.isActive.bind(owner);
+  let writing = phase === "before";
+  vi.spyOn(owner, "isActive").mockImplementation((id, file) =>
+    (writing && file === copy.file) || active(id, file));
+  const move = f.trash.move.bind(f.trash);
+  vi.spyOn(f.trash, "move").mockImplementationOnce(async files => {
+    const result = await move(files);
+    writing = true;
+    return result;
+  });
+  await c.executeBatchNow(batch.id);
+  await waitFor(() => !c.busy);
+  expect(f.trash.moved.map(file => file.path)).toEqual(phase === "before" ? [] : [rec.file]);
+  await appendFile(copy.file, "still recording");
+  expect(await readFile(copy.file)).toHaveLength(2 * MB + "still recording".length);
 });

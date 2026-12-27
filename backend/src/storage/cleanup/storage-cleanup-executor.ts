@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Services } from '../../core/services.js';
 import type { Recording } from '../../types/index.js';
 import { AppError } from '../../types/error.js';
-import type { NativeTrash, TrashMoveResult } from '../native-trash.js';
+import { moveAuthorized, type NativeTrash } from '../native-trash.js';
 import {
   manifestStructureProblem,
   pendingFilesProblem,
@@ -11,13 +11,13 @@ import {
   recordingSafetyReason,
   verifyExecutionFiles,
 } from '../recording-file-guard.js';
+import { StorageQuotaProof } from './storage-quota-proof.js';
+import { commitTrashMove, UNCERTAIN_REASON } from './storage-move-result.js';
 import { batchTrustProblem } from './storage-cleanup-batch.js';
 import {
   batchRoomOrder,
   firstNeededBatchId,
   sortBatchPriority,
-  type PlanOverrides,
-  type PlanResult,
 } from './storage-cleanup-plan.js';
 import type { StorageCleanupRepo } from './storage-cleanup.repo.js';
 import type {
@@ -29,7 +29,7 @@ import {
   parseJsonArray,
   type BatchItemRow,
   type BatchPreviewFile,
-  type BatchView,
+  type ManifestRow,
   type ResultInput,
 } from './storage-cleanup-types.js';
 
@@ -43,13 +43,10 @@ export interface ExecutorHost {
   /** Persist a pause so an uncertain outcome survives restarts and triggers. */
   setPaused(paused: boolean, reason: string | null): void;
   emitUpdated(batchId?: string | null): void;
-  isStopped(batchId: string): boolean;
+  stopReason(batchId: string): string | null;
   isDisposed(): boolean;
-  clearStopped(batchId: string): void;
   epoch(): number;
   isResetting(): boolean;
-  planSelection(overrides?: PlanOverrides, state?: OccupancyState): Promise<PlanResult>;
-  createBatchFromPlan(plan: PlanResult): Promise<BatchView | null>;
   replanAfterBatch(): Promise<void>;
   batchItems(batchId: string): BatchItemRow[];
   recordItemNotMoved(batchId: string, item: BatchItemRow, reason: string): void;
@@ -66,10 +63,8 @@ interface ItemOutcome {
   refresh?: boolean;
   /** The outcome cannot be trusted; auto-cleanup must stay paused until reviewed. */
   pause?: boolean;
+  committedRevision?: string;
 }
-
-const UNCERTAIN_REASON =
-  '回收站移动结果不确定，已停止本轮清理并暂停自动清理，录像进入待核对';
 
 const UNSTABLE_REASON =
   '文件状态持续变化，无法获得一致的占用核对结果，已停止本轮清理，录像均已保留';
@@ -123,17 +118,12 @@ export class StorageCleanupExecutor {
       return;
     }
     const endedAt = new Map<string, string | null>();
-    for (const item of items) {
-      endedAt.set(
-        item.recording_id,
-        this.services.recordings.get(item.recording_id)?.endedAt ?? null,
-      );
-    }
     let fatalReason: string | null = null;
     let dirty = false;
     let unsubscribe: (() => void) | undefined;
     let liveState: OccupancyState | undefined;
-    let watch: OccupancyWatch | null = null;
+    let revision = '';
+    let proof: StorageQuotaProof;
     let globalHeld = 0;
     let heldByRoom = new Map<string, number>();
     let heldByRecording = new Map<string, number>();
@@ -149,7 +139,6 @@ export class StorageCleanupExecutor {
           if (!result) {
             // Without a directory-consistent snapshot no quota decision is
             // trustworthy; the caller stops this round instead of moving files.
-            watch = null;
             return false;
           }
           const next = result.state;
@@ -159,11 +148,13 @@ export class StorageCleanupExecutor {
           globalHeld = next.occupancy.heldBytes;
           heldByRoom = new Map(next.heldByRoom);
           heldByRecording = new Map(next.roomHeld);
-          watch = result.watch;
+          revision = result.watch.stateDigest;
+          proof = new StorageQuotaProof(next);
           return true;
         };
         const applyMoved = (result: ItemOutcome, item: BatchItemRow) => {
           if (!liveState) return;
+          proof.remove(result.movedPaths);
           const bytes = Math.max(0, result.movedBytes);
           const roomId =
             liveState.recordings.get(item.recording_id)?.recording.roomId ??
@@ -219,6 +210,8 @@ export class StorageCleanupExecutor {
             if (!before || recordingStateChanged(before, event.data)) dirty = true;
             return;
           }
+          if (event.type === 'pipeline:updated' && ['running', 'queued'].includes(event.data.run?.status)) return;
+          if (event.type === 'export:updated' && ['running', 'queued'].includes(event.data.status)) return;
           if (event.type === 'upload:updated') {
             // Progress updates happen repeatedly while a transfer is running;
             // only terminal upload transitions can change local files.
@@ -246,37 +239,25 @@ export class StorageCleanupExecutor {
         if (!(await refreshLive())) {
           stopUnstable(items);
         } else {
-          const remaining = [...items];
+          const remaining = new Map(items.map(item => [item.recording_id, item]));
           const roomIds = batchRoomOrder(items);
-          let sortedRemaining: BatchItemRow[] = [];
-          let roomQueues = new Map<string, BatchItemRow[]>();
+          const sorted = new Map<string, BatchItemRow>();
+          const queues = new Map<string, Map<string, BatchItemRow>>();
           const rebuildPriority = () => {
-            sortedRemaining = sortBatchPriority(remaining, (recordingId) =>
-              endedAt.get(recordingId),
-            );
-            roomQueues = new Map();
-            for (const entry of sortedRemaining) {
-              const queue = roomQueues.get(entry.room_id);
-              if (queue) queue.push(entry);
-              else roomQueues.set(entry.room_id, [entry]);
+            sorted.clear();
+            queues.clear();
+            for (const item of sortBatchPriority([...remaining.values()], id => endedAt.get(id))) {
+              sorted.set(item.recording_id, item);
+              let queue = queues.get(item.room_id);
+              if (!queue) queues.set(item.room_id, queue = new Map());
+              queue.set(item.recording_id, item);
             }
           };
-          const removeFromPriority = (recordingId: string) => {
-            const sortedIndex = sortedRemaining.findIndex(
-              (entry) => entry.recording_id === recordingId,
-            );
-            if (sortedIndex < 0) return;
-            const [removed] = sortedRemaining.splice(sortedIndex, 1);
-            if (!removed) return;
-            const queue = roomQueues.get(removed.room_id);
-            const queueIndex = queue?.findIndex(
-              (entry) => entry.recording_id === recordingId,
-            );
-            if (queue && queueIndex !== undefined && queueIndex >= 0)
-              queue.splice(queueIndex, 1);
-          };
           rebuildPriority();
-          while (remaining.length > 0) {
+          const globalLimit = this.repo.limit('global');
+          const limits = new Map(roomIds.map(id => [id, this.repo.limit('room:' + id)]));
+          const roomLimit = (id: string) => limits.get(id) ?? 0;
+          while (remaining.size > 0) {
             if (stale()) {
               fatalReason = '应用正在重置，本轮清理已停止';
               break;
@@ -285,8 +266,9 @@ export class StorageCleanupExecutor {
               fatalReason = '自动清理已停止，本轮清理已停止';
               break;
             }
-            if (this.host.isStopped(batchId)) {
-              fatalReason = '自动清理已关闭，本轮清理已停止';
+            const stop = this.host.stopReason(batchId);
+            if (stop) {
+              fatalReason = stop + '，本轮清理已停止';
               break;
             }
             const policy = this.host.pauseState();
@@ -298,120 +280,41 @@ export class StorageCleanupExecutor {
               fatalReason = '自动清理已暂停，本轮清理已停止';
               break;
             }
-            // Re-check external file changes (including other directories) and
-            // business events before every quota decision. Only parallel stat
-            // calls are performed while directory signatures stay unchanged.
-            if (
-              dirty ||
-              !watch ||
-              !(await this.host.occupancy.watchFresh(watch))
-            ) {
+            if (dirty || revision !== this.repo.stateDigest()) {
               if (!(await refreshLive())) {
-                stopUnstable(remaining);
+                stopUnstable([...remaining.values()]);
                 break;
               }
               rebuildPriority();
             }
-            // Recompute the quota from live occupancy on every step, reusing
-            // the cached priority order instead of re-sorting remaining items.
             const nextId = firstNeededBatchId({
-              items: sortedRemaining,
-              roomIds,
-              roomQueues,
-              globalHeld,
-              heldByRoom,
-              heldByRecording,
-              globalLimit: this.repo.limit('global'),
-              roomLimit: (roomId) => this.repo.limit('room:' + roomId),
+              items: sorted, roomIds, roomQueues: queues, globalHeld, heldByRoom,
+              heldByRecording, globalLimit, roomLimit,
             });
             if (nextId === null) {
-              const rest = remaining.splice(0);
-              sortedRemaining = [];
-              roomQueues = new Map();
-              let recheck = false;
-              for (let index = 0; index < rest.length; index += 1) {
-                const item = rest[index]!;
-                if (stale()) {
-                  fatalReason = '应用正在重置，本轮清理已停止';
-                  break;
-                }
-                if (this.host.isStopped(batchId)) {
-                  fatalReason = '自动清理已关闭，本轮清理已停止';
-                  break;
-                }
-                const previewFiles = parseJsonArray<BatchPreviewFile>(item.files);
+              const over = stillOverLimits();
+              for (const item of remaining.values()) {
                 const evaluated = liveState?.recordings.get(item.recording_id);
-                const missing = previewFiles.filter(
-                  (file) => !evaluated?.files.has(file.path),
-                );
-                if (missing.length) {
-                  const doneIso = this.host.iso();
-                  for (const file of missing)
-                    this.repo.markManifestMissing(
-                      item.recording_id,
-                      file.path,
-                      doneIso,
-                    );
-                  if (!(await refreshLive())) {
-                    stopUnstable([item, ...rest.slice(index + 1)]);
-                    break;
-                  }
-                }
-                if (!stale())
-                  this.host.recordItemNotMoved(
-                    batchId,
-                    item,
-                    missing.length
-                      ? '视频文件已不在原位置，已记录为缺失'
-                      : stillOverLimits()
-                        ? '存在更早的录像优先满足清理需求，已保留'
-                        : '占用已恢复至上限以内，已保留',
-                  );
-                if (missing.length) {
-                  const tail = rest.slice(index + 1);
-                  if (tail.length > 0) {
-                    const tailSorted = sortBatchPriority(tail, (recordingId) =>
-                      endedAt.get(recordingId),
-                    );
-                    const tailQueues = new Map<string, BatchItemRow[]>();
-                    for (const entry of tailSorted) {
-                      const queue = tailQueues.get(entry.room_id);
-                      if (queue) queue.push(entry);
-                      else tailQueues.set(entry.room_id, [entry]);
-                    }
-                    const tailNeeded = firstNeededBatchId({
-                      items: tailSorted,
-                      roomIds,
-                      roomQueues: tailQueues,
-                      globalHeld,
-                      heldByRoom,
-                      heldByRecording,
-                      globalLimit: this.repo.limit('global'),
-                      roomLimit: (roomId) => this.repo.limit('room:' + roomId),
-                    });
-                    if (tailNeeded !== null) {
-                      // The consistency refresh changed occupancy enough that
-                      // later previewed items are needed again.
-                      remaining.push(...tail);
-                      sortedRemaining = tailSorted;
-                      roomQueues = tailQueues;
-                      recheck = true;
-                      break;
-                    }
-                  }
-                }
+                const missing = parseJsonArray<BatchPreviewFile>(item.files)
+                  .filter(file => evaluated?.manifest.some(row => row.path === file.path &&
+                    row.state === 'present') && !evaluated.files.has(file.path));
+                for (const file of missing)
+                  this.repo.markManifestMissing(item.recording_id, file.path, this.host.iso());
+                this.host.recordItemNotMoved(batchId, item, missing.length
+                  ? '视频文件已不在原位置，已记录为缺失'
+                  : over ? '存在更早的录像优先满足清理需求，已保留' : '占用已恢复至上限以内，已保留');
               }
-              if (!recheck) break;
-              continue;
+              break;
             }
-            const nextIndex = remaining.findIndex(
-              (entry) => entry.recording_id === nextId,
-            );
-            const item = nextIndex >= 0 ? remaining[nextIndex]! : undefined;
-            if (!item) break;
-            remaining.splice(nextIndex, 1);
-            removeFromPriority(nextId);
-            const result = await this.executeItem(batchId, item, stale);
+            const item = remaining.get(nextId)!;
+            remaining.delete(nextId);
+            sorted.delete(nextId);
+            queues.get(item.room_id)?.delete(nextId);
+            const limit = roomLimit(item.room_id);
+            const local = limit > 0 && (heldByRoom.get(item.room_id) ?? 0) > limit;
+            const result = await this.executeItem(batchId, item, stale, row!.revision,
+              group => proof.select(group, local ? item.room_id : null, local ? limit : globalLimit, revision),
+              () => dirty || this.repo.stateDigest() !== revision);
             if (result.fatal) {
               fatalReason = result.reason ?? '自动清理已停止';
               if (result.pause && !stale()) {
@@ -421,35 +324,16 @@ export class StorageCleanupExecutor {
               }
               break;
             }
-            if (result.refresh || result.failed) {
+            if (result.refresh || result.failed || dirty) {
               if (!(await refreshLive())) {
-                stopUnstable(remaining);
+                stopUnstable([...remaining.values()]);
                 break;
               }
               rebuildPriority();
             } else if (result.movedPaths.length > 0) {
-              if (watch) {
-                const watchOk = await this.host.occupancy.applyWatchMoves(
-                  watch,
-                  result.movedPaths,
-                );
-                if (watchOk) applyMoved(result, item);
-                else {
-                  watch = null;
-                  if (!(await refreshLive())) {
-                    stopUnstable(remaining);
-                    break;
-                  }
-                  rebuildPriority();
-                }
-              } else if (!(await refreshLive())) {
-                stopUnstable(remaining);
-                break;
-              } else rebuildPriority();
+              applyMoved(result, item);
+              revision = result.committedRevision!;
             }
-            // Any abnormal outcome already returned fatal and stopped the
-            // round above, so no failure counter can let a later recording be
-            // moved after something went wrong.
           }
         }
       }
@@ -457,7 +341,6 @@ export class StorageCleanupExecutor {
       fatalReason = error instanceof Error ? error.message : '自动清理执行异常';
     } finally {
       unsubscribe?.();
-      this.host.clearStopped(batchId);
       if (!stale()) {
         this.repo.setBatchStatus(batchId, 'executing', 'completed', fatalReason, this.host.iso());
         const state = this.host.pauseState();
@@ -482,22 +365,21 @@ export class StorageCleanupExecutor {
   private finalGate(
     batchId: string,
     recordingId: string,
+    batchRevision: number,
     isStale: () => boolean,
+    target?: ManifestRow,
   ): string | null {
     if (isStale()) return '应用正在重置，本轮清理已停止';
     if (this.host.isDisposed()) return '自动清理已停止，本轮清理已停止';
-    if (this.host.isStopped(batchId)) return '自动清理已关闭，本轮清理已停止';
+    const stop = this.host.stopReason(batchId);
+    if (stop) return stop + '，本轮清理已停止';
     const policy = this.host.pauseState();
     if (!policy.enabled) return '自动清理已关闭，本轮清理已停止';
     if (policy.paused) return '自动清理已暂停，本轮清理已停止';
     const row = this.repo.getBatch(batchId);
     if (!row || row.status !== 'executing') return '批次已不再执行，本轮清理已停止';
-    const trust = batchTrustProblem(
-      this.repo.policyVersion(),
-      row,
-      this.host.batchItems(batchId),
-    );
-    if (trust) return trust;
+    if (row.revision !== batchRevision || row.policy_version !== this.repo.policyVersion())
+      return '批次或策略已变化，本轮清理已停止';
     // A recording, upload, transcode, clip, export or archive task can start
     // after the verification above; the files must not be taken from it.
     const fresh = this.services.recordings.get(recordingId);
@@ -505,16 +387,25 @@ export class StorageCleanupExecutor {
     const safety = this.repo.loadSafetyForRecording(recordingId);
     const blocked = recordingSafetyReason(fresh, safety);
     if (blocked) return `${blocked}，已保留`;
-    const manifest = this.services.recordingFiles.manifestEntries(recordingId);
-    const structure = manifestStructureProblem(this.services, fresh, manifest);
-    if (structure) return structure;
-    return null;
+    // Preflight the whole group. For subsequent permits the revision check
+    // covers manifest changes, but live file ownership can change independently.
+    const owner = this.services.recordingFiles;
+    const manifest = target ? [target] : owner.manifestEntries(recordingId);
+    for (const file of manifest) {
+      if (file.state !== 'present' || file.path === fresh.filePath) continue;
+      if (owner.isActive(recordingId, file.path) || owner.occupied(recordingId, file.path, false))
+        return '文件正在被录制或其他录像使用，已保留';
+    }
+    return manifestStructureProblem(this.services, fresh, manifest);
   }
 
   private async executeItem(
     batchId: string,
     item: BatchItemRow,
     isStale: () => boolean,
+    batchRevision: number,
+    selectProof: (group: ManifestRow[]) => OccupancyWatch | null,
+    invalidated: () => boolean,
   ): Promise<ItemOutcome> {
     const recording = this.services.recordings.get(item.recording_id);
     const previewFiles = parseJsonArray<BatchPreviewFile>(item.files);
@@ -553,6 +444,7 @@ export class StorageCleanupExecutor {
       };
     };
     if (!recording) return notMoved('录像记录已不存在，已跳过');
+    let submitted = false;
     try {
       return await this.services.recordingFiles.exclusive(
         recording,
@@ -591,6 +483,9 @@ export class StorageCleanupExecutor {
               return notMoved('文件由其他录像占用，已保留');
             return notMoved(structure);
           }
+          const native = this.host.native();
+          const dispatch = native.prepareMove ? await native.prepareMove() : native.move.bind(native);
+          if (isStale() || this.host.isDisposed()) return notMoved('本轮清理已停止', true);
           const pending = await pendingFilesProblem(this.services, current, [
             current.filePath,
             ...presentManifest(manifest).map((file) => file.path),
@@ -645,188 +540,55 @@ export class StorageCleanupExecutor {
           // above ran before the operation log was written, so the policy, the
           // batch, the application and every task that could be using these
           // files are re-checked here.
-          const stopReason = this.finalGate(batchId, current.id, isStale);
-          if (stopReason) {
+          const group = movable.map(entry => entry.file);
+          const proof = selectProof(group);
+          const fresh = proof && await this.host.occupancy.watchFresh(proof);
+          // No await between the last policy/ownership check and spawn.
+          const stopReason = this.finalGate(batchId, current.id, batchRevision, isStale) ??
+            (!fresh || invalidated() ? '占用已恢复至上限以内或无法确认仍超限，已保留' : null);
+          if (stopReason || !proof) {
+            const reason = stopReason ?? UNSTABLE_REASON;
             const abortedIso = this.host.iso();
             this.repo.transaction(() => {
               for (const opId of opIds.values())
-                this.repo.updateTrashOp(opId, 'not_attempted', stopReason, abortedIso);
+                this.repo.updateTrashOp(opId, 'not_attempted', reason, abortedIso);
             });
-            return notMoved(stopReason, true);
+            return notMoved(reason, true);
           }
-          const results = await this.host.native().move(
-            movable.map((entry) => entry.request),
+          submitted = true;
+          let denied: string | null = null;
+          const results = await moveAuthorized(
+            dispatch,
+            movable.map(entry => entry.request),
+            [...proof.files].filter(([file]) => !opIds.has(file))
+              .map(([path, file]) => ({ path, fingerprint: file.fingerprint })),
+            (index) => {
+              denied = this.finalGate(batchId, current.id, batchRevision, isStale,
+                index === 0 ? undefined : group[index]) ??
+                (invalidated() ? UNSTABLE_REASON : null);
+              return !denied;
+            },
           );
           // A reset that started while the native move was in flight clears
           // the database; stale continuations must not write results back.
           if (isStale()) return notMoved('应用正在重置，本轮清理已停止', true);
-          const byPath = new Map(results.map((result) => [result.path, result]));
-          const movedPaths: string[] = [];
-          let movedBytes = 0;
-          let failedCount = 0;
-          let missingCount = 0;
-          let uncertainCount = 0;
-          let notAttemptedCount = 0;
-          let notAttemptedReason: string | undefined;
-          let unsupportedReason: string | undefined;
-          let uncertainReason: string | undefined;
-          const doneIso = this.host.iso();
-          // Manifest state, the per-file operation log and the recording result
-          // must never disagree after a crash.
-          try {
-            this.repo.transaction(() => {
-              for (const { file } of movable) {
-                const result: TrashMoveResult = byPath.get(file.path) ?? {
-                  path: file.path,
-                  status: 'unconfirmed',
-                  reason: '回收站结果缺失',
-                };
-                const opId = opIds.get(file.path)!;
-                if (result.status === 'moved') {
-                  this.repo.markManifestTrashed(current.id, file.path, doneIso);
-                  this.repo.updateTrashOp(opId, 'moved', null, doneIso);
-                  movedPaths.push(file.path);
-                  movedBytes += file.size_bytes;
-                  continue;
-                }
-                if (result.status === 'not_attempted') {
-                  // The helper deliberately never touched this file. It stays
-                  // exactly as it was and must never be recorded as moved,
-                  // missing or failed.
-                  notAttemptedCount += 1;
-                  notAttemptedReason = result.reason ?? '未执行';
-                  this.repo.updateTrashOp(
-                    opId,
-                    'not_attempted',
-                    notAttemptedReason,
-                    doneIso,
-                  );
-                  continue;
-                }
-                failedCount += 1;
-                const status =
-                  result.status === 'missing'
-                    ? 'missing'
-                    : result.status === 'failed' || result.status === 'unsupported'
-                      ? result.status
-                      : 'unconfirmed';
-                if (result.status === 'missing') {
-                  this.repo.markManifestMissing(current.id, file.path, doneIso);
-                  missingCount += 1;
-                }
-                this.repo.updateTrashOp(opId, status, result.reason ?? null, doneIso);
-                if (
-                  result.status === 'unsupported' ||
-                  (result.status === 'failed' &&
-                    /permission|denied|权限|access|volume|disk|not supported/i.test(
-                      result.reason ?? '',
-                    ))
-                ) {
-                  unsupportedReason = result.reason ?? '当前磁盘不支持系统回收站';
-                } else if (result.status !== 'failed') {
-                  // unconfirmed / missing / anything unknown: the file may or
-                  // may not have been moved, so this recording must not be
-                  // retried and no other file may be moved in this batch.
-                  uncertainCount += 1;
-                  uncertainReason = result.reason ?? '回收站结果不确定';
-                }
-              }
-            });
-          } catch {
-            // Files may already be gone while their outcome cannot be written.
-            // The pending operation log stays the only record, nothing is
-            // retried and automatic cleanup stays paused until reviewed.
-            if (!isStale())
-              this.host.setPaused(true, '移动结果写入失败，已暂停自动清理等待核对');
-            return {
-              fatal: true,
-              failed: false,
-              movedBytes: 0,
-              movedPaths: [],
-              reason: '移动结果写入数据库失败，已暂停自动清理等待核对',
-              pause: true,
-            };
-          }
-          if (movedPaths.length > 0) {
-            const complete = movedPaths.length === totalFiles;
-            const status = complete ? 'complete' : 'partial';
-            this.repo.transaction(() => {
-              this.repo.insertRecordingTrash(
-                current.id,
-                status,
-                item.hit_scope,
-                movedPaths,
-                doneIso,
-              );
-              this.host.recordResult({
-                batchId,
-                recordingId: current.id,
-                roomId: current.roomId,
-                recordingTitle: current.streamTitle || item.title || null,
-                roomName: item.room_name || current.roomName || null,
-                fileNames: movedPaths.map((filePath) => path.basename(filePath)),
-                status: complete ? 'trashed' : 'partial',
-                movedFiles: movedPaths.length,
-                totalFiles,
-                movedBytes,
-                reason: complete
-                  ? '视频已移入系统回收站，磁盘空间需清空回收站后释放'
-                  : failedCount > 0
-                    ? '部分视频已移入系统回收站，其余文件保留在原位置'
-                    : '视频已移入系统回收站，磁盘空间需清空回收站后释放',
-              });
-            });
+          const refresh = invalidated();
+          const outcome = commitTrashMove(this.host, item, current, group, opIds, results);
+          if (outcome.movedPaths.length) {
             const updated = this.services.recordings.get(current.id);
-            if (updated)
-              this.services.events.emit({ type: 'recording:updated', data: updated });
-            // A partially moved group is never continued: the remaining files
-            // of this recording and every later recording stay untouched.
-            return {
-              fatal: !complete || uncertainCount > 0 || Boolean(unsupportedReason),
-              failed: failedCount > 0,
-              movedBytes,
-              movedPaths,
-              ...(missingCount > 0 ? { refresh: true } : {}),
-              ...(uncertainCount > 0
-                ? { pause: true, reason: UNCERTAIN_REASON + '：' + (uncertainReason ?? '') }
-                : unsupportedReason
-                  ? { pause: true, reason: unsupportedReason }
-                  : !complete
-                    ? {
-                        pause: true,
-                        reason:
-                          '录像仅部分移入回收站，已停止本轮清理并暂停自动清理，剩余文件保留等待核对',
-                      }
-                    : {}),
-            };
+            if (updated) this.services.events.emit({ type: 'recording:updated', data: updated });
           }
-          return notMoved(
-            uncertainCount > 0
-              ? UNCERTAIN_REASON + '：' + (uncertainReason ?? '')
-              : unsupportedReason ??
-                notAttemptedReason ??
-                movable
-                  .map(({ file }) => byPath.get(file.path)?.reason)
-                  .find(Boolean) ??
-                '未能移入系统回收站，文件已保留',
-            // Any abnormal outcome stops the batch: no later recording may be
-            // moved after a failure, a missing file, an uncertain result, an
-            // offline device or a file the helper refused to touch.
-            uncertainCount > 0 ||
-              Boolean(unsupportedReason) ||
-              missingCount > 0 ||
-              notAttemptedCount > 0 ||
-              failedCount > 0,
-            true,
-            missingCount > 0,
-            uncertainCount > 0 || Boolean(unsupportedReason),
-          );
+          return { ...outcome, refresh, reason: denied ?? outcome.reason };
         },
       );
     } catch (error) {
+      if (submitted) {
+        // The precommitted journal survives even if the entire result transaction rolled back.
+        return { fatal: true, pause: true, reason: UNCERTAIN_REASON, failed: true, movedBytes: 0, movedPaths: [] };
+      }
       const reason =
         error instanceof AppError ? error.message : '录像正在操作或无法核对，已跳过';
-      return notMoved(reason);
+      return notMoved(reason, !(error instanceof AppError));
     }
   }
 }

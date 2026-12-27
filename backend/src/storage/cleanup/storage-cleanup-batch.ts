@@ -147,6 +147,7 @@ export class StorageBatchController {
       id: row.id,
       status: row.status,
       createdAt: row.created_at,
+      revision: row.revision,
       remainingMs: Math.max(0, row.remaining_ms),
       totalFiles: items.reduce((sum, item) => sum + item.files.length, 0),
       totalBytes: items.reduce((sum, item) => sum + item.sizeBytes, 0),
@@ -257,13 +258,18 @@ export class StorageBatchController {
     }
   }
 
-  tick(batchId: string): BatchView | null {
+  tick(batchId: string, revision?: number) {
+    const view = (row: BatchRow) => row.revision === revision
+      ? { id: row.id, status: row.status, remainingMs: row.remaining_ms, revision }
+      : this.toBatchView(row);
     if (this.services.resetting || this.host.isResetting() || this.host.isDisposed()) return null;
     const row = this.repo.getBatch(batchId);
     if (!row) return null;
-    if (row.status === 'executing') return this.toBatchView(row);
+    if (row.status === 'executing') return view(row);
     if (row.status !== 'pending') return null;
-    if (this.policyStale(row)) return this.expireStale(row);
+    if (row.policy_version !== this.repo.policyVersion() ||
+        (revision !== row.revision && this.policyStale(row))) return this.expireStale(row);
+    if (this.host.pauseState().paused) return null;
     if (!this.host.pauseState().enabled) {
       this.repo.setBatchStatus(batchId, 'pending', 'cancelled', '自动清理已关闭', this.iso);
       this.host.emitUpdated(batchId);
@@ -281,6 +287,8 @@ export class StorageBatchController {
     }
     this.repo.updateBatchCountdown(batchId, remaining, now, this.iso);
     if (remaining <= 0) {
+      // A compact heartbeat is never authorization to execute an unverified batch.
+      if (this.policyStale(row)) return this.expireStale(row);
       const items = this.batchItems(batchId);
       if (!items.length) {
         this.repo.setBatchStatus(
@@ -297,7 +305,7 @@ export class StorageBatchController {
     const updated = this.repo.getBatch(batchId)!;
     if (updated.status !== 'pending' || remaining <= 0) this.host.emitUpdated(batchId);
     return updated.status === 'pending' || updated.status === 'executing'
-      ? this.toBatchView(updated)
+      ? view(updated)
       : null;
   }
 
@@ -319,6 +327,7 @@ export class StorageBatchController {
     const row = this.repo.getBatch(batchId);
     if (!row) throw new AppError('RESOURCE_NOT_FOUND', '待处理批次不存在');
     if (row.status === 'executing') return this.toBatchView(row);
+    if (this.host.pauseState().paused) return null;
     if (!this.host.pauseState().enabled) {
       this.cancelPendingBatches(undefined, '自动清理已关闭');
       this.host.emitUpdated(batchId);

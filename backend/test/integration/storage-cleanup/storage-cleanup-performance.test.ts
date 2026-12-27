@@ -169,11 +169,17 @@ describe("G4 性能与规模基准", () => {
           planCompletedAt = performance.now();
         }
       };
+      // A pending preview must not be rebuilt on every terminal event.
+      const sample = f.services.recordings.get("bulk-rec-00000")!;
+      for (let i = 0; i < 100; i++)
+        f.services.events.emit({ type: "upload:updated", data: { recordingId: sample.id, status: "ok" } as never });
+      await new Promise(resolve => setTimeout(resolve, 700));
+      expect(planCalls).toBe(0);
+      f.services.db.prepare("UPDATE storage_trash_batches SET status='cancelled' WHERE status='pending'").run();
       const heapBefore = process.memoryUsage().heapUsed;
       const eventStarted = performance.now();
-      const sample = f.services.recordings.get("bulk-rec-00000")!;
       for (let i = 0; i < 100; i += 1) {
-        f.services.events.emit({ type: "upload:updated", data: { recordingId: sample.id } as never });
+        f.services.events.emit({ type: "upload:updated", data: { recordingId: sample.id, status: "ok" } as never });
       }
       const eventEmitMs = performance.now() - eventStarted;
       await new Promise((resolve) => setTimeout(resolve, 650));

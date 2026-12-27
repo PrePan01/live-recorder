@@ -35,6 +35,7 @@ export interface StorageBatch {
   id: string;
   status: string;
   createdAt: string;
+  revision?: number;
   remainingMs: number;
   totalFiles: number;
   totalBytes: number;
@@ -238,13 +239,16 @@ export async function fetchTrashBatch(): Promise<StorageBatch | null> {
   return data.batch;
 }
 
+type BatchTick = StorageBatch | Pick<StorageBatch, "id" | "revision" | "status" | "remainingMs">;
+
 export async function tickTrashBatch(
   batchId: string,
-): Promise<StorageBatch | null> {
-  const { data } = await http.post<{ batch: StorageBatch | null }>(
+  revision?: number,
+): Promise<BatchTick | null> {
+  const { data } = await http.post<{ batch: BatchTick | null }>(
     `${route}/batch/${encodeURIComponent(batchId)}/tick`,
     undefined,
-    { timeout: 30_000 },
+    { timeout: 30_000, params: { revision } },
   );
   return data.batch;
 }

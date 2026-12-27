@@ -1257,6 +1257,41 @@ ALTER TABLE rooms ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0;
       );
     `);
   } },
+  { version: 71, up: db => {
+    ensureColumn(db, 'storage_trash_batches', 'revision', 'revision INTEGER NOT NULL DEFAULT 0');
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_storage_batch_state ON storage_trash_batches(status, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_storage_batch_order ON storage_trash_batch_items(batch_id, position);
+      CREATE INDEX IF NOT EXISTS idx_storage_op_batch ON storage_trash_ops(batch_id, status);
+      CREATE INDEX IF NOT EXISTS idx_storage_op_recording ON storage_trash_ops(recording_id, status);
+      CREATE INDEX IF NOT EXISTS idx_storage_op_status ON storage_trash_ops(status, recording_id);
+      CREATE INDEX IF NOT EXISTS idx_video_restore ON recording_video_files(state);
+      CREATE INDEX IF NOT EXISTS idx_storage_recording_owner ON recordings(file_path COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_storage_wall_owner ON wall_recordings(filePath COLLATE NOCASE);
+      CREATE TABLE IF NOT EXISTS storage_batch_archive (
+        id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, archived_at TEXT NOT NULL, payload BLOB NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_storage_archive_batch ON storage_batch_archive(batch_id);
+      CREATE INDEX IF NOT EXISTS idx_storage_results_batch ON storage_cleanup_results(batch_id);
+      CREATE TABLE IF NOT EXISTS storage_occupancy_revision (
+        id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL
+      );
+    `);
+    for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+      const ref = op === 'DELETE' ? 'OLD' : 'NEW';
+      db.exec(`CREATE TRIGGER IF NOT EXISTS storage_items_${op} AFTER ${op} ON storage_trash_batch_items
+        BEGIN UPDATE storage_trash_batches SET revision=revision+1
+        WHERE id=${ref}.batch_id${op === 'UPDATE' ? ' OR id=OLD.batch_id' : ''}; END;`);
+      for (const table of ['recording_video_files', 'recording_trash', 'recordings']) {
+        const columns = table === 'recordings' && op === 'UPDATE'
+          ? ' OF file_path, room_id, state, ended_at, file_size_bytes' : '';
+        db.exec(`CREATE TRIGGER IF NOT EXISTS storage_revision_${table}_${op}
+          AFTER ${op}${columns} ON ${table}
+          BEGIN INSERT INTO storage_occupancy_revision VALUES(1,1)
+            ON CONFLICT(id) DO UPDATE SET revision=revision+1; END;`);
+      }
+    }
+  } },
 ];
 
 /** 条件补列：列在则跳过（幂等），ALTER 前唯一判据 pragma_table_info。 */

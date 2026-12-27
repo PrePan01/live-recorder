@@ -598,3 +598,25 @@ it("storage:updated 事件在面板已初始化时刷新完整快照", async () 
   await vi.advanceTimersByTimeAsync(0);
   expect(useStorageStore.getState().snapshot?.enabled).toBe(true);
 });
+
+it("轻量倒计时复用列表，并忽略迟到的旧批次响应", async () => {
+  const { useStorageStore } = await loadStore();
+  const initial = { ...batch, revision: 3 };
+  patchStore(useStorageStore, { batch: initial, snapshot: makeSnapshot({ batch: initial }) });
+  const tick = { id: batch.id, revision: 3, status: "pending", remainingMs: 58000 };
+  api.tickTrashBatch.mockResolvedValueOnce(tick);
+  await useStorageStore.getState().tick();
+  expect(api.tickTrashBatch).toHaveBeenCalledWith(batch.id, 3);
+  expect(useStorageStore.getState().batch?.items).toBe(initial.items);
+  expect(useStorageStore.getState().batch?.remainingMs).toBe(58000);
+  let resolve!: (tick: unknown) => void;
+  api.tickTrashBatch.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+  const pending = useStorageStore.getState().tick();
+  await useStorageStore.getState().tick();
+  expect(api.tickTrashBatch).toHaveBeenCalledTimes(2);
+  const updated = { ...batch, revision: 4, items: [] };
+  useStorageStore.getState().applySnapshot(makeSnapshot({ batch: updated }));
+  resolve(tick);
+  await pending;
+  expect(useStorageStore.getState().batch).toEqual(updated);
+});

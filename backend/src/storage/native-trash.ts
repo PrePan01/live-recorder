@@ -29,9 +29,50 @@ export interface TrashMoveResult {
   reason?: string;
 }
 
+interface TrashProof {
+  authorize?: (index: number) => boolean;
+  witnesses: TrashMoveRequest[];
+}
+
+export type PreparedMove = NativeTrash['move'] & { controlled?: boolean };
+
 export interface NativeTrash {
   availability(): Promise<{ available: boolean; reason?: string }>;
-  move(files: TrashMoveRequest[]): Promise<TrashMoveResult[]>;
+  /** Resolve the helper before authorization. Calling the returned function spawns synchronously. */
+  prepareMove?(): Promise<PreparedMove>;
+  move(files: TrashMoveRequest[], proof?: TrashProof): Promise<TrashMoveResult[]>;
+}
+
+/**
+ * Only a helper that asks for a fresh permit before EVERY move can receive
+ * multiple targets. Older helpers preflight the rest as read-only witnesses.
+ */
+export async function moveAuthorized(
+  dispatch: PreparedMove,
+  files: TrashMoveRequest[],
+  witnesses: TrashMoveRequest[],
+  authorize: (index: number) => boolean,
+): Promise<TrashMoveResult[]> {
+  if (dispatch.controlled) return dispatch(files, { witnesses, authorize });
+  const results: TrashMoveResult[] = [];
+  let stopped = false;
+  for (const file of files) {
+    if (stopped || !authorize(results.length)) {
+      stopped = true;
+      results.push({ path: file.path, status: 'not_attempted', reason: '本轮清理已停止' });
+      continue;
+    }
+    const replies = await dispatch([file], {
+      witnesses: results.length ? [] : [...witnesses, ...files.slice(1)],
+    });
+    const reply = replies[0];
+    if (replies.length !== 1 || reply?.path !== file.path) {
+      throw new Error('回收站响应与请求不一致');
+    }
+    results.push(reply);
+    stopped = reply.status !== 'moved';
+  }
+  return results;
 }
 
 const HELPER_VERSION = 1;
@@ -95,6 +136,7 @@ function runHelper(
   timeoutMs = 30_000,
   extraEnv: Record<string, string> = {},
   baseEnv: NodeJS.ProcessEnv = process.env,
+  control?: { count: number; authorize: (index: number) => boolean },
 ): Promise<HelperRun> {
   return new Promise((resolve) => {
     const child = spawn(executable, [], {
@@ -123,8 +165,24 @@ function runHelper(
       if (settled || !timedOut) return;
       child.kill('SIGKILL');
     }, timeoutMs + 2_000);
+    let next = 0;
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       if (stdout.length < 1024 * 1024) stdout += chunk;
+      // Strict lockstep: never pre-send a permit. EOF denies this and all
+      // subsequent moves, including when the parent disappears or a gate throws.
+      if (control && stdout.startsWith('READY ') && stdout.includes('\n')) {
+        const request = stdout;
+        stdout = '';
+        if (settled || timedOut || child.stdin.destroyed || child.stdin.writableEnded) return;
+        try {
+          if (request === `READY ${next}\n` && next < control.count && control.authorize(next)) {
+            child.stdin.write(`GO ${next++}\n`);
+            if (next === control.count) child.stdin.end();
+            return;
+          }
+        } catch { /* deny on any verification error */ }
+        child.stdin.end();
+      }
     });
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       if (stderr.length < 64 * 1024) stderr += chunk;
@@ -135,7 +193,9 @@ function runHelper(
     child.on('close', (code, signal) => {
       finish({ stdout, stderr, code, signal: signal ?? null, timedOut, spawnError: null });
     });
-    child.stdin.end(JSON.stringify(payload));
+    child.stdin.on('error', () => { /* close reports a missing or incomplete reply */ });
+    if (control) child.stdin.write(JSON.stringify(payload) + '\n');
+    else child.stdin.end(JSON.stringify(payload));
   });
 }
 
@@ -243,7 +303,7 @@ export class PackagedNativeTrash implements NativeTrash {
     return { ...process.env, ...this.options.env };
   }
 
-  async availability(): Promise<{ available: boolean; reason?: string }> {
+  async availability(): Promise<{ available: boolean; reason?: string; controlled?: boolean }> {
     const platform = this.platform();
     if (!['darwin', 'win32'].includes(platform)) {
       return { available: false, reason: '当前系统不支持系统回收站自动清理' };
@@ -253,7 +313,7 @@ export class PackagedNativeTrash implements NativeTrash {
     if (!executable) return { available: false, reason: '本机回收站助手缺失，自动清理已停用' };
     const result = await runHelper(
       executable,
-      { version: HELPER_VERSION, command: 'probe' },
+      { version: HELPER_VERSION, command: 'probe', capabilities: true },
       this.options.probeTimeoutMs ?? 5_000,
       {},
       env,
@@ -265,29 +325,40 @@ export class PackagedNativeTrash implements NativeTrash {
       };
     }
     try {
-      const parsed = JSON.parse(result.stdout) as { version?: number };
+      const parsed = JSON.parse(result.stdout) as { version?: number; controlled?: boolean };
       if (parsed.version !== HELPER_VERSION) return { available: false, reason: '本机回收站助手版本不匹配' };
-      return { available: true };
+      return parsed.controlled === true ? { available: true, controlled: true } : { available: true };
     } catch {
       return { available: false, reason: '本机回收站助手不可用' };
     }
   }
 
   async move(files: TrashMoveRequest[]): Promise<TrashMoveResult[]> {
+    const dispatch = await this.prepareMove();
+    return dispatch(files);
+  }
+
+  async prepareMove(): Promise<PreparedMove> {
     const status = await this.availability();
     if (!status.available) {
-      return files.map((file) => ({ path: file.path, status: 'unsupported', reason: status.reason ?? '当前系统不支持系统回收站自动清理' }));
+      return async files => files.map((file) => ({ path: file.path, status: 'unsupported', reason: status.reason ?? '当前系统不支持系统回收站自动清理' }));
     }
     const platform = this.platform();
     const env = this.env();
     const executable = await locateHelper(platform, env);
     if (!executable) {
-      return files.map((file) => ({
+      return async files => files.map((file) => ({
         path: file.path,
         status: 'unsupported',
         reason: '本机回收站助手缺失，自动清理已停用',
       }));
     }
+    const move: PreparedMove = (files, proof) => this.dispatch(executable, env, files, proof);
+    move.controlled = status.controlled === true;
+    return move;
+  }
+
+  private async dispatch(executable: string, env: NodeJS.ProcessEnv, files: TrashMoveRequest[], proof?: TrashProof): Promise<TrashMoveResult[]> {
     for (const file of files) {
       if (!path.isAbsolute(file.path) || file.path.includes('*') || file.path.includes('?')) {
         // Nothing was attempted, so no file can have been moved.
@@ -300,13 +371,17 @@ export class PackagedNativeTrash implements NativeTrash {
       executable,
       {
         version: HELPER_VERSION,
-        command: 'trash',
+        // Original v1 helpers can verify the single target themselves. Never
+        // downgrade a request that depends on additional witnesses.
+        command: proof?.authorize ? 'trash-controlled' : proof?.witnesses.length ? 'trash-verified' : 'trash',
+        witnesses: proof?.witnesses,
         token,
         files: files.map(({ path: filePath, fingerprint }) => ({ path: filePath, fingerprint })),
       },
       this.options.moveTimeoutMs ?? 30_000,
-      { LIVE_RECORDER_TRASH_TOKEN: token },
+      { LIVE_RECORDER_TRASH_TOKEN: token, LIVE_RECORDER_TRASH_CONTROL: proof?.authorize ? '1' : '' },
       env,
+      proof?.authorize ? { count: files.length, authorize: proof.authorize } : undefined,
     );
     // A helper that timed out, crashed, was killed or exited non-zero may have
     // moved some files already. Never report those as a plain failure.
@@ -333,7 +408,17 @@ export class PackagedNativeTrash implements NativeTrash {
         ),
       );
     }
-    const byPath = new Map((parsed.results ?? []).map((item) => [item.path, item]));
+    const replies = parsed?.results;
+    if (!Array.isArray(replies) || replies.some(item => !item || typeof item.path !== 'string'))
+      return files.map(file => ({ path: file.path, status: 'unconfirmed', reason: '回收站响应格式异常' }));
+    const byPath = new Map(replies.map(item => [item.path, item]));
+    const requested = new Set(files.map(file => file.path));
+    if (byPath.size !== replies.length || replies.some(item => !requested.has(item.path)))
+      return files.map(file => ({
+        path: file.path,
+        status: 'unconfirmed',
+        reason: byPath.has(file.path) ? '回收站响应与请求不一致' : '回收站结果缺失',
+      }));
     return Promise.all(files.map((file) => reconcileResult(file, byPath.get(file.path))));
   }
 }

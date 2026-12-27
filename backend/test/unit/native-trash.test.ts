@@ -2,7 +2,7 @@ import { chmod, lstat, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/p
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PackagedNativeTrash } from "../../src/storage/native-trash.js";
+import { moveAuthorized, PackagedNativeTrash } from "../../src/storage/native-trash.js";
 
 const temporaryDirs: string[] = [];
 
@@ -254,3 +254,71 @@ async function firstFile(root: string): Promise<string> {
   await writeFile(file, "first");
   return file;
 }
+
+it.each(["stop-first", "stop-second", "throw", "all", "wrong-index"])(
+  "逐文件许可 %s，助手只能移动已获许可的文件",
+  async mode => {
+    const { native, root, source, helper } = await setup("controlled");
+    const second = path.join(root, "second.mp4");
+    await writeFile(second, "second");
+    await writeFile(helper, `#!/usr/bin/env node
+const fs = require('fs');
+const lines = require('readline').createInterface({input:process.stdin});
+let request, index = 0;
+const results = [];
+function next() {
+  if (index < request.files.length) console.log('READY ' + (process.env.WRONG ? 99 : index));
+}
+lines.on('line', line => {
+  if (!request) {
+    request = JSON.parse(line);
+    if (request.command === 'probe') return;
+    if (request.command !== 'trash-controlled' || request.files.length !== 2) process.exit(2);
+    return next();
+  }
+  if (line !== 'GO ' + index) process.exit(2);
+  const path = request.files[index++].path;
+  const trashPath = path + '.fake';
+  fs.renameSync(path, trashPath);
+  results.push({path, status:'moved', trashPath});
+  next();
+});
+lines.on('close', () => {
+  if (request.command === 'probe') return console.log(JSON.stringify({version:1, controlled:true}));
+  for (const file of request.files.slice(index)) results.push({path:file.path, status:'not_attempted'});
+  console.log(JSON.stringify({results}));
+});`.replace("process.env.WRONG", String(mode === "wrong-index")));
+    const files = await Promise.all([source, second].map(async path => ({
+      path, fingerprint: await fingerprintOf(path),
+    })));
+    const dispatch = await native.prepareMove();
+    let calls = 0;
+    const results = await moveAuthorized(dispatch, files, [], () => {
+      calls++;
+      if (mode === "throw") throw Error("gate unavailable");
+      return mode === "all" || (mode === "stop-second" && calls === 1);
+    });
+    const moved = mode === "all" ? 2 : mode === "stop-second" ? 1 : 0;
+    expect(calls).toBe(mode === "wrong-index" ? 0 : moved ? 2 : 1);
+    expect(results.map(result => result.status)).toEqual(
+      files.map((_, index) => index < moved ? "moved" : "not_attempted"),
+    );
+    for (const [index, file] of files.entries()) {
+      expect(await fingerprintOf(file.path + (index < moved ? ".fake" : ""))).toBe(file.fingerprint);
+    }
+  },
+);
+
+it("旧助手仅收到单个目标，首个请求保留完整的只读预检清单", async () => {
+  const files = ["a", "b", "c"].map(path => ({ path, fingerprint: "fingerprint" }));
+  const witnesses = [{ path: "other", fingerprint: "other" }];
+  let calls = 0;
+  const replies = await moveAuthorized(async (targets, proof) => {
+    calls++;
+    expect(targets).toEqual([files[0]]);
+    expect(proof?.witnesses).toEqual([...witnesses, ...files.slice(1)]);
+    return [{ path: "a", status: "moved" }];
+  }, files, witnesses, index => index === 0);
+  expect(calls).toBe(1);
+  expect(replies.map(reply => reply.status)).toEqual(["moved", "not_attempted", "not_attempted"]);
+});

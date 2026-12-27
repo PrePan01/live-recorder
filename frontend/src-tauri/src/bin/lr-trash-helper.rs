@@ -1,15 +1,25 @@
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
 fn main() {
     let mut input = String::new();
-    if io::stdin().read_to_string(&mut input).is_err() {
+    let controlled = std::env::var("LIVE_RECORDER_TRASH_CONTROL").as_deref() == Ok("1");
+    let mut reader = io::stdin().lock();
+    let read = if controlled {
+        reader.read_line(&mut input)
+    } else {
+        reader.read_to_string(&mut input)
+    };
+    if read.is_err() {
         eprintln!("failed to read request");
         std::process::exit(2);
     }
     let expected = std::env::var("LIVE_RECORDER_TRASH_TOKEN").unwrap_or_default();
-    match handle_request(&input, &expected) {
+    let response = process_request(&input, &expected, controlled, |index| {
+        request_permit(index, &mut reader, &mut io::stdout().lock())
+    });
+    match response {
         Ok(response) => println!("{response}"),
         Err(error) => {
             eprintln!("{error}");
@@ -18,7 +28,25 @@ fn main() {
     }
 }
 
+fn request_permit(index: usize, reader: &mut impl BufRead, writer: &mut impl Write) -> bool {
+    let mut reply = String::new();
+    writeln!(writer, "READY {index}").is_ok()
+        && writer.flush().is_ok()
+        && reader.read_line(&mut reply).is_ok()
+        && reply == format!("GO {index}\n")
+}
+
+#[cfg(test)]
 fn handle_request(input: &str, expected_token: &str) -> Result<serde_json::Value, String> {
+    process_request(input, expected_token, false, |_| false)
+}
+
+fn process_request(
+    input: &str,
+    expected_token: &str,
+    controlled: bool,
+    mut permit: impl FnMut(usize) -> bool,
+) -> Result<serde_json::Value, String> {
     let request: serde_json::Value =
         serde_json::from_str(input).map_err(|error| format!("invalid request: {error}"))?;
     let version = request.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -26,10 +54,16 @@ fn handle_request(input: &str, expected_token: &str) -> Result<serde_json::Value
         return Err("unsupported helper version".to_string());
     }
     let command = request.get("command").and_then(|v| v.as_str()).unwrap_or("");
+    if controlled != (command == "trash-controlled") {
+        return Err("control mode mismatch".to_string());
+    }
     if command == "probe" {
+        if request["capabilities"] == true {
+            return Ok(serde_json::json!({ "version": 1, "controlled": true }));
+        }
         return Ok(serde_json::json!({ "version": 1 }));
     }
-    if command != "trash" {
+    if !controlled && command != "trash" && command != "trash-verified" {
         return Err("unsupported command".to_string());
     }
     let token = request.get("token").and_then(|v| v.as_str()).unwrap_or("");
@@ -40,7 +74,32 @@ fn handle_request(input: &str, expected_token: &str) -> Result<serde_json::Value
         Some(list) if !list.is_empty() && list.len() <= 1000 => list.clone(),
         _ => return Err("invalid file list".to_string()),
     };
-    let results = run_group(&files, |prepared| move_verified(prepared));
+    // Supporting files only establish occupancy. Never add them to the move list.
+    // Recheck them after helper startup and the group's own preflight.
+    let witnesses = if controlled || command == "trash-verified" {
+        Some(request.get("witnesses").and_then(|v| v.as_array())
+            .ok_or_else(|| "missing occupancy proof".to_string())?)
+    } else {
+        None
+    };
+    let mut checked = false;
+    let results = run_group(&files, |prepared| {
+        if !checked {
+            checked = true;
+            if let Some(entries) = witnesses {
+                for entry in entries {
+                    let path = Path::new(entry["path"].as_str().unwrap_or(""));
+                    if verify_one(0, path, entry["fingerprint"].as_str()).is_err() {
+                        return reject(&prepared.path, "not_attempted", "occupancy changed");
+                    }
+                }
+            }
+        }
+        if controlled && !permit(prepared.index) {
+            return reject(&prepared.path, "not_attempted", "move authorization withdrawn");
+        }
+        move_verified(prepared)
+    });
     Ok(serde_json::json!({ "results": results }))
 }
 
@@ -773,6 +832,44 @@ mod tests {
     }
 
     #[test]
+    fn permits_are_specific_to_the_index_and_require_a_complete_reply() {
+        for reply in ["", "GO 0\n", "GO 1", "GO 1\n"] {
+            let mut output = Vec::new();
+            let allowed = request_permit(1, &mut reply.as_bytes(), &mut output);
+            assert_eq!(output, b"READY 1\n");
+            assert_eq!(allowed, reply == "GO 1\n");
+        }
+    }
+
+    #[test]
+    fn controlled_group_stops_at_the_first_denied_permit() {
+        let probe = handle_request(r#"{"version":1,"command":"probe","capabilities":true}"#, "").unwrap();
+        assert_eq!(probe["controlled"], true);
+        let temp = tempfile::tempdir().unwrap();
+        let files: Vec<_> = ["first.flv", "second.mp4"].iter().map(|name| {
+            let path = temp.path().join(name);
+            fs::write(&path, b"video").unwrap();
+            let fingerprint = metadata_fingerprint(&path, &fs::symlink_metadata(&path).unwrap());
+            json!({ "path": path, "fingerprint": fingerprint })
+        }).collect();
+        let request = json!({
+            "version": 1, "command": "trash-controlled", "token": TOKEN,
+            "files": files, "witnesses": []
+        }).to_string();
+        assert!(handle_request(&request, TOKEN).is_err());
+        let mut requests = Vec::new();
+        let result = process_request(&request, TOKEN, true, |index| {
+            requests.push(index);
+            false
+        }).unwrap();
+        assert_eq!(requests, vec![0]);
+        for (index, file) in files.iter().enumerate() {
+            assert_eq!(result["results"][index]["status"], "not_attempted");
+            assert_eq!(fs::read(file["path"].as_str().unwrap()).unwrap(), b"video");
+        }
+    }
+
+    #[test]
     fn rejects_missing_invalid_and_unknown_requests() {
         assert!(handle_request("not json", TOKEN)
             .unwrap_err()
@@ -1085,6 +1182,28 @@ mod tests {
         assert_eq!(results[1]["status"], json!("not_attempted"));
         assert!(first.exists());
         assert!(second.exists());
+    }
+
+    #[test]
+    fn changed_occupancy_aborts_the_entire_verified_group() {
+        let temp = tempfile::tempdir().unwrap();
+        let candidate = temp.path().join("candidate.flv");
+        let other = temp.path().join("other.flv");
+        fs::write(&candidate, b"candidate").unwrap();
+        fs::write(&other, b"support").unwrap();
+        let entry = |path: &Path| json!({
+            "path": path,
+            "fingerprint": metadata_fingerprint(path, &fs::symlink_metadata(path).unwrap()).unwrap()
+        });
+        let request = json!({
+            "version": 1, "command": "trash-verified", "token": TOKEN,
+            "files": [entry(&candidate)], "witnesses": [entry(&other)]
+        });
+        fs::write(&other, b"x").unwrap();
+        let response = handle_request(&request.to_string(), TOKEN).unwrap();
+        assert_eq!(response["results"][0]["status"], "not_attempted");
+        assert_eq!(fs::read(candidate).unwrap(), b"candidate");
+        assert_eq!(fs::read(other).unwrap(), b"x");
     }
 
     #[test]

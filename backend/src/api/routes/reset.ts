@@ -95,6 +95,8 @@ export function registerResetRoutes(app: FastifyInstance, services: Services, ot
           DELETE FROM storage_limits;
           DELETE FROM storage_cleanup_state;
           DELETE FROM storage_protected;
+          DELETE FROM storage_batch_archive;
+          DELETE FROM storage_occupancy_revision;
           DELETE FROM storage_trash_ops;
           DELETE FROM storage_trash_batches;
           DELETE FROM storage_cleanup_results;

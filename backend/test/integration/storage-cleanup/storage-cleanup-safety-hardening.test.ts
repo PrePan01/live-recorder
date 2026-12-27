@@ -240,7 +240,7 @@ describe("S3 回收站结果不确定时必须立即停止批次", () => {
     };
     await f.tickUntilDone(batch.id);
 
-    expect(f.trash.calls).toHaveLength(1);
+    expect(f.trash.calls.map(files => files.map(file => file.path))).toEqual([[rec.file], [derived.file]]);
     expect(await readFile(other.file)).toHaveLength(2 * MB);
     const snapshot = await f.services.storageCleanup.snapshot();
     expect(snapshot.paused).toBe(true);
@@ -259,7 +259,7 @@ describe("S3 回收站结果不确定时必须立即停止批次", () => {
     f.trash.failReasons.set(derived.file, "临时读写错误");
     await f.tickUntilDone(batch.id);
 
-    expect(f.trash.calls).toHaveLength(1);
+    expect(f.trash.calls.map(files => files.map(file => file.path))).toEqual([[rec.file], [derived.file]]);
     expect(await readFile(other.file)).toHaveLength(2 * MB);
     expect(await readFile(derived.file)).toHaveLength(1 * MB);
   });

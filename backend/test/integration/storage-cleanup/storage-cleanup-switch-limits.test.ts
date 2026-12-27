@@ -195,7 +195,7 @@ describe("A. 总开关与触发", () => {
     return { first, firstDerived, second, secondDerived, batch, started, release };
   }
 
-  it("A7 执行中关闭开关：当前录像组完成后停止，后续录像文件保持原位", async () => {
+  it("A7 执行中关闭开关：仅允许已授权的单个文件完成，同组和后续录像保持原位", async () => {
     const f = await fixture();
     const g = await gatedBatch(f);
     const executing = await f.services.storageCleanup.executeBatchNow(g.batch.id);
@@ -206,15 +206,15 @@ describe("A. 总开关与触发", () => {
     g.release();
     await waitFor(() => f.services.storageCleanup.batchView() === null);
     expect(f.trash.calls).toHaveLength(1);
-    expect(f.trash.moved.map((item) => item.path).sort()).toEqual([g.first.file, g.firstDerived.file].sort());
+    expect(f.trash.moved.map((item) => item.path)).toEqual([g.first.file]);
     await expect(readFile(g.first.file)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(readFile(g.firstDerived.file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(g.firstDerived.file)).toHaveLength(MB);
     expect(await readFile(g.second.file)).toBeTruthy();
     expect(await readFile(g.secondDerived.file)).toBeTruthy();
     const row = f.services.db.prepare("SELECT status, reason FROM storage_trash_batches WHERE id=?").get(g.batch.id) as { status: string; reason: string };
     expect(row.status).toBe("completed");
     expect(row.reason).toContain("自动清理已关闭");
-    expect(f.services.recordings.get(g.first.id)?.trash?.status).toBe("complete");
+    expect(f.services.recordings.get(g.first.id)?.trash?.status).toBe("partial");
     expect(f.services.recordings.get(g.second.id)?.trash).toBeUndefined();
   });
 

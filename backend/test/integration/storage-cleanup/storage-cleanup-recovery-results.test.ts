@@ -62,7 +62,7 @@ function seedLegacyStorage(db: DB): void {
 }
 
 describe("E. 恢复、迁移与数据完整性", () => {
-  it.each([67, 68])("E1 从 v%s 升级到 v70：新增 enabled/策略版本/确认快照，既有数据保留且迁移幂等", (version) => {
+  it.each([67, 68, 70])("E1 从 v%s 升级到 v71：新增 enabled/策略版本/确认快照，既有数据保留且迁移幂等", (version) => {
     const db = openDatabase(":memory:");
     try {
       migrateTo(db, version);
@@ -70,7 +70,7 @@ describe("E. 恢复、迁移与数据完整性", () => {
       if (version >= 68) {
         db.prepare("UPDATE storage_cleanup_results SET recording_title='旧标题', room_name='旧房间', file_names=? WHERE id='result-legacy'").run('["legacy.flv"]');
       }
-      expect(runMigrations(db)).toBe(70 - version);
+      expect(runMigrations(db)).toBe(71 - version);
       const columns = db.prepare("SELECT name FROM pragma_table_info('storage_cleanup_state')").all() as Array<{ name: string }>;
       expect(columns.map((item) => item.name)).toEqual(expect.arrayContaining(["paused", "enabled", "updated_at", "policy_version"]));
       const batchColumns = db.prepare("SELECT name FROM pragma_table_info('storage_trash_batches')").all() as Array<{ name: string }>;

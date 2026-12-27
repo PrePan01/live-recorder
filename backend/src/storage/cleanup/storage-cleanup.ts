@@ -1,3 +1,4 @@
+import { archiveStorageHistory } from "./storage-history.js";
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
@@ -58,14 +59,17 @@ export class StorageCleanup {
   private activeOperations = 0;
   private epoch = 0;
   private resetting = false;
-  /** Executing batches that must stop after the current recording group when disabled. */
-  private stoppedBatches = new Set<string>();
-  /** Batches currently being executed, tracked in memory so shutdown needs no DB. */
-  private executingBatchIds = new Set<string>();
+  // A stop revokes every live execution synchronously, including any that
+  // start ahead of the queued policy write. Resume never revives those ids.
+  private executions = new Map<string, string | null>();
+  private pendingStops = new Set<{ reason: string }>();
   private unsubscribers: Array<() => void> = [];
   private disposed = false;
   private booted = false;
   private lastReason: string | null = null;
+  private pauseWriteFailed = false;
+  private backgroundRunning = false;
+  private backgroundDirty = false;
   private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
   private readonly repo: StorageCleanupRepo;
@@ -96,12 +100,12 @@ export class StorageCleanup {
       isDisposed: () => this.disposed,
       onExecute: (batchId) => {
         this.activeExecutions += 1;
-        this.executingBatchIds.add(batchId);
+        this.executions.set(batchId, this.pendingStops.values().next().value?.reason ?? null);
         void this.executeBatch(batchId)
           .catch(() => undefined)
           .finally(() => {
             this.activeExecutions = Math.max(0, this.activeExecutions - 1);
-            this.executingBatchIds.delete(batchId);
+            this.executions.delete(batchId);
           });
       },
     });
@@ -114,15 +118,10 @@ export class StorageCleanup {
       pauseState: () => this.pauseState(),
       setPaused: (paused, reason) => this.setPaused(paused, reason),
       emitUpdated: (batchId) => this.emitUpdated(batchId ?? null),
-      isStopped: (batchId) => this.stoppedBatches.has(batchId),
+      stopReason: (batchId) => this.executions.get(batchId) ?? null,
       isDisposed: () => this.disposed,
-      clearStopped: (batchId) => {
-        this.stoppedBatches.delete(batchId);
-      },
       epoch: () => this.epoch,
       isResetting: () => this.isResetting(),
-      planSelection: (overrides, state) => this.planSelection(overrides, state),
-      createBatchFromPlan: (plan) => this.createBatchFromPlan(plan),
       replanAfterBatch: () => this.replanAfterBatch(),
       batchItems: (batchId) => this.batchItems(batchId),
       recordItemNotMoved: (batchId, item, reason) =>
@@ -189,7 +188,6 @@ export class StorageCleanup {
     this.epoch += 1;
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.reconcileTimer = null;
-    this.stoppedBatches.clear();
   }
 
   endReset(): void {
@@ -202,37 +200,54 @@ export class StorageCleanup {
     this.booted = true;
     this.unsubscribers.push(
       this.services.events.on((event) => {
-        if (
-          event.type === "recording:updated" ||
-          event.type === "recording:deleted" ||
-          event.type === "pipeline:updated" ||
-          event.type === "upload:updated" ||
-          event.type === "clip-queue:updated"
-        ) {
-          this.scheduleReconcile();
+        switch (event.type) {
+          case "upload:updated":
+            if (event.data.status === "running" || event.data.status === "queued") return;
+            break;
+          case "pipeline:updated":
+            if (["running", "queued"].includes(event.data.run?.status)) return;
+            break;
+          case "recording:updated":
+            // Growth is sampled by the periodic check. Finishing a recording
+            // or releasing a task still schedules a prompt reconciliation.
+            if (["recording", "reconnecting", "pending", "processing"].includes(event.data.state)) return;
+            break;
+          case "export:updated":
+            if (["queued", "running"].includes(event.data.status)) return;
+            break;
+          case "recording:deleted":
+          case "clip-queue:updated":
+            break;
+          default:
+            return;
         }
+        this.scheduleReconcile();
       }),
     );
     // Recording growth and long-idle states still need periodic re-evaluation.
-    this.periodicTimer = setInterval(() => this.scheduleReconcile(), 60_000);
+    this.periodicTimer = setInterval(() => {
+      const epoch = this.epoch;
+      void archiveStorageHistory(this.services.db, this.services.clock.now(), () =>
+        !this.disposed && !this.isResetting() && epoch === this.epoch && !this.busy &&
+        !this.services.manager.activeRecordingCount && !this.services.recordings.activeCount() &&
+        !this.activeBatch()
+      ).catch(() => undefined);
+      this.scheduleReconcile();
+    }, 60_000);
     this.periodicTimer.unref?.();
     void this.recoverOnBoot().catch(() => undefined);
   }
 
   /** Clear in-memory cleanup state after a full data reset. */
   resetRuntimeState(): void {
+    this.pauseWriteFailed = false;
     this.lastReason = null;
-    this.stoppedBatches.clear();
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.reconcileTimer = null;
   }
 
   dispose(): void {
     this.disposed = true;
-    // An exiting application must not let an in-flight batch start any further
-    // file move. The ids are tracked in memory because the database may already
-    // be closed while the application shuts down.
-    for (const id of this.executingBatchIds) this.stoppedBatches.add(id);
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.reconcileTimer = null;
     if (this.periodicTimer) clearInterval(this.periodicTimer);
@@ -240,14 +255,35 @@ export class StorageCleanup {
     for (const off of this.unsubscribers.splice(0)) off();
   }
 
+  private canPlanInBackground(): boolean {
+    if (this.disposed || this.isResetting() || this.activeExecutions) return false;
+    const state = this.pauseState();
+    return state.enabled && !state.paused && !this.activeBatch() && this.repo.hasLimits();
+  }
+
   private scheduleReconcile(): void {
-    if (this.disposed || this.isResetting()) return;
-    if (!this.pauseState().enabled) return;
-    if (this.reconcileTimer) return;
+    if (this.reconcileTimer || !this.canPlanInBackground()) return;
+    if (this.backgroundRunning) {
+      this.backgroundDirty = true;
+      return;
+    }
+    const epoch = this.epoch;
     this.reconcileTimer = setTimeout(() => {
       this.reconcileTimer = null;
-      if (this.isResetting()) return;
-      void this.reconcile().catch(() => undefined);
+      if (!this.canPlanInBackground()) return;
+      this.backgroundRunning = true;
+      void this.serialize(async () => {
+        if (epoch !== this.epoch || !this.canPlanInBackground()) return;
+        const plan = await this.planSelection();
+        if (plan.selected.length && epoch === this.epoch && this.canPlanInBackground())
+          await this.createBatchFromPlan(plan);
+      }).catch(() => undefined).finally(() => {
+        this.backgroundRunning = false;
+        if (this.backgroundDirty) {
+          this.backgroundDirty = false;
+          this.scheduleReconcile();
+        }
+      });
     }, 600);
   }
 
@@ -258,14 +294,20 @@ export class StorageCleanup {
   } {
     const row = this.repo.cleanupState();
     return {
-      paused: row.paused,
-      reason: row.paused ? this.lastReason : null,
+      paused: row.paused || this.pauseWriteFailed,
+      reason: row.paused || this.pauseWriteFailed ? this.lastReason : null,
       enabled: row.enabled,
     };
   }
 
   private setPaused(paused: boolean, reason: string | null): void {
+    // Fail closed in memory if the database itself cannot persist an emergency pause.
+    if (paused) {
+      this.pauseWriteFailed = true;
+      this.lastReason = reason;
+    }
     this.repo.setPaused(paused, this.iso());
+    this.pauseWriteFailed = false;
     this.lastReason = paused ? reason : null;
   }
 
@@ -301,9 +343,14 @@ export class StorageCleanup {
         this.iso(),
       );
     }
+    // A journal left pending after a failed result transaction survives even
+    // when the batch itself could be closed but the pause could not be saved.
+    if (this.repo.hasPendingOperations() && !this.pauseState().paused)
+      this.setPaused(true, "上次清理中断，已暂停自动清理等待核对");
     // Batches interrupted mid-move must not blindly resubmit files.
     for (const id of this.repo.executingBatchIds()) {
-      for (const op of this.repo.pendingOpsForBatch(id)) {
+      const pending = this.repo.pendingOpsForBatch(id);
+      for (const op of pending) {
         const exists = await lstat(op.path).then(
           () => true,
           () => false,
@@ -348,7 +395,7 @@ export class StorageCleanup {
     this.emitUpdated();
     // Disabled cleanup must not touch the disk or populate shared volume caches
     // during startup; only an enabled policy needs a fresh reconcile.
-    if (this.pauseState().enabled) await this.reconcile();
+    if (this.canPlanInBackground()) await this.replanAfterBatch();
   }
 
   private batchItems(batchId: string): BatchItemRow[] {
@@ -844,30 +891,43 @@ export class StorageCleanup {
     );
   }
 
+  private requestStop(disable: boolean): Promise<StorageSnapshot> {
+    const reason = disable ? "自动清理已关闭" : "自动清理已暂停";
+    const stop = { reason };
+    this.pendingStops.add(stop);
+    for (const id of this.executions.keys()) this.executions.set(id, reason);
+    return this.serialize(async () => {
+      try {
+        this.assertNotResetting();
+        if (disable) {
+          // Keep the in-memory pause if disabling cannot be persisted.
+          this.pauseWriteFailed = true;
+          this.setEnabledState(false);
+          this.pauseWriteFailed = false;
+        } else {
+          this.setPaused(true, "用户暂停了自动清理");
+        }
+        this.cancelPendingBatches(undefined, reason);
+      } finally {
+        this.pendingStops.delete(stop);
+      }
+      this.emitUpdated();
+      return this.snapshotUnlocked();
+    });
+  }
+
   setEnabled(enabled: boolean): Promise<StorageSnapshot> {
+    if (!enabled) return this.requestStop(true);
     return this.serialize(async () => {
       this.assertNotResetting();
-      this.setEnabledState(enabled);
-      if (!enabled) {
-        for (const id of this.repo.executingBatchIds())
-          this.stoppedBatches.add(id);
-        this.cancelPendingBatches(undefined, "自动清理已关闭");
-        this.emitUpdated();
-        return this.snapshotUnlocked();
-      }
+      this.setEnabledState(true);
       this.emitUpdated();
       return this.reconcileUnlocked();
     });
   }
 
   pause(): Promise<StorageSnapshot> {
-    return this.serialize(async () => {
-      this.assertNotResetting();
-      this.setPaused(true, "用户暂停了自动清理");
-      this.cancelPendingBatches(undefined, "自动清理已暂停");
-      this.emitUpdated();
-      return this.snapshotUnlocked();
-    });
+    return this.requestStop(false);
   }
 
   resume(): Promise<StorageSnapshot> {
@@ -895,10 +955,10 @@ export class StorageCleanup {
     });
   }
 
-  async tick(batchId: string): Promise<BatchView | null> {
+  async tick(batchId: string, revision?: number) {
     return this.serialize(async () => {
       if (this.isResetting()) return null;
-      return this.batchController.tick(batchId);
+      return this.batchController.tick(batchId, revision);
     });
   }
 
