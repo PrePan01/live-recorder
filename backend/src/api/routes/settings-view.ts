@@ -69,6 +69,7 @@ export async function settingsView(services: Services): Promise<SettingsView> {
     notifications: notificationPreference(services),
     pipeline: { ...structuredClone(DEFAULT_SETTINGS.pipeline), ...settings.pipeline },
     namingRule: settings.namingRule ?? DEFAULT_SETTINGS.namingRule,
+    delayedStopEnabled: settings.delayedStopEnabled === true,
     confirmAfterComplete: settings.confirmAfterComplete ?? false,
     preventSleepWhileRecording: settings.preventSleepWhileRecording ?? true,
     highlightBufferSeconds: settings.highlightBufferSeconds ?? 300,

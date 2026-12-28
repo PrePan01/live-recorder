@@ -269,6 +269,7 @@ export function registerConfigRoutes(app: FastifyInstance, services: Services, i
       delete (merged as unknown as Record<string, unknown>).huyaCookie;
       validateSettings(merged);
       services.settings.save(merged);
+      if (merged.delayedStopEnabled !== true) services.manager.cancelAllDelayedStops();
       appliedSettings = true;
     }
     let importedRooms = 0;

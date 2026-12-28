@@ -1241,11 +1241,22 @@ export class RecorderManager {
     }
   }
 
+  cancelAllDelayedStops(): void {
+    for (const [roomId, session] of this.active) {
+      if (!session.delayedStop) continue;
+      this.sessionController.clearDelayedStop(session);
+      this.emitRoomUpdate(roomId);
+    }
+  }
+
   setDelayedStop(roomId: string, recordingId: string, minutes: number | null): string | null {
     const session = this.active.get(roomId);
     if (!session || session.recordingId !== recordingId ||
         session.stopRequested || session.finishing || this.shuttingDown) {
       throw new AppError("PREVIEW_NOT_RECORDING", "该次录制已结束或正在停止", { roomId });
+    }
+    if (this.settings().delayedStopEnabled !== true) {
+      throw new AppError("CONFIG_INVALID", "请先在录制设置中启用延迟停止录像", { roomId });
     }
     if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 5999)) {
       throw new AppError("CONFIG_INVALID", "延迟时间应为 1 至 5999 分钟的整数", { roomId });

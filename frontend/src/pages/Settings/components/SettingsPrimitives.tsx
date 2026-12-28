@@ -206,6 +206,7 @@ export function SettingControl({ id }: { id: string }) {
       "auto-record",
       "danmaku",
       "prevent-sleep",
+      "delayed-stop",
       "confirm-complete",
       "recording-platform-subfolder",
       "recording-room-subfolder",

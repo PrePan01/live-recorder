@@ -90,6 +90,7 @@ export interface AppSettings {
   pipeline?: PipelineConfig;
   /** V5 录制文件命名模板；修改只影响新录制。 */
   namingRule?: string;
+  delayedStopEnabled?: boolean;
   /** 录制完成后是否询问保留：默认关；开启后完成进入待确认态并挂起管线/上传，保留则恢复、不保留则删除。 */
   confirmAfterComplete?: boolean;
   preventSleepWhileRecording?: boolean;
@@ -226,6 +227,7 @@ export interface SettingsView {
   pipeline?: PipelineConfig;
   /** V5 录制文件命名模板。 */
   namingRule: string;
+  delayedStopEnabled: boolean;
   /** 录制完成后是否询问保留。 */
   confirmAfterComplete: boolean;
   preventSleepWhileRecording: boolean;

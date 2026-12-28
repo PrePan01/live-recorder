@@ -67,7 +67,7 @@
   opacity: 0;
 }
 
-.lr-room-stop:not([data-loading="true"]):is(:hover, :has(:focus-visible), [data-open="true"]) > button {
+.lr-room-stop[data-delayed="true"]:not([data-loading="true"]):is(:hover, :has(:focus-visible), [data-open="true"]) > button {
   visibility: hidden;
 }
 
@@ -117,6 +117,6 @@
 }
 
 @media (hover: none) {
-  .lr-room-stop[data-loading="false"] > button { visibility: hidden; }
+  .lr-room-stop[data-delayed="true"][data-loading="false"] > button { visibility: hidden; }
   .lr-room-stop[data-loading="false"] > .lr-room-stop__choices.ant-btn.lr-record-stop-button { opacity: 1; }
 }

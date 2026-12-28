@@ -13,18 +13,22 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { setDelayedStop } from "../api/rooms";
 import { useRoomStore } from "../stores/roomStore";
+import { useSettingsStore } from "../stores/settingsStore";
+import type { Settings } from "../types/settings";
 import type { Room } from "../types/room";
 import RoomStopButton, { type StopPanel } from "./RoomStopButton";
 
 vi.mock("../api/rooms", () => ({ setDelayedStop: vi.fn() }));
 afterEach(() => {
   cleanup();
+  useSettingsStore.setState({ settings: null });
   useRoomStore.setState({ rooms: [] });
   vi.useRealTimers();
   vi.clearAllMocks();
 });
 
-function setup(scheduledStopAt?: string, includePreview = false) {
+function setup(scheduledStopAt?: string, includePreview = false, enabled = true) {
+  useSettingsStore.setState({ settings: { delayedStopEnabled: enabled } as Settings });
   const room = {
     id: "room",
     activeRecording: { recordingId: "rec", scheduledStopAt },
@@ -63,6 +67,31 @@ function setup(scheduledStopAt?: string, includePreview = false) {
   );
   return { onStop, room };
 }
+
+it("关闭后监控和预览只保留停止确认，隐藏旧倒计时", async () => {
+  const { onStop, room } = setup(new Date(Date.now() + 60_000).toISOString(), true, false);
+  expect(screen.queryByText(/后停止录制/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /延迟\s*停止/ })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /停止录制/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: /00:12:34/ }));
+  expect(await screen.findByText("确定停止当前录制？")).toBeTruthy();
+  expect(onStop).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /确\s*定/ }));
+  expect(onStop).toHaveBeenCalledWith(room);
+  expect(setDelayedStop).not.toHaveBeenCalled();
+});
+
+it("关闭开关时收起预览中的延迟设置，重新开启后不会自动弹出", async () => {
+  setup(undefined, true);
+  fireEvent.click(screen.getAllByRole("button", { name: /延迟\s*停止/ })[1]!);
+  expect(await screen.findByLabelText("分钟")).toBeTruthy();
+  act(() => useSettingsStore.setState({ settings: { delayedStopEnabled: false } as Settings }));
+  await waitFor(() => expect(screen.queryByLabelText("分钟")).toBeNull());
+  expect(screen.queryByRole("button", { name: /延迟\s*停止/ })).toBeNull();
+  act(() => useSettingsStore.setState({ settings: { delayedStopEnabled: true } as Settings }));
+  expect(await screen.findAllByRole("button", { name: /延迟\s*停止/ })).toHaveLength(2);
+  expect(screen.queryByLabelText("分钟")).toBeNull();
+});
 
 it("立即停止仍需确认", async () => {
   const { onStop, room } = setup(new Date(Date.now() + 60_000).toISOString());

@@ -152,7 +152,8 @@ export const DEFINITIONS: SettingDefinition[] = [
     domain: "settings",
     path: "danmaku.enabled",
     label: "录制弹幕",
-    keywords: "开启后可在直播间管理中单独设置弹幕保存。关闭后保留各房间的设置，修改从下次录制生效。",
+    keywords:
+      "开启后可在直播间管理中单独设置弹幕保存。关闭后保留各房间的设置，修改从下次录制生效。",
   }),
   field({
     id: "prevent-sleep",
@@ -161,6 +162,16 @@ export const DEFINITIONS: SettingDefinition[] = [
     path: "preventSleepWhileRecording",
     label: "录制中防止系统休眠",
     keywords: "录制期间保持系统唤醒，减少休眠导致的中断。",
+  }),
+  field({
+    id: "delayed-stop",
+    section: "recording",
+    domain: "settings",
+    path: "delayedStopEnabled",
+    label: "启用延迟停止录像",
+    description:
+      "启用延迟停止后可在“停止录像”按钮设定倒计时，倒计时结束后将自动停止录像",
+    keywords: "定时停止 倒计时 立即停止",
   }),
   field({
     id: "confirm-complete",

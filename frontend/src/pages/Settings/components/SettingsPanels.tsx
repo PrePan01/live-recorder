@@ -79,6 +79,7 @@ export function RecordingPanel() {
         "auto-record",
         "danmaku",
         "prevent-sleep",
+        "delayed-stop",
         "confirm-complete",
       ].map((id) => (
         <OrdinaryRow key={id} id={id} />

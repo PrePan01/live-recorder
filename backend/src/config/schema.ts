@@ -36,6 +36,9 @@ export function validateSettings(input: unknown): AppSettings {
   if (s.autoRecord !== undefined && typeof s.autoRecord !== 'boolean') {
     throw new AppError('CONFIG_INVALID', 'autoRecord 必须为布尔值');
   }
+  if (s.delayedStopEnabled !== undefined && typeof s.delayedStopEnabled !== 'boolean') {
+    throw new AppError('CONFIG_INVALID', 'delayedStopEnabled 必须为布尔值');
+  }
   if (s.confirmAfterComplete !== undefined && typeof s.confirmAfterComplete !== 'boolean') {
     throw new AppError('CONFIG_INVALID', 'confirmAfterComplete 必须为布尔值');
   }

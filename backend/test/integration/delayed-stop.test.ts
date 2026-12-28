@@ -20,6 +20,13 @@ it("延迟停止可改期或取消，旧录制的请求与计时均不会停止�
     displayName: "测试",
   });
   const current = () => manager.activeRecordingFor(room.id);
+  const toggle = (delayedStopEnabled: unknown) =>
+    app.inject({
+      method: "PUT",
+      url: "/api/v1/settings",
+      headers: { host: "127.0.0.1:43120" },
+      payload: { delayedStopEnabled },
+    });
   const schedule = (recordingId: string, minutes: number | null) =>
     app.inject({
       method: "POST",
@@ -33,6 +40,9 @@ it("延迟停止可改期或取消，旧录制的请求与计时均不会停止�
     await vi.waitFor(() =>
       expect(manager.activeRecordingSizes()[first]).toBeGreaterThan(13),
     );
+    expect((await schedule(first, 1)).json().error.code).toBe("CONFIG_INVALID");
+    expect((await toggle("true")).json().error.code).toBe("CONFIG_INVALID");
+    expect((await toggle(true)).json().settings.delayedStopEnabled).toBe(true);
     expect((await schedule(first, 1)).statusCode).toBe(200);
     await manager.stopRecording(room.id);
     await manager.maybeStartRecording(
@@ -49,6 +59,12 @@ it("延迟停止可改期或取消，旧录制的请求与计时均不会停止�
       "PREVIEW_NOT_RECORDING",
     );
     const stop = vi.spyOn(manager, "stopRecording");
+    await schedule(second, 1);
+    expect((await toggle(false)).json().settings.delayedStopEnabled).toBe(false);
+    expect(current()?.scheduledStopAt).toBeUndefined();
+    await toggle(true);
+    clock.advance(60_000);
+    expect(stop).not.toHaveBeenCalled();
     await schedule(second, 1);
     await schedule(second, null);
     expect(current()?.scheduledStopAt).toBeUndefined();
