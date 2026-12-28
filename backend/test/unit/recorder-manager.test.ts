@@ -2122,8 +2122,12 @@ describe("shared preview watchdog lifecycle", () => {
     clock.advance(5000);
     await services.manager.stopRecording(room.id);
     const gaps = services.recordings.listGaps(rec.id);
-    expect(gaps).toHaveLength(1);
-    expect(JSON.parse(gaps[0]!.evidence!).mediaPositionMs).toBe(3723);
+    expect(gaps).toHaveLength(2);
+    const jump = gaps.find(g => g.kind === "flv_timestamp_jump")!;
+    expect(jump.missingMs).toBe(0);
+    expect(JSON.parse(jump.evidence!).jumpMs).toBe(3723);
+    const tail = gaps.find(g => g.kind === "recording_tail")!;
+    expect(JSON.parse(tail.evidence!).mediaPositionMs).toBe(3723);
     await services.manager.stopPreviewStream(room.id);
   });
 

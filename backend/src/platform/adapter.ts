@@ -38,6 +38,8 @@ export interface StreamUrlResult {
   alternateUrls?: readonly string[];
   /** Same broadcast, same granted quality MPEG-TS playlists for on-demand repair. */
   recoveryPlaylists?: readonly string[];
+  /** Keep the original request order for sources without verified cross-CDN fallback. */
+  recoveryPlaylistMode?: "sequential";
 }
 
 export type RecordingSourceResult =

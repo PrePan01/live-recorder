@@ -17,6 +17,16 @@ function page(overrides = {}, roomId = '123') {
 }
 
 describe('XiaohongshuAdapter', () => {
+  it('offers only same-quality HLS for an FLV recording without changing the primary', async () => {
+    const h264 = ['720.flv', '720.m3u8', '360.m3u8'].map(name => ({
+      height: Number(name.split('.')[0]), master_url: 'https://live.xhscdn.com/' + name,
+    }));
+    const adapter = new XiaohongshuAdapter(async () => new Response(page({ pullConfig: { h264 } })));
+    expect(await adapter.getStreamUrl(roomUrl, '720p')).toMatchObject({
+      format: 'flv', url: 'https://live.xhscdn.com/720.flv', recoveryPlaylistMode: 'sequential', recoveryPlaylists: ['https://live.xhscdn.com/720.m3u8'],
+    });
+  });
+
   it.each([
     [[1080, 720, 540, 360], 540, '540p'],
     [[1080, 720, 360], 360, '360p'],

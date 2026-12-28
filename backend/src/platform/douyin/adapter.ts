@@ -4,7 +4,7 @@ import {
 } from "../status-fallback.js";
 import { DouyinEnterLog } from "./enter-log.js";
 import { normalizeDouyinUrl, parseDouyinRoomId } from "./url.js";
-import { explicitFlvBackup, pageStreamData } from "./backup.js";
+import { recoverySources, pageStreamData } from "./backup.js";
 import { AppError } from "../../types/error.js";
 import { checkDouyinCookieStatus } from "../../security/douyin-authorization.js";
 import type { NativeBrowserResponse } from "../native-browser.js";
@@ -66,6 +66,7 @@ interface DouyinEnterData {
     };
     stream_url?: {
       flv_pull_url?: Record<string, string>;
+      hls_pull_url_map?: Record<string, string>;
       default_resolution?: string;
       live_core_sdk_data?: { pull_data?: { stream_data?: unknown } };
     };
@@ -1291,15 +1292,15 @@ export class DouyinAdapter implements PlatformAdapter {
     }
     const picked = pickResolution(flv, quality);
     const broadcastId = entry.id_str ?? entry.id;
-    const backup = broadcastId && explicitFlvBackup(picked.url, [
+    const recovery = broadcastId ? recoverySources(picked.url, [
       entry.stream_url?.live_core_sdk_data?.pull_data?.stream_data,
       ...(data.pagePlaybackSources ?? (data.roomPageHtml ? pageStreamData(data.roomPageHtml) : [])),
-    ]);
+    ], entry.stream_url?.hls_pull_url_map?.[picked.key]) : {};
     return {
       url: picked.url,
       format: "flv",
       actualQuality: picked.quality,
-      ...(backup ? { alternateUrls: [backup] } : {}),
+      ...recovery,
       ...(entry.id_str || entry.id
         ? { streamSessionId: entry.id_str ?? entry.id }
         : {}),
@@ -1315,14 +1316,15 @@ export class DouyinAdapter implements PlatformAdapter {
 function pickResolution(
   flv: Record<string, string>,
   quality: Quality,
-): { url: string; quality: Quality } {
+): { key: string; url: string; quality: Quality } {
   const ordered = QUALITY_RESOLUTIONS[quality];
   for (const key of ordered) {
     if (flv[key])
-      return { url: flv[key]!, quality: RESOLUTION_QUALITY[key] ?? quality };
+      return { key, url: flv[key]!, quality: RESOLUTION_QUALITY[key] ?? quality };
   }
   const fallbackKey = Object.keys(flv)[0]!;
   return {
+    key: fallbackKey,
     url: flv[fallbackKey]!,
     quality: RESOLUTION_QUALITY[fallbackKey] ?? quality,
   };

@@ -2,7 +2,7 @@ import type { ErrorObject } from "../types/index.js";
 import type { StreamUrlResult } from "../platform/adapter.js";
 import type { FlvJoinState } from "./flv-handoff.js";
 
-export type StreamInput = Pick<StreamUrlResult, "url" | "format" | "youtube" | "headers" | "streamSessionId" | "alternateUrls" | "recoveryPlaylists">;
+export type StreamInput = Pick<StreamUrlResult, "url" | "format" | "youtube" | "headers" | "streamSessionId" | "alternateUrls" | "recoveryPlaylists" | "recoveryPlaylistMode">;
 
 /**
  * 续录选项：中断恢复后接着写同一个文件，而不是另开一个文件。
@@ -43,7 +43,12 @@ export interface FlvSourceAttempt {
   willTryNext?: boolean;
 }
 
+export type TimelineGap =
+  | { kind: "flv_timestamp_jump"; mediaPositionMs: number; track: "video" | "audio"; jumpMs: number }
+  | { kind: "hls_sequence_gap"; expectedSequence: number; firstSequence: number };
+
 export interface MediaRecovery {
+  timeline?: TimelineGap;
   method: "overlap" | "hls" | "source_clock" | "audio_clock" | "unverified";
   missingMs: number | null;
   restoredFrames?: number;
@@ -55,7 +60,7 @@ export type RecordingEvent =
   | { type: "flv_audio_changed" }
   | { type: "media_info"; source: { width: number; height: number; videoCodec: string; audioCodec: string } }
   | { type: "file_created"; filePath: string; readFileSize?: () => number }
-  | { type: "data"; chunk: Buffer; previewForwarded?: boolean; mediaTimestampMs?: number; receivedAt?: number }
+  | { type: "data"; chunk: Buffer; timeline?: TimelineGap; previewForwarded?: boolean; mediaTimestampMs?: number; receivedAt?: number }
   | { type: "preview_data"; chunk: Buffer; recordingOffsetMs?: number | null }
   | { type: "completed"; fileSize: number; endTimestampMs?: number; hlsCursor?: HlsCursor }
   | { type: "error"; error: ErrorObject; endTimestampMs?: number; hlsCursor?: HlsCursor }

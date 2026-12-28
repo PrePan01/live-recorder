@@ -8,12 +8,13 @@
   const MAX_RESPONSE_BYTES = 1024 * 1024;
 
   state.snapshot = () => {
-    const hasBackup = text => text.includes('backup_push_id') && /\\"backup\\"/.test(text);
+    const hasRecoverySource = text => (text.includes('backup_push_id') && /\\"backup\\"/.test(text)) ||
+      (text.includes('main_push_id') && /\\"hls\\"/.test(text) && /\\"flv\\"/.test(text));
     const captured = state.response;
     if (captured) {
       const playback = Array.from(document.scripts)
           .map(script => script.text)
-          .filter(text => text.includes('self.__pace_f.push') && hasBackup(text))
+          .filter(text => text.includes('self.__pace_f.push') && hasRecoverySource(text))
           .map(text => '<script>' + text + '</script>').join('');
       if (!playback) return captured;
       const combined = JSON.stringify({ ...JSON.parse(captured), roomPageHtml: playback });
@@ -29,7 +30,7 @@
     let size = encoder.encode(html).length;
     if (!html || size > MAX_RESPONSE_BYTES) return null;
     for (const text of flight) {
-      if (text.includes('roomStore') || !hasBackup(text)) continue;
+      if (text.includes('roomStore') || !hasRecoverySource(text)) continue;
       const entry = wrap(text);
       const bytes = encoder.encode(entry).length;
       if (size + bytes > MAX_RESPONSE_BYTES) continue;

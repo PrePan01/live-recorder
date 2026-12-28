@@ -3,7 +3,7 @@ import { mkdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { type RoomPolicySettings } from "../../config/room-policy.js";
 import type { MediaRecovery, StreamInput } from "../../recorder/engine.js";
-import { mediaHost } from "../../recorder/flv-handoff.js";
+import { createJoinState, mediaHost, supportsFlvJoin } from "../../recorder/flv-handoff.js";
 import { finalizeYoutube, youtubeSize } from "../../recorder/youtube-media.js";
 import { AppError } from "../../types/error.js";
 import type {
@@ -12,6 +12,7 @@ import type {
   RecordingEndReason,
   Room,
 } from "../../types/index.js";
+import { recordTimelineGap } from "./timeline-gap.js";
 import { DownloadSpeed } from "../download-speed.js";
 import type { Notifier } from "../notifier.js";
 import type { HealthProbe } from "../quality-health.js";
@@ -170,9 +171,8 @@ export class RecordingSessions {
         startedAt: new Date(start).toISOString(),
         endedAt: new Date(now).toISOString(),
         missingMs: gapMs,
-        kind: sleep
-          ? "system_sleep"
-          : isStallCause(session.gapCause) ? "source_stall" : "stream_disconnect",
+        kind: sleep ? "system_sleep" : recovery?.timeline?.kind ??
+          (isStallCause(session.gapCause) ? "source_stall" : "stream_disconnect"),
         evidence: JSON.stringify({
           gapStartAt: start,
           networkMs, recovery,
@@ -430,10 +430,9 @@ export class RecordingSessions {
         recordingId,
         timestampOffsetMs: session.timestampOffsetMs,
         ...(session.hlsCursor ? { hlsCursor: session.hlsCursor } : {}),
-        ...(settings.retry.maxAttempts !== 0 && !existingEngine && stream.format === "flv" &&
-            (room.platform === "bilibili" || room.platform === "douyin") ? {
+        ...(settings.retry.maxAttempts !== 0 && !existingEngine && supportsFlvJoin(room.platform, stream) ? {
           flvJoin: {
-            state: (session.flvJoinState ??= { keyframes: [] }),
+            state: (session.flvJoinState ??= createJoinState(room.platform, stream)),
             sameBroadcast: Boolean(stream.streamSessionId && stream.streamSessionId === previousBroadcast),
             ...(!stream.streamSessionId && !previousBroadcast && previousSource?.url
               ? { sameUrlWithoutId: previousSource.url } : {}),
@@ -558,6 +557,11 @@ export class RecordingSessions {
               this.services.mode === "fake" ||
               stream.format === "hls"
             ) {
+              if (event.timeline) {
+                if (session.gapStartAt !== null && recovery?.missingMs !== 0) {
+                  recovery = { method: "unverified", missingMs: null, ...recovery, timeline: event.timeline };
+                } else recordTimelineGap(this.services, session, now, event.timeline);
+              }
               this.settleRecordingGap(session, now, recovery);
               recovery = undefined;
             }

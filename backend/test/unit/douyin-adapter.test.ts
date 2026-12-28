@@ -10,16 +10,17 @@ it("preserves Douyin roomStore when optional webpage backup data exceeds the nat
   const flight = (data: unknown) => `self.__pace_f.push([1,${JSON.stringify(JSON.stringify(data))}])`;
   const main = flight({ roomStore: { padding: "主".repeat(330_000) } });
   const large = flight({ backup_push_id: 1, backup: { padding: "备".repeat(25_000) } });
+  const paired = flight({ common: { main_push_id: 1 }, data: { origin: { main: { flv: "a", hls: "b" } } } });
   const small = flight({ backup_push_id: 2, backup: { flv: "https://backup.douyincdn.com/live.flv" } });
   const window = {} as { __lrDouyinPage: { snapshot(): string } };
   runInNewContext(source, {
     window,
     location: { origin: "https://live.douyin.com", pathname: "/123456" },
-    document: { readyState: "complete", scripts: [large, main, small].map(text => ({ text })), addEventListener() {} },
+    document: { readyState: "complete", scripts: [large, main, small, paired].map(text => ({ text })), addEventListener() {} },
     XMLHttpRequest: class { send() {} },
     TextEncoder,
   });
-  expect(window.__lrDouyinPage.snapshot()).toBe(`<script>${main}</script><script>${small}</script>`);
+  expect(window.__lrDouyinPage.snapshot()).toBe(`<script>${main}</script><script>${small}</script><script>${paired}</script>`);
 });
 
 function mockFetcher(resolver: (url: string) => unknown): typeof fetch {
@@ -61,6 +62,20 @@ function livePayload(overrides: Record<string, unknown> = {}): unknown {
 }
 
 describe("DouyinAdapter", () => {
+  it.each([
+    ["https://pull-hls.douyincdn.com/live/stream_hd.m3u8?sig=1", true],
+    ["https://pull-hls-f1.douyinliving.com/live/stream_hd/playlist.m3u8?sig=2", true],
+    ["https://pull-hls.douyincdn.com/live/stream_ld.m3u8", false],
+    ["https://pull-hls.douyincdn.com.invalid/live/stream_hd.m3u8", false],
+    ["https://user@pull-hls.douyincdn.com/live/stream_hd.m3u8", false],
+  ] as const)("pairs an explicit HLS map only with the selected stream: %s", async (url, valid) => {
+    const adapter = new DouyinAdapter(mockFetcher(() => livePayload({ stream_url: {
+      flv_pull_url: { FULL_HD1: "https://pull-flv.douyincdn.com/live/stream_hd.flv" },
+      hls_pull_url_map: { FULL_HD1: url },
+    } })));
+    const stream = await adapter.getStreamUrl("https://live.douyin.com/123456", "original", "sessionid=test");
+    expect(stream.recoveryPlaylists).toEqual(valid ? [url] : undefined);
+  });
   it.each(["compatible", "different codec", "different main", "no backup"] as const)(
     "collects only an explicit same-quality FLV backup from separate webpage data: %s",
     async scenario => {
@@ -74,6 +89,7 @@ describe("DouyinAdapter", () => {
         data: { origin: {
           main: {
             flv: scenario === "different main" ? primary.replace("/live.flv", "/other.flv") : primary.replace("legacy=1", "sdk=1"),
+            hls: "https://pull-hls-f11.douyinliving.com/stage/live.m3u8?sig=one",
             sdk_params: JSON.stringify(params),
           },
           ...(scenario === "no backup" ? {} : { backup: {
@@ -97,6 +113,8 @@ describe("DouyinAdapter", () => {
       expect(live.stream.url).toBe(primary);
       const expected = scenario === "compatible" ? [backup] : undefined;
       expect(live.stream.alternateUrls).toEqual(expected);
+      expect(live.stream.recoveryPlaylists).toEqual(scenario === "different main" ? undefined :
+        ["https://pull-hls-f11.douyinliving.com/stage/live.m3u8?sig=one"]);
       const detection = await adapter.checkLiveStatus(room, cookie);
       expect(adapter.getStreamUrlFromStatus(room, "original", cookie, detection)?.alternateUrls).toEqual(expected);
     },

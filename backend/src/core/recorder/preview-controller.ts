@@ -5,6 +5,7 @@ import path from "node:path";
 import { type RoomPolicySettings } from "../../config/room-policy.js";
 import type { PreviewSourceResult } from "../../platform/adapter.js";
 import { BufferedRecordingWriter } from "../../recorder/buffered-writer.js";
+import { createJoinState, supportsFlvJoin } from "../../recorder/flv-handoff.js";
 import { HighlightBuffer } from "../../recorder/highlight-buffer.js";
 import {
   FlvTimestampNormalizer,
@@ -13,6 +14,7 @@ import {
 import { SeekIndexWriter, endSeekWriter } from "../../storage/seek-index.js";
 import { AppError } from "../../types/error.js";
 import type { AppSettings, ErrorObject, Room } from "../../types/index.js";
+import { recordTimelineGap } from "./timeline-gap.js";
 import { DownloadSpeed } from "../download-speed.js";
 import type { Notifier } from "../notifier.js";
 import { type PerformanceTrace } from "../performance-diagnostics.js";
@@ -692,11 +694,13 @@ export class PreviewController {
     const data = Buffer.concat(recording.normalizer.push(Buffer.from(chunk)));
     const tags = recording.pendingTags.splice(0);
     const timestamp = recording.normalizer.lastTimestampMs;
+    const timeline = recording.normalizer.takeTimelineGap();
     // Upstream arrival and durable file progress are separate facts.
     this.host.settleRecordingGap(recording.session, receivedAt);
     recording.session.lastDataAt = receivedAt;
     if (!data.length) return;
     await recording.bufferedWriter.write(data, () => {
+      if (timeline) recordTimelineGap(this.services, recording.session, receivedAt, timeline);
       recording.session.size += data.length;
       recording.session.timestampOffsetMs = timestamp;
       recording.session.mediaPositionMs = timestamp;
@@ -816,11 +820,11 @@ export class PreviewController {
       seekWriter,
       // 预览流的时间戳从打开观看起计算；录制文件须在本次开始处重新归零。
       normalizer: new FlvTimestampNormalizer({
+        recordingId: recording.id,
         rebaseFromFirstMedia: true,
         appendBaseBytes: 0,
-        ...((room.platform === "bilibili" || room.platform === "douyin") && previewSession.input?.format === "flv"
-          ? { joinState: (session.flvJoinState ??= { keyframes: [],
-            ...(room.platform === "bilibili" ? { audioHistory: [] } : {}) }) } : {}),
+        ...(previewSession.input && supportsFlvJoin(room.platform, previewSession.input)
+          ? { joinState: (session.flvJoinState ??= createJoinState(room.platform, previewSession.input)) } : {}),
         ...(seekWriter
           ? {
               onTag: (info: FlvTagInfo) => pendingTags.push(info),

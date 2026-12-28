@@ -37,6 +37,16 @@ export function signHuyaLine(antiCode: string, stream: string, uid: string, now:
   return params;
 }
 
+function mediaUrl(line: HuyaLine, params: URLSearchParams, ratio: number): string {
+  if (ratio) params.set('ratio', String(ratio));
+  else params.delete('ratio');
+  params.set('codec', '264');
+  const url = new URL(line.base.href);
+  url.pathname = `${url.pathname.replace(/\/$/, '')}/${line.name}.${line.suffix}`;
+  url.search = params.toString();
+  return url.href;
+}
+
 export class HuyaAdapter extends HttpLiveAdapter<'huya', HuyaRoom> {
   readonly platform = 'huya' as const;
   private guest?: { uid: string; expiresAt: number };
@@ -81,14 +91,22 @@ export class HuyaAdapter extends HttpLiveAdapter<'huya', HuyaRoom> {
         const now = Date.now();
         const forceRefresh = line.format === 'flv' && (room.category === 1663 || room.category === 1 || Boolean(avoid));
         const params = await this.playbackParams(room, line, uid, accountUid ? cookie : undefined, now, forceRefresh);
-        if (selected.ratio) params.set('ratio', String(selected.ratio));
-        else params.delete('ratio');
-        params.set('codec', '264');
-        const url = new URL(line.base.href);
-        url.pathname = `${url.pathname.replace(/\/$/, '')}/${line.name}.${line.suffix}`;
-        url.search = params.toString();
+        const playlists = new Set<string>();
+        const alternates = new Set<string>();
+        if (line.format === 'flv' && room.live.streamSessionId) {
+          for (const candidate of lines) {
+            if (candidate.name !== line.name || candidate.base.hostname === avoid) continue;
+            if (candidate.format === 'flv' && candidate.base.hostname === line.base.hostname) continue;
+            const targets = candidate.format === 'hls' ? playlists : alternates;
+            if (targets.size >= 2) continue;
+            const signed = signHuyaLine(candidate.antiCode, candidate.name, uid, now);
+            if (signed) targets.add(mediaUrl(candidate, signed, selected.ratio));
+          }
+        }
         return {
-          url: url.href, format: line.format, actualQuality: selected.quality,
+          ...(alternates.size ? { alternateUrls: [...alternates] } : {}),
+          ...(playlists.size ? { recoveryPlaylists: [...playlists] } : {}),
+          url: mediaUrl(line, params, selected.ratio), format: line.format, actualQuality: selected.quality,
           ...(room.live.streamSessionId ? { streamSessionId: room.live.streamSessionId } : {}),
           headers: sameSiteHeaders(this.platform, room.id),
         };

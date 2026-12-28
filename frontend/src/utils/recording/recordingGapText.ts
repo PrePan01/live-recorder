@@ -41,6 +41,10 @@ export function recordingGapText(
   gap: RecordingGap,
   platform?: Platform,
 ): { status: string; reason: string } {
+  if (gap.kind === "flv_timestamp_jump")
+    return { status: "时间轴跳跃", reason: "直播源的音视频时间戳发生跳跃，可能缺失部分内容。" };
+  if (gap.kind === "hls_sequence_gap")
+    return { status: "分片缺失", reason: "直播播放列表跳过了部分分片，无法确认缺失时长。" };
   if (gap.kind === "system_sleep") {
     return { status: "系统唤醒", reason: "系统休眠，录制中断" };
   }

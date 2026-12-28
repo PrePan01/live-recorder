@@ -13,6 +13,11 @@ const gap = (patch: Partial<RecordingGap> = {}): RecordingGap => ({
 });
 
 describe("recordingGapText", () => {
+  it.each([["flv_timestamp_jump", "时间轴跳跃"], ["hls_sequence_gap", "分片缺失"]] as const)(
+    "describes %s without claiming an exact duration", (kind, status) => {
+      expect(recordingGapText(gap({ kind, missingMs: 0 })).status).toBe(status);
+    },
+  );
   it("labels confirmed system sleep in plain language", () => {
     expect(recordingGapText(gap({ kind: "system_sleep" })))
       .toEqual({ status: "系统唤醒", reason: "系统休眠，录制中断" });

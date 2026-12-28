@@ -164,7 +164,8 @@ export class YoutubeHlsSource {
     } finally {
       clearTimeout(timer);
     }
-    if (!response.ok || !response.body) return response;
+    if (!response.ok) return response;
+    if (!response.body) throw new Error('Empty YouTube media response');
 
     // The connection may legitimately take longer to deliver a large segment.
     // Watch each upstream read while demand exists, rather than its total age.
@@ -174,20 +175,32 @@ export class YoutubeHlsSource {
       void reader.cancel().catch(() => undefined);
     });
     health.received(false);
+    // Keep the first read inside the existing retry budget. Once bytes have
+    // reached FFmpeg, restarting this request could duplicate media.
+    const read = async () => {
+      health.begin();
+      try {
+        const result = await reader.read();
+        health.check();
+        return result;
+      } catch (error) {
+        health.check();
+        throw error;
+      } finally {
+        health.pause();
+      }
+    };
+    const first = await read();
+    if (first.done || !first.value.byteLength) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error('Empty YouTube media response');
+    }
     const body = new ReadableStream<Uint8Array>({
+      start(output) { output.enqueue(first.value); },
       async pull(output) {
-        health.begin();
-        try {
-          const result = await reader.read();
-          health.check();
-          if (result.done) output.close();
-          else output.enqueue(result.value);
-        } catch (error) {
-          health.check();
-          throw error;
-        } finally {
-          health.pause();
-        }
+        const result = await read();
+        if (result.done) output.close();
+        else output.enqueue(result.value);
       },
       cancel(reason) {
         health.pause();
