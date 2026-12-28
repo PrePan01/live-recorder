@@ -136,7 +136,7 @@ export default function ResetSettingsCard({
             </Button>
           </Space>
           <Typography.Text type="secondary">
-            导出包含当前配置、房间、告警、录制历史数据与开播预测记录，不包含录像文件或密码/Cookie/令牌。凭证恢复后需重新填写。
+            完整备份包含配置、房间、录制计划、告警、录制历史和开播预测，不含录像文件和登录凭证。恢复后需重新填写凭证。文件含房间链接和本地路径，请妥善保管。
           </Typography.Text>
           <Checkbox
             checked={keepRecordings}

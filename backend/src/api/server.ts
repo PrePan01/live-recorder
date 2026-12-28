@@ -202,7 +202,7 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   registerStorageRoutes(app, services);
   registerAlertRoutes(app, services);
   registerServiceRoutes(app, services, () => taskWrites.size > 0);
-  registerConfigRoutes(app, services, () => analytics.invalidate());
+  app.register(async scope => { registerConfigRoutes(scope, services, () => analytics.invalidate()); });
   registerTagRoutes(app, services);
   registerSearchRoutes(app, services);
   registerStatsRoutes(app, services, analytics);

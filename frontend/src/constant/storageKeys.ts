@@ -1,5 +1,6 @@
 export const LOCAL_STORAGE_KEYS = {
   theme: "live-recorder-theme",
+  backupReceipt: "lr-backup-receipt:",
   appearance: "live-recorder-appearance",
   sidebarCollapsed: "lr-sidebar-collapsed",
   monitorView: "lr-monitor-view",

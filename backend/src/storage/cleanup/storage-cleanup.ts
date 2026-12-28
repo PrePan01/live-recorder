@@ -164,6 +164,14 @@ export class StorageCleanup {
     return run;
   }
 
+  /** 备份合并期间不能并行执行清理或确认旧上限。 */
+  serializeBackupRestore<T>(apply: () => T): Promise<T> {
+    return this.serialize(async () => {
+      this.assertNotResetting();
+      return apply();
+    });
+  }
+
   /** True while cleanup is executing, planning or holding queued work. */
   get busy(): boolean {
     return (

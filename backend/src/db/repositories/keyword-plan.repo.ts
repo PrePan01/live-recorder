@@ -37,7 +37,12 @@ export class KeywordPlanRepository {
   private readonly enabledByRoom = new Map<string, Map<string, KeywordRule>>();
 
   constructor(private db: DB) {
-    const rows = db
+    this.reloadIndex();
+  }
+
+  reloadIndex(): void {
+    this.clearIndex();
+    const rows = this.db
       .prepare("SELECT * FROM recording_keyword_plans WHERE enabled = 1")
       .all() as KeywordPlanRow[];
     for (const row of rows) this.index(rowToPlan(row));
@@ -110,12 +115,12 @@ export class KeywordPlanRepository {
     return row && rowToPlan(row);
   }
 
-  create(roomId: string, input: KeywordPlanInput): KeywordPlan {
+  create(roomId: string, input: KeywordPlanInput, id = newId("kwp")): KeywordPlan {
     const now = nowIso();
     const plan = {
       ...input,
       roomId,
-      id: newId("kwp"),
+      id,
       createdAt: now,
       updatedAt: now,
     };

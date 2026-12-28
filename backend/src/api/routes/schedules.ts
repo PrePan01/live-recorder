@@ -8,7 +8,7 @@ const DAYS: ScheduleDay[] = [0, 1, 2, 3, 4, 5, 6];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 校验并标准化计划输入。 */
-function validateSchedule(input: {
+export function validateSchedule(input: {
   daysOfWeek?: unknown;
   startTime?: unknown;
   endTime?: unknown;

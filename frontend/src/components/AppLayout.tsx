@@ -90,6 +90,11 @@ export default function AppLayout() {
   const { mode } = useAppTheme();
   const [sidebarCollapsed, setSidebarCollapsed] =
     useState(readSidebarCollapsed);
+  useEffect(() => {
+    const restore = () => setSidebarCollapsed(readSidebarCollapsed());
+    window.addEventListener("lr-sidebar-restored", restore);
+    return () => window.removeEventListener("lr-sidebar-restored", restore);
+  }, []);
   const [sidebarBelowBreakpoint, setSidebarBelowBreakpoint] = useState(false);
 
   useEffect(() => {
