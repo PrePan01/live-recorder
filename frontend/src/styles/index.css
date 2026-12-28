@@ -29,6 +29,7 @@
 @import './components/room-avatar.css';
 @import './pages/monitor/room-stats.css';
 @import './components/recording/stop-button.css';
+@import './components/recording/keep-notice.css';
 @import './pages/monitor/room-card.css';
 @import './pages/monitor/room-cover.css';
 @import './pages/monitor/room-warning.css';

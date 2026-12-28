@@ -149,7 +149,7 @@ interface RecordingState {
   completionNotice: Recording | null;
   /** #220/#221：录制完成进入「待确认保留」态的录制（SSE recording:updated 到 awaiting_confirmation 时设置）。 */
   pendingConfirm: Recording | null;
-  /** 按事件到达顺序逐个询问，队首为 pendingConfirm。 */
+  /** 按事件到达顺序同时展示，各自从出现时开始自动保留倒计时。 */
   pendingConfirmQueue: Recording[];
   /** #221：清空待确认保留提示（决策后或弹窗关闭）。 */
   clearPendingConfirm: (recordingId?: string) => void;

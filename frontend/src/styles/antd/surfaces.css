@@ -9,6 +9,7 @@
 .ant-picker-dropdown,
 .ant-message-notice-content,
 .ant-notification-notice,
+.lr-keep-notice,
 .ant-alert,
 .ant-result {
   color: var(--lr-text) !important;
@@ -67,6 +68,7 @@
   border-top-color: var(--lr-primary) !important;
 }
 
+.lr-keep-notice-title,
 .ant-modal-header,
 .ant-drawer-header {
   border-bottom: 3px solid var(--lr-ink) !important;
@@ -74,6 +76,7 @@
   background: var(--lr-yellow) !important;
 }
 
+.lr-keep-notice-title,
 .ant-modal-title,
 .ant-drawer-title {
   color: #000 !important;
