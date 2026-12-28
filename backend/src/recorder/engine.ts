@@ -80,6 +80,9 @@ export function recordingFileCreated(
 }
 
 export interface RecordingEngine {
+  /** Validate a cached source before creating history. The next start consumes this connection. */
+  prepareFlv?(input: StreamInput): Promise<void>;
+  discardPreparedFlv?(): void;
   /** 在网络块到达时采样，独立于归一化、暂存及写盘进度。 */
   setDownloadObserver?(observer: (bytes: number) => void): void;
   setStartupObserver?(observer: (stage: string) => void): void;

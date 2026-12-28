@@ -24,8 +24,8 @@ const UA =
 type EnterLane = "interactive" | "background";
 const PLATFORM_REQUEST_TIMEOUT_MS = 8_000;
 const PLATFORM_REQUEST_ATTEMPTS = 2;
-const PREVIEW_DETECTION_TTL_MS = 120_000;
-const MAX_PREVIEW_DETECTIONS = 256;
+const DETECTION_TTL_MS = 120_000;
+const MAX_DETECTIONS = 256;
 const REFLOW_TIMEOUT_MS = 5_000;
 const REFLOW_URL = "https://webcast.amemv.com/webcast/room/reflow/info/";
 const MOBILE_UA =
@@ -86,7 +86,7 @@ interface DouyinEnterResponse {
 
 type DouyinRoom = NonNullable<DouyinEnterData["data"]>[number];
 
-interface PreviewDetection {
+interface RecentDetection {
   authorizationRevision: number;
   observedAt: number;
   status?: LiveStatusResult;
@@ -171,7 +171,7 @@ function httpFlvUrls(
   );
 }
 
-function isUsablePreviewUrl(raw: string): boolean {
+function isUsableStreamUrl(raw: string): boolean {
   try {
     const url = new URL(raw);
     if (url.protocol !== "http:" && url.protocol !== "https:") return false;
@@ -362,7 +362,7 @@ export class DouyinAdapter implements PlatformAdapter {
     Pick<LiveStatusResult, "streamSessionId" | "streamTitle">,
     { roomId: string; cookie: string; entry: DouyinRoom; pagePlaybackSources?: unknown[] }
   >();
-  private readonly previewDetections = new Map<string, PreviewDetection>();
+  private readonly recentDetections = new Map<string, RecentDetection>();
   private nickCache = new Map<
     string,
     { name: string; avatar: string | null; at: number }
@@ -917,9 +917,14 @@ export class DouyinAdapter implements PlatformAdapter {
     throw lastError;
   }
 
+  checkLiveStatusForStartup(roomUrl: string, cookie?: string): Promise<LiveStatusResult> {
+    return this.checkLiveStatus(roomUrl, cookie, "interactive");
+  }
+
   async checkLiveStatus(
     roomUrl: string,
     cookie?: string,
+    lane: EnterLane = "background",
   ): Promise<LiveStatusResult> {
     const roomId = this.parseRoomId(roomUrl);
     if (!roomId) {
@@ -932,7 +937,7 @@ export class DouyinAdapter implements PlatformAdapter {
         ).toObject(),
       };
     }
-    this.previewDetections.delete(roomId);
+    this.recentDetections.delete(roomId);
     // 抖音未登录（本地没有 Cookie）时必须登录授权才能检测/观看/录制：不做任何匿名请求。
     // 匿名 enter 请求的结果不可靠——有时返回看似正常的数据（房间被判成离线，卡片上看不到
     // 任何报错，用户不知道要登录），有时长时间不返回，把房间一直留在「检测中」。直接按访问
@@ -947,17 +952,17 @@ export class DouyinAdapter implements PlatformAdapter {
         ).toObject(),
       };
     }
-    const detection: PreviewDetection = {
+    const detection: RecentDetection = {
       authorizationRevision: this.authorizationRevision(),
       observedAt: performance.now(),
     };
-    const oldest = this.previewDetections.keys().next().value;
-    if (oldest !== undefined && this.previewDetections.size >= MAX_PREVIEW_DETECTIONS)
-      this.previewDetections.delete(oldest);
-    this.previewDetections.set(roomId, detection);
+    const oldest = this.recentDetections.keys().next().value;
+    if (oldest !== undefined && this.recentDetections.size >= MAX_DETECTIONS)
+      this.recentDetections.delete(oldest);
+    this.recentDetections.set(roomId, detection);
     let data: DouyinEnterResponse;
     try {
-      data = await this.fetchRoomInfoWithRetry(roomId, cookie, "background");
+      data = await this.fetchRoomInfoWithRetry(roomId, cookie, lane);
       detection.observedAt = performance.now();
     } catch (err) {
       if (err instanceof AppError) {
@@ -1081,7 +1086,7 @@ export class DouyinAdapter implements PlatformAdapter {
     });
     // Reuse only a known broadcast and the most recent check for this room.
     if ((entry.id_str ?? entry.id) &&
-        this.previewDetections.get(roomId) === detection &&
+        this.recentDetections.get(roomId) === detection &&
         detection.authorizationRevision === this.authorizationRevision())
       detection.status = result;
     return result;
@@ -1144,7 +1149,7 @@ export class DouyinAdapter implements PlatformAdapter {
       detected.roomId !== this.parseRoomId(roomUrl)
     )
       return;
-    return this.streamFromRoomInfo(
+    const stream = this.streamFromRoomInfo(
       {
         status_code: 0, data: { data: [detected.entry] },
         ...(detected.pagePlaybackSources ? { pagePlaybackSources: detected.pagePlaybackSources } : {}),
@@ -1153,6 +1158,18 @@ export class DouyinAdapter implements PlatformAdapter {
       quality,
       cookie,
     );
+    return isUsableStreamUrl(stream.url) ? stream : undefined;
+  }
+
+  // One observation, one consumer. A failed connection must never reuse it.
+  takeRecentDetection(roomUrl: string): LiveStatusResult | undefined {
+    const id = this.parseRoomId(roomUrl);
+    if (!id) return;
+    const entry = this.recentDetections.get(id);
+    if (!entry?.status) return;
+    this.recentDetections.delete(id);
+    if (entry.authorizationRevision === this.authorizationRevision() &&
+        performance.now() - entry.observedAt < DETECTION_TTL_MS) return entry.status;
   }
 
   async resolvePreviewSource(
@@ -1161,18 +1178,10 @@ export class DouyinAdapter implements PlatformAdapter {
     cookie?: string,
     context?: { fresh?: boolean },
   ): Promise<PreviewSourceResult> {
-    const roomId = this.parseRoomId(roomUrl);
-    const detected = roomId ? this.previewDetections.get(roomId) : undefined;
-    if (roomId && detected?.status) {
-      // Use each observation once. A failed CDN connection must get a fresh URL.
-      this.previewDetections.delete(roomId);
-      if (!context?.fresh &&
-          detected.authorizationRevision === this.authorizationRevision() &&
-          performance.now() - detected.observedAt < PREVIEW_DETECTION_TTL_MS) {
-        const stream = this.getStreamUrlFromStatus(roomUrl, quality, cookie, detected.status);
-        if (stream && isUsablePreviewUrl(stream.url))
-          return { status: "live", stream, reusedDetection: true };
-      }
+    const status = this.takeRecentDetection(roomUrl);
+    if (status && !context?.fresh) {
+      const stream = this.getStreamUrlFromStatus(roomUrl, quality, cookie, status);
+      if (stream) return { status: "live", stream, reusedDetection: true };
     }
     return this.resolveRecordingSource(roomUrl, quality, cookie);
   }

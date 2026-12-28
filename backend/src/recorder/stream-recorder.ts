@@ -302,7 +302,34 @@ export class StreamRecordingEngine implements RecordingEngine {
 
   setRecordingActive(active: boolean): void { this.recordingActive = active; }
 
+  private prepared?: { url: string; body: ReadableStream<Uint8Array> };
+
+  async prepareFlv(input: StreamInput): Promise<void> {
+    const request = this.controller = new AbortController();
+    const budget = Math.min(3000, this.stallTimeoutMs);
+    const timer = setTimeout(() => request.abort(), budget);
+    try {
+      const response = await this.fetchResponse(input.url, input.headers, "拉流", request, budget);
+      const probe = await inspectFlv(response.body!, request.signal);
+      request.signal.throwIfAborted();
+      this.prepared = { url: input.url, body: probe.replay };
+    } catch (error) {
+      request.abort();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  discardPreparedFlv(): void {
+    if (!this.prepared) return;
+    this.controller?.abort();
+    void this.prepared.body.cancel().catch(() => undefined);
+    delete this.prepared;
+  }
+
   stop(): Promise<void> {
+    this.discardPreparedFlv();
     this.stopped = true;
     this.controller?.abort();
     return Promise.resolve();
@@ -314,7 +341,9 @@ export class StreamRecordingEngine implements RecordingEngine {
     resume?: RecordingResumeOptions,
   ): AsyncIterable<RecordingEvent> {
     this.stopped = false;
-    this.controller = new AbortController();
+    if (this.prepared && (input.url !== this.prepared.url || input.format !== "flv" || resume?.append))
+      this.discardPreparedFlv();
+    if (!this.prepared) this.controller = new AbortController();
     this.dataIntervalMs = input.format === "hls" ? 10_000 : 0;
     // 本段一个字节都没拿到就中断时，把传入的偏移原样带回，
     // 避免上层把续录偏移重置为 0、导致下一段时间轴跳回开头。
@@ -351,9 +380,11 @@ export class StreamRecordingEngine implements RecordingEngine {
     input: StreamInput, outputPath: string | null, resume?: RecordingResumeOptions,
   ): AsyncIterable<RecordingEvent> {
     const join = resume?.flvJoin;
+    const prepared = this.prepared;
+    delete this.prepared;
     if (!join || !outputPath) {
-      const response = await this.fetchResponse(input.url, input.headers, "拉流");
-      yield* this.runFlv(response.body!, outputPath, resume);
+      const body = prepared?.body ?? (await this.fetchResponse(input.url, input.headers, "拉流")).body!;
+      yield* this.runFlv(body, outputPath, resume);
       return;
     }
     const parent = this.controller!.signal;
@@ -388,7 +419,8 @@ export class StreamRecordingEngine implements RecordingEngine {
       let inspected: Awaited<ReturnType<typeof inspectFlv>> | undefined;
       let admitted = false;
       try {
-        const response = await this.fetchResponse(url, input.headers, "拉流", request, budget);
+        const response = index === 0 && prepared ? { body: prepared.body, status: 200 }
+          : await this.fetchResponse(url, input.headers, "拉流", request, budget);
         body = response.body!;
         join.attempt({ url, remaining, stage: "connected", elapsedMs: Math.round(performance.now() - started), httpStatus: response.status });
         const append = resume.append && (join.state.keyframes.length > 0 ||

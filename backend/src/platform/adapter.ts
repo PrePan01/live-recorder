@@ -54,6 +54,7 @@ export interface PlatformAdapter {
   noteMediaSourceFailure?(roomUrl: string, sourceUrl: string): void;
   resolveRoomUrl?(rawUrl: string, cookie?: string): Promise<string>;
   getRoomPageUrl?(rawUrl: string): string | undefined;
+  takeRecentDetection?(roomUrl: string): LiveStatusResult | undefined;
   checkLiveStatusForStartup?(roomUrl: string, cookie?: string): Promise<LiveStatusResult>;
   resolvePreviewSource?(
     roomUrl: string,

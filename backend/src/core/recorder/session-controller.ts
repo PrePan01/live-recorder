@@ -430,7 +430,7 @@ export class RecordingSessions {
         recordingId,
         timestampOffsetMs: session.timestampOffsetMs,
         ...(session.hlsCursor ? { hlsCursor: session.hlsCursor } : {}),
-        ...(settings.retry.maxAttempts !== 0 && !existingEngine && supportsFlvJoin(room.platform, stream) ? {
+        ...(settings.retry.maxAttempts !== 0 && (!existingEngine || existingEngine.prepareFlv) && supportsFlvJoin(room.platform, stream) ? {
           flvJoin: {
             state: (session.flvJoinState ??= createJoinState(room.platform, stream)),
             sameBroadcast: Boolean(stream.streamSessionId && stream.streamSessionId === previousBroadcast),
@@ -670,6 +670,7 @@ export class RecordingSessions {
         "recorder",
       );
     } finally {
+      existingEngine?.discardPreparedFlv?.();
       this.services.clock.clearTimeout(pendingTimeout);
     }
   }

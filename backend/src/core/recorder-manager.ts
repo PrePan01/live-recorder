@@ -8,7 +8,8 @@ import {
   type RoomPolicySettings,
 } from "../config/room-policy.js";
 import { HighlightBuffer } from "../recorder/highlight-buffer.js";
-import type { StreamInput } from "../recorder/engine.js";
+import type { StreamUrlResult } from "../platform/adapter.js";
+import type { RecordingEngine, StreamInput } from "../recorder/engine.js";
 import {
   recordingFilePath,
   reserveRecordingPath,
@@ -46,6 +47,15 @@ import type {
 import { fileCreateError, writeFailure } from "./recording-failure.js";
 import type { Services } from "./services.js";
 
+interface RecordingStartOptions {
+  manual?: boolean;
+  scheduled?: boolean;
+  liveStartedAt?: string | null;
+  douyinAuthorizationRevision?: number;
+  reuseDetection?: boolean;
+  origin?: import("../types/index.js").RecordingOrigin;
+}
+
 export class RecorderManager {
   private readonly sessionController: RecordingSessions;
   private readonly previewController: PreviewController;
@@ -80,6 +90,7 @@ export class RecorderManager {
   }
   /** 正在退出：只等写流落盘，不再收尾/通知/跑后处理（状态交给下次启动的恢复流程）。 */
   private shuttingDown = false;
+  private readonly preparingStreams = new Set<RecordingEngine>();
   wallRecorder: import("../recorder/wall-recording.js").WallRecorder | null = null;
 
   private updateReservedUntil = 0;
@@ -133,6 +144,7 @@ export class RecorderManager {
     await this.services.clipQueueManager?.shutdown();
     this.shuttingDown = true;
     const pending: Promise<void>[] = [this.services.danmaku.shutdown()];
+    for (const engine of this.preparingStreams) pending.push(engine.stop());
     for (const abort of this.clipExportAborts.values()) abort.abort();
     pending.push(...this.clipExportJobs.values());
     for (const session of [...this.active.values()]) {
@@ -829,13 +841,7 @@ export class RecorderManager {
   async maybeStartRecording(
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
-    opts: {
-      manual?: boolean;
-      scheduled?: boolean;
-      liveStartedAt?: string | null;
-      douyinAuthorizationRevision?: number;
-      origin?: import("../types/index.js").RecordingOrigin;
-    } = {},
+    opts: RecordingStartOptions = {},
   ): Promise<boolean> {
     const startupTrace = this.beginStartupTrace("recording_start", room);
     if (this.services.resetting) {
@@ -893,22 +899,51 @@ export class RecorderManager {
     return this.services.recordings.activeCount() + starting;
   }
 
+  private assertManualSourceCurrent(revision: number | undefined): void {
+    if (this.shuttingDown || this.services.douyinAuthorization.revision !== revision)
+      throw new AppError("RECORDING_NOT_AVAILABLE", "录制环境已变化，请重新开始录制", { retryable: true });
+  }
+
+  private async refreshManualSource(room: Room, quality: RecordingStartupSettings["quality"],
+    cookie: string | undefined, revision: number | undefined) {
+    this.assertManualSourceCurrent(revision);
+    const adapter = this.services.adapterFor(room.platform);
+    const status = await (adapter.checkLiveStatusForStartup?.(room.url, cookie)
+      ?? adapter.checkLiveStatus(room.url, cookie));
+    this.assertManualSourceCurrent(revision);
+    if (status.error) throw AppError.fromObject(status.error);
+    if (status.status !== "live")
+      throw new AppError("RECORDING_NOT_AVAILABLE", "直播间未开播，无法手动录制", { retryable: false });
+    const stream = adapter.getStreamUrlFromStatus?.(room.url, quality, cookie, status);
+    if (!stream) throw new AppError("STREAM_URL_EXPIRED", "直播地址已失效，请重新开始录制", { retryable: true });
+    return { status, stream };
+  }
+
+  private async prepareDetectedStream(stream: StreamUrlResult, trace: PerformanceTrace) {
+    const engine = this.services.engineFor("douyin");
+    if (!engine.prepareFlv) return;
+    this.preparingStreams.add(engine);
+    try {
+      await engine.prepareFlv(stream);
+      trace.mark("stream_url_reused");
+      return engine;
+    } catch (error) {
+      if (this.shuttingDown || (error instanceof AppError && error.details?.httpStatus === 429)) throw error;
+      trace.mark("cached_stream_failed");
+    } finally {
+      this.preparingStreams.delete(engine);
+    }
+  }
+
   private async maybeStartRecordingInternal(
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
-    opts: {
-      manual?: boolean;
-      scheduled?: boolean;
-      liveStartedAt?: string | null;
-      douyinAuthorizationRevision?: number;
-      origin?: import("../types/index.js").RecordingOrigin;
-    } = {},
+    opts: RecordingStartOptions = {},
     startupTrace: PerformanceTrace,
   ): Promise<boolean> {
     this.detachHighlightBufferForRecording(room.id);
     startupTrace.mark("highlight_buffer_stopped");
     const settings = this.settingsForRecording(room);
-    let sessionId = status.streamSessionId ?? null;
     if (
       !opts.manual &&
       !opts.scheduled &&
@@ -971,8 +1006,10 @@ export class RecorderManager {
         : null;
     if (room.platform === "youtube" && !nativeEngine)
       await this.stopPreviewStream(room.id, true);
-    let nativeEngineStarted = false;
-    let stream: import("../platform/adapter.js").StreamUrlResult;
+    let engineTransferred = false;
+    let cachedEngine: RecordingEngine | undefined;
+    let cachedCookie: string | undefined;
+    let stream: StreamUrlResult;
     if (nativeEngine && nativePreview?.input) {
       stream = {
         ...nativePreview.input,
@@ -990,9 +1027,17 @@ export class RecorderManager {
         opts.douyinAuthorizationRevision === this.services.douyinAuthorization.revision
         ? adapter.getStreamUrlFromStatus?.(room.url, settings.quality, cookie, status)
         : undefined;
-      stream = detectedStream ?? await adapter.getStreamUrl(room.url, settings.quality, cookie);
+      if (room.platform === "douyin" && opts.manual && opts.reuseDetection) {
+        if (detectedStream && cookie) {
+          stream = detectedStream;
+          cachedCookie = cookie;
+        } else {
+          ({ status, stream } = await this.refreshManualSource(room, settings.quality, cookie, opts.douyinAuthorizationRevision));
+        }
+      } else {
+        stream = detectedStream ?? await adapter.getStreamUrl(room.url, settings.quality, cookie);
+      }
     }
-    sessionId = stream.streamSessionId ?? sessionId;
     startupTrace.mark("stream_url_ready");
     // The stream lookup is asynchronous. A scheduler/manual request may have
     // claimed this room while it was in flight; never create a second session
@@ -1025,6 +1070,17 @@ export class RecorderManager {
         startupTrace.finish("skipped");
         return false;
       }
+      if (cachedCookie) {
+        this.assertManualSourceCurrent(opts.douyinAuthorizationRevision);
+        cachedEngine = await this.prepareDetectedStream(stream, startupTrace);
+        this.assertManualSourceCurrent(opts.douyinAuthorizationRevision);
+        if (!cachedEngine) {
+          // Refresh before committing a file, title, quality or broadcast ID.
+          ({ status, stream } = await this.refreshManualSource(room, settings.quality, cachedCookie, opts.douyinAuthorizationRevision));
+          startupTrace.mark("stream_url_refreshed");
+        }
+      }
+      const sessionId = stream.streamSessionId ?? status.streamSessionId ?? null;
       const filePath = await this.createRecordingFile(
         room,
         settings,
@@ -1085,15 +1141,16 @@ export class RecorderManager {
         filePath,
         session,
         0,
-        nativeEngine ?? undefined,
+        cachedEngine ?? nativeEngine ?? undefined,
       );
-      nativeEngineStarted = true;
+      engineTransferred = true;
       session.pullDone = run;
       void run.catch(() => undefined);
       return true;
     } finally {
       this.previewTransitions.delete(room.id);
-      if (nativeEngine && !nativeEngineStarted) await nativeEngine.stop();
+      if (nativeEngine && !engineTransferred) await nativeEngine.stop();
+      if (!engineTransferred) cachedEngine?.discardPreparedFlv?.();
     }
   }
   private runSession(

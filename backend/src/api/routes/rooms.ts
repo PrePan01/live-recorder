@@ -547,8 +547,10 @@ export function registerRoomRoutes(
     const recheckAccess = room.platform === "youtube" &&
       (room.lastLiveStatus === "unknown" || room.lastLiveStatus === "restricted");
     const needsInitialCheck = room.lastLiveStatus === null || recheckAccess;
-    let status: Awaited<ReturnType<ReturnType<typeof services.adapterFor>["checkLiveStatus"]>> | undefined;
-    if (!previewReady && (needsInitialCheck || (room.lastLiveStatus === "live" && !liveFresh))) {
+    const recent = !previewReady && room.platform === "douyin" && room.lastLiveStatus === "live"
+      ? services.adapterFor(room.platform).takeRecentDetection?.(room.url) : undefined;
+    let status = recent;
+    if (!status && !previewReady && (needsInitialCheck || (room.lastLiveStatus === "live" && !liveFresh))) {
       const cookie = await services.platformCookie(room.platform);
       const adapter = services.adapterFor(room.platform);
       status = await (adapter.checkLiveStatusForStartup?.(room.url, cookie) ??
@@ -591,7 +593,7 @@ export function registerRoomRoutes(
     const started = await services.manager.maybeStartRecording(
       { ...room, monitorState: "idle" },
       status ?? (cachedTitle ? { streamTitle: cachedTitle } : {}),
-      { manual: true, origin, douyinAuthorizationRevision },
+      { manual: true, origin, douyinAuthorizationRevision, ...(recent ? { reuseDetection: true } : {}) },
     );
     if (!started) {
       if (services.manager.isRoomActive(id)) {
