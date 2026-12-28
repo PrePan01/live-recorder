@@ -142,7 +142,7 @@ describe("P0-1 后处理断点续跑不得用被替换产物覆盖可信身份",
     expect(savedArtifact?.error).toContain("历史归档产物身份校验失败");
     expect(savedArtifact?.error).toContain("已保留原文件与可信记录");
     expect(f.services.pipeline.repo.getRun(run.id)?.status).toBe("failed");
-    expect(await readFile(archivePath)).toEqual(replacement);
+    expect((await readFile(archivePath)).equals(replacement)).toBe(true);
     const manifest = manifestRow(f, rec.id, archivePath);
     expect(manifest?.fingerprint).toBe(original.fingerprint);
     expect(manifest?.size_bytes).toBe(original.size_bytes);
@@ -158,7 +158,7 @@ describe("P0-1 后处理断点续跑不得用被替换产物覆盖可信身份",
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(f.services.storageCleanup.batchView()).toBeNull();
     expect(f.trash.moved).toEqual([]);
-    expect(await readFile(archivePath)).toEqual(replacement);
+    expect((await readFile(archivePath)).equals(replacement)).toBe(true);
     expect(await readFile(rec.file)).toBeTruthy();
   });
 
@@ -210,7 +210,7 @@ describe("P0-1 后处理断点续跑不得用被替换产物覆盖可信身份",
     expect(savedArtifact?.status).toBe("failed");
     expect(savedArtifact?.error).toContain("历史格式转换产物身份校验失败");
     expect(f.services.recordings.get(rec.id)?.filePath).toBe(rec.file);
-    expect(await readFile(convertedPath)).toEqual(replacement);
+    expect((await readFile(convertedPath)).equals(replacement)).toBe(true);
     expect(manifestRow(f, rec.id, convertedPath)?.fingerprint).toBe(
       original.fingerprint,
     );
@@ -277,7 +277,7 @@ describe("P0-1 后处理断点续跑不得用被替换产物覆盖可信身份",
     const recording = f.services.recordings.get(rec.id);
     expect(recording?.filePath).toBe(rec.file);
     expect(recording?.fileSizeBytes).toBe(rec.size);
-    expect(await readFile(compressedPath)).toEqual(replacement);
+    expect((await readFile(compressedPath)).equals(replacement)).toBe(true);
     expect(manifestRow(f, rec.id, compressedPath)?.fingerprint).toBe(
       original.fingerprint,
     );

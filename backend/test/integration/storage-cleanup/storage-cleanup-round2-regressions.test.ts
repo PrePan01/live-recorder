@@ -391,7 +391,7 @@ describe("P1-2 身份校验失败的录像不进入清理预告", () => {
     await idle(f);
 
     expect(f.trash.moved.map((item) => item.path)).toEqual([healthy.file]);
-    expect(await readFile(replaced.file)).toEqual(replacement);
+    expect((await readFile(replaced.file)).equals(replacement)).toBe(true);
     const snapshot = await f.services.storageCleanup.snapshot();
     expect(snapshot.results.find((item) => item.recordingId === healthy.id)).toMatchObject({
       status: "trashed",
@@ -400,7 +400,7 @@ describe("P1-2 身份校验失败的录像不进入清理预告", () => {
     await f.services.storageCleanup.manualCheck();
     expect(f.services.storageCleanup.batchView()).toBeNull();
     expect(f.trash.calls).toHaveLength(1);
-    expect(await readFile(replaced.file)).toEqual(replacement);
+    expect((await readFile(replaced.file)).equals(replacement)).toBe(true);
   });
 });
 

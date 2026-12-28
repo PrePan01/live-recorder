@@ -232,7 +232,7 @@ describe("R3 预告后文件替换并重新登记清单时跳过并重新预告"
     await f.tickUntilDone(batch.id);
     expect(f.trash.calls).toHaveLength(0);
     expect(f.trash.moved).toHaveLength(0);
-    expect(await readFile(rec.file)).toEqual(replacement);
+    expect((await readFile(rec.file)).equals(replacement)).toBe(true);
     const snapshot = await f.services.storageCleanup.snapshot();
     expect(snapshot.results[0]).toMatchObject({
       recordingId: rec.id,

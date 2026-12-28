@@ -40,6 +40,11 @@ export class WallMediaTimeline {
   push(block: MatroskaMediaBlock, width: number, height: number, now: number): void {
     const sample = Math.round(block.timestampMs * SAMPLES_PER_MS);
     this.clock ??= { sourceSample: sample, wallTime: now + PLAYOUT_BUFFER_MS };
+    // FFmpeg can emit delayed audio before earlier video. Keep the playout
+    // deadline fixed and only adjust the source origin before playback starts.
+    if (now < this.clock.wallTime && sample < this.clock.sourceSample) {
+      this.clock.sourceSample = sample;
+    }
     if (block.type === 'video') {
       if (block.bytes.length === width * height * 3 / 2 && sample > (this.displayed?.sample ?? -Infinity))
         this.videoQueue.push({ bytes: block.bytes, width, height, sample });
