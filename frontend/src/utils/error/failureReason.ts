@@ -91,6 +91,8 @@ export function failurePrimaryText(
     readDetail(details, "technicalMessage") ??
     readDetail(details, "rootCauseMessage");
   const message = failure.message?.trim() ?? "";
+  if (message === "录制因服务重启中断，已保存的内容可能不完整")
+    return "录制因应用重启中断";
   if (message && !GENERIC_TEXTS.has(message) && technical !== message)
     return message;
   const fromDetail = readDetail(details, "reasonCategory");
