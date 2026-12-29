@@ -88,6 +88,25 @@ export class TagRepository {
   }
 
   /** 房间关联的标签（按标签名排序，稳定输出）。 */
+  tagsForRooms(roomIds: string[]): Map<string, Tag[]> {
+    const result = new Map<string, Tag[]>();
+    // Bound the number of SQLite variables even for large room lists.
+    for (let offset = 0; offset < roomIds.length; offset += 500) {
+      const batch = roomIds.slice(offset, offset + 500);
+      const rows = this.db.prepare(
+        `SELECT rt.room_id, t.* FROM room_tags rt JOIN tags t ON t.id = rt.tag_id
+         WHERE rt.room_id IN (${batch.map(() => '?').join(',')})
+         ORDER BY rt.room_id, t.name COLLATE NOCASE ASC, rt.tag_id`,
+      ).all(...batch) as (TagRow & { room_id: string })[];
+      for (const row of rows) {
+        const tags = result.get(row.room_id);
+        if (tags) tags.push(rowToTag(row));
+        else result.set(row.room_id, [rowToTag(row)]);
+      }
+    }
+    return result;
+  }
+
   tagsForRoom(roomId: string): Tag[] {
     const rows = this.db
       .prepare(

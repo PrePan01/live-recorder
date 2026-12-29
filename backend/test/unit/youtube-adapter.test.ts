@@ -93,45 +93,88 @@ describe("YouTube URL and platform contract", () => {
     });
   });
   it("keeps the channel avatar when video thumbnails contain only covers", async () => {
-    const avatarUrl = 'https://yt3.googleusercontent.com/channel-avatar';
-    const adapter = new YoutubeAdapter(vi.fn()
-      .mockResolvedValueOnce({ channel: 'Creator', thumbnails: [{ url: avatarUrl }], entries: [live] })
-      .mockResolvedValueOnce({ ...live, thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' }));
-    expect(await adapter.checkLiveStatus(`https://youtube.com/channel/${channel}`)).toMatchObject({
-      status: 'live', avatarUrl,
-      liveCoverUrl: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+    const avatarUrl = "https://yt3.googleusercontent.com/channel-avatar";
+    const adapter = new YoutubeAdapter(
+      vi
+        .fn()
+        .mockResolvedValueOnce({
+          channel: "Creator",
+          thumbnails: [{ url: avatarUrl }],
+          entries: [live],
+        })
+        .mockResolvedValueOnce({
+          ...live,
+          thumbnail: "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",
+        }),
+    );
+    expect(
+      await adapter.checkLiveStatus(`https://youtube.com/channel/${channel}`),
+    ).toMatchObject({
+      status: "live",
+      avatarUrl,
+      liveCoverUrl: "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",
     });
   });
   it("loads and reuses a channel avatar for a video target", async () => {
-    const avatarUrl = 'https://yt3.ggpht.com/channel-avatar';
-    const extract = vi.fn().mockImplementation(async (url: string) => url.endsWith('/streams')
-      ? { id: channel, thumbnails: [{ url: avatarUrl }] }
-      : { ...live, channel_id: channel });
+    const avatarUrl = "https://yt3.ggpht.com/channel-avatar";
+    const extract = vi
+      .fn()
+      .mockImplementation(async (url: string) =>
+        url.endsWith("/streams")
+          ? { id: channel, thumbnails: [{ url: avatarUrl }] }
+          : { ...live, channel_id: channel },
+      );
     const adapter = new YoutubeAdapter(extract);
-    for (let i = 0; i < 2; i++) expect(await adapter.checkLiveStatus(`https://youtu.be/${video}`)).toMatchObject({ avatarUrl });
-    expect(extract.mock.calls.filter(([url]) => url.endsWith('/streams'))).toHaveLength(1);
+    for (let i = 0; i < 2; i++)
+      expect(
+        await adapter.checkLiveStatus(`https://youtu.be/${video}`),
+      ).toMatchObject({ avatarUrl });
+    expect(
+      extract.mock.calls.filter(([url]) => url.endsWith("/streams")),
+    ).toHaveLength(1);
   });
   it("still loads channel artwork for an offline video during normal status checks", async () => {
-    const avatarUrl = 'https://yt3.ggpht.com/offline-channel';
-    const extract = vi.fn().mockImplementation(async (url: string) => url.endsWith('/streams')
-      ? { id: channel, thumbnails: [{ url: avatarUrl }] }
-      : { ...live, channel_id: channel, live_status: 'was_live' });
-    expect(await new YoutubeAdapter(extract).checkLiveStatus(`https://youtu.be/${video}`))
-      .toMatchObject({ status: 'offline', avatarUrl });
+    const avatarUrl = "https://yt3.ggpht.com/offline-channel";
+    const extract = vi
+      .fn()
+      .mockImplementation(async (url: string) =>
+        url.endsWith("/streams")
+          ? { id: channel, thumbnails: [{ url: avatarUrl }] }
+          : { ...live, channel_id: channel, live_status: "was_live" },
+      );
+    expect(
+      await new YoutubeAdapter(extract).checkLiveStatus(
+        `https://youtu.be/${video}`,
+      ),
+    ).toMatchObject({ status: "offline", avatarUrl });
   });
   it("does not wait for channel artwork in the media startup path and reuses extracted formats", async () => {
-    const info = { ...live, channel_id: channel, epoch: Date.now() / 1000,
-      formats: [{ height: 720, url: 'https://media.example/live.m3u8' }] };
+    const info = {
+      ...live,
+      channel_id: channel,
+      epoch: Date.now() / 1000,
+      formats: [{ height: 720, url: "https://media.example/live.m3u8" }],
+    };
     const extract = vi.fn().mockImplementation(async (url: string) => {
-      if (url.endsWith('/streams')) throw new Error('Artwork must not block media');
+      if (url.endsWith("/streams"))
+        throw new Error("Artwork must not block media");
       return info;
     });
-    const stream = await new YoutubeAdapter(extract).getStreamUrl(`https://youtu.be/${video}`, '720p');
+    const stream = await new YoutubeAdapter(extract).getStreamUrl(
+      `https://youtu.be/${video}`,
+      "720p",
+    );
     expect(extract).toHaveBeenCalledOnce();
     expect(JSON.parse(stream.youtube!.snapshot!.json)).toEqual(info);
     expect(stream.youtube!.snapshot!.expiresAt).toBeGreaterThan(Date.now());
-    expect(await new YoutubeAdapter(extract).checkLiveStatusForStartup(`https://youtu.be/${video}`)).toMatchObject({ status: 'live', streamSessionId: video });
-    expect(extract.mock.calls.some(([url]) => url.endsWith('/streams'))).toBe(false);
+    expect(
+      await new YoutubeAdapter(extract).checkLiveStatusForStartup(
+        `https://youtu.be/${video}`,
+      ),
+    ).toMatchObject({ status: "live", streamSessionId: video });
+    expect(extract.mock.calls.some(([url]) => url.endsWith("/streams"))).toBe(
+      false,
+    );
   });
   it.each(["is_upcoming", "was_live", "post_live", "not_live"])(
     "does not record %s as a live stream",
@@ -204,26 +247,44 @@ describe("YouTube URL and platform contract", () => {
   it("keeps public playback and reconnect independent of saved credentials", async () => {
     const url = `https://youtu.be/${video}`;
     const extract = vi.fn(async (_url: string, cookie?: string) => {
-      if (cookie) throw new AppError("PLATFORM_CHANGED", "account player failed");
+      if (cookie)
+        throw new AppError("PLATFORM_CHANGED", "account player failed");
       return live;
     });
     const adapter = new YoutubeAdapter(extract);
-    expect(await adapter.checkLiveStatus(url, "saved")).toMatchObject({ status: "live" });
-    expect((await adapter.getStreamUrl(url, "720p", "saved")).youtube).not.toHaveProperty("cookie");
-    const result = await adapter.resolveRecordingSource(url, "720p", "saved", { streamSessionId: video });
+    expect(await adapter.checkLiveStatus(url, "saved")).toMatchObject({
+      status: "live",
+    });
+    expect(
+      (await adapter.getStreamUrl(url, "720p", "saved")).youtube,
+    ).not.toHaveProperty("cookie");
+    const result = await adapter.resolveRecordingSource(url, "720p", "saved", {
+      streamSessionId: video,
+    });
     expect(result.status).toBe("live");
-    if (result.status === "live") expect(result.stream.youtube).not.toHaveProperty("cookie");
-    expect(extract.mock.calls.every(([, cookie]) => cookie === undefined)).toBe(true);
+    if (result.status === "live")
+      expect(result.stream.youtube).not.toHaveProperty("cookie");
+    expect(extract.mock.calls.every(([, cookie]) => cookie === undefined)).toBe(
+      true,
+    );
   });
 
   it("uses the authorized player for a members-only video and carries its session into recording", async () => {
     const extract = vi.fn(async (_url: string, cookie?: string) => {
-      if (!cookie) throw new AppError("PLATFORM_ACCESS_RESTRICTED", "Members only");
+      if (!cookie)
+        throw new AppError("PLATFORM_ACCESS_RESTRICTED", "Members only");
       return live;
     });
     const adapter = new YoutubeAdapter(extract);
-    const result = await adapter.getStreamUrl(`https://youtu.be/${video}`, "original", "saved");
-    expect(extract.mock.calls.map(([, identity]) => identity)).toEqual([undefined, "saved"]);
+    const result = await adapter.getStreamUrl(
+      `https://youtu.be/${video}`,
+      "original",
+      "saved",
+    );
+    expect(extract.mock.calls.map(([, identity]) => identity)).toEqual([
+      undefined,
+      "saved",
+    ]);
     expect(result.youtube?.cookie).toBe("saved");
   });
 
@@ -231,14 +292,29 @@ describe("YouTube URL and platform contract", () => {
     expect(youtubeQuality(live, "1080p")).toBe("720p");
     expect(youtubeQuality(live, "original")).toBe("original");
     expect(youtubeFormat("720p")).toContain("bv[height<=720]+ba");
-    expect(youtubeQuality({ ...live, formats: [{ height: 1080 }] }, "720p")).toBe("1080p");
-    expect(youtubeQuality({ ...live, formats: [{ height: 2160 }] }, "1080p")).toBe("original");
+    expect(
+      youtubeQuality({ ...live, formats: [{ height: 1080 }] }, "720p"),
+    ).toBe("1080p");
+    expect(
+      youtubeQuality({ ...live, formats: [{ height: 2160 }] }, "1080p"),
+    ).toBe("original");
   });
   it("ends recovery when the recorded broadcast is no longer available instead of retrying forever", async () => {
-    const adapter = new YoutubeAdapter(vi.fn().mockRejectedValue(
-      new AppError('ROOM_CONTENT_UNAVAILABLE', 'YouTube 直播已结束')));
-    expect(await adapter.resolveRecordingSource(`https://youtu.be/${video}`, 'original', undefined,
-      { streamSessionId: video })).toEqual({ status: 'offline' });
+    const adapter = new YoutubeAdapter(
+      vi
+        .fn()
+        .mockRejectedValue(
+          new AppError("ROOM_CONTENT_UNAVAILABLE", "YouTube 直播已结束"),
+        ),
+    );
+    expect(
+      await adapter.resolveRecordingSource(
+        `https://youtu.be/${video}`,
+        "original",
+        undefined,
+        { streamSessionId: video },
+      ),
+    ).toEqual({ status: "offline" });
   });
 });
 
@@ -246,24 +322,38 @@ describe("YouTube credential boundaries", () => {
   const cookie =
     "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsecret\n.evil.test\tTRUE\t/\tTRUE\t0\tsession\tother\n";
   it("passes fresh extracted media through a private temporary file and cleans it with credentials", async () => {
-    const json = JSON.stringify({ id: video, formats: [{ url: 'https://media.example/signed' }] });
-    const auth = await youtubeArguments(cookie, { json, expiresAt: Date.now() + 15_000 });
-    const file = auth.args[auth.args.indexOf('--load-info-json') + 1]!;
-    const cookieFile = auth.args[auth.args.indexOf('--cookies') + 1]!;
+    const json = JSON.stringify({
+      id: video,
+      formats: [{ url: "https://media.example/signed" }],
+    });
+    const auth = await youtubeArguments(cookie, {
+      json,
+      expiresAt: Date.now() + 15_000,
+    });
+    const file = auth.args[auth.args.indexOf("--load-info-json") + 1]!;
+    const cookieFile = auth.args[auth.args.indexOf("--cookies") + 1]!;
     try {
-      expect(await readFile(file, 'utf8')).toBe(json);
-      if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
-      expect(await readFile(cookieFile, 'utf8')).toContain('SID\tsecret');
-    } finally { await auth.dispose(); }
-    await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
-    await expect(stat(cookieFile)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(file, "utf8")).toBe(json);
+      if (process.platform !== "win32")
+        expect((await stat(file)).mode & 0o777).toBe(0o600);
+      expect(await readFile(cookieFile, "utf8")).toContain("SID\tsecret");
+    } finally {
+      await auth.dispose();
+    }
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(cookieFile)).rejects.toMatchObject({ code: "ENOENT" });
   });
   it("falls back to extraction when the media snapshot has expired or exceeds its bound", async () => {
-    for (const snapshot of [{ json: '{}', expiresAt: Date.now() - 1 },
-      { json: 'x'.repeat(8 * 1024 * 1024 + 1), expiresAt: Date.now() + 15_000 }]) {
+    for (const snapshot of [
+      { json: "{}", expiresAt: Date.now() - 1 },
+      { json: "x".repeat(8 * 1024 * 1024 + 1), expiresAt: Date.now() + 15_000 },
+    ]) {
       const auth = await youtubeArguments(undefined, snapshot);
-      try { expect(auth.args).not.toContain('--load-info-json'); }
-      finally { await auth.dispose(); }
+      try {
+        expect(auth.args).not.toContain("--load-info-json");
+      } finally {
+        await auth.dispose();
+      }
     }
   });
   it("retains YouTube cookies and removes unrelated domains", () => {
@@ -316,14 +406,21 @@ describe("YouTube system network routing", () => {
 
 describe("check failure surfacing", () => {
   it("surfaces a missing channel as a room error instead of silent offline", async () => {
-    const extract = vi.fn().mockRejectedValue(new AppError(
-      "ROOM_LINK_INVALID",
-      "未找到该频道或直播，请检查链接是否正确（重试不会恢复）",
-      { retryable: false },
-    ));
-    const status = await new YoutubeAdapter(extract).checkLiveStatus("https://www.youtube.com/watch?v=zzzzzzzzzzz");
+    const extract = vi
+      .fn()
+      .mockRejectedValue(
+        new AppError(
+          "ROOM_LINK_INVALID",
+          "未找到该频道或直播，请检查链接是否正确",
+          { retryable: false },
+        ),
+      );
+    const status = await new YoutubeAdapter(extract).checkLiveStatus(
+      "https://www.youtube.com/watch?v=zzzzzzzzzzz",
+    );
     expect(status.status).toBe("error");
-    const error = (status as { error?: { code?: string; retryable?: boolean } }).error;
+    const error = (status as { error?: { code?: string; retryable?: boolean } })
+      .error;
     expect(error?.code).toBe("ROOM_LINK_INVALID");
     expect(error?.retryable).toBe(false);
   });

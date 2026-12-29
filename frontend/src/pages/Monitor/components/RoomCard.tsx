@@ -1,64 +1,84 @@
 import { roomLivePageUrl } from "../../../utils/room/roomPlatform";
-import { memo } from "react";
+import { memo, type ComponentProps } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import {
-  App,
-  Button,
-  Card,
-  Popover,
-  Space,
-  Tag,
-  Tooltip,
-  Typography,
-} from "antd";
+import { App, Button, Card, Space, Tag, Tooltip, Typography } from "antd";
 import {
   EyeOutlined,
   LinkOutlined,
   ReloadOutlined,
-  StarFilled,
-  StarOutlined,
   VideoCameraAddOutlined,
 } from "@ant-design/icons";
-import { PlatformLogoTag } from "../../../components/PlatformLogo";
+import { RoomCardTitle, RoomCardExtra } from "./RoomCardHeader";
 import RoomStopButton from "../../../components/RoomStopButton";
 import RoomWarningMarquee, { type RoomWarning } from "./RoomWarningMarquee";
 import RoomCover from "./RoomCover";
 import { useAppearanceStore } from "../../../stores/appearanceStore";
-import RoomAvatar from "./RoomAvatar";
 import RoomStats from "./RoomStats";
 import RoomHealth from "./RoomHealth";
 import { monitorLiveStatus } from "../../../utils/room/liveStatus";
 import LiveStatusTag from "../../../components/LiveStatusTag";
 import { renderRoomPlanTags } from "../../../components/RoomPlanTags";
 import { LiveRecordingSize } from "../../../components/LiveRecordingSize";
-import { RoomQualityLight } from "../../../components/QualityLight";
 import LivePredictionBadge from "./LivePredictionBadge";
 import { useRoomSortableItem } from "../../../components/RoomSortable";
-import type { RoomInsight } from "../../../api/rooms";
+import type { InsightStore } from "../useRoomInsights";
+import { useStore } from "zustand";
 import type { Room } from "../../../types/room";
 import type { Quality } from "../../../types/settings";
 
-export function SortableRoomCardItem({
-  roomId,
-  children,
-}: {
-  roomId: string;
-  children: React.ReactNode;
-}) {
-  const sortable = useRoomSortableItem(roomId, "card");
+type InsightProps = { store: InsightStore; id: string };
+
+const Prediction = memo(function Prediction({ store, id }: InsightProps) {
+  const insight = useStore(store, (state) => state.insights[id]);
+  return <LivePredictionBadge insight={insight} />;
+});
+
+const Health = memo(function Health({ store, id }: InsightProps) {
+  const insight = useStore(store, (state) => state.insights[id]);
+  const failed = useStore(store, (state) => state.failed.has(id));
+  return (
+    <RoomHealth
+      insight={insight}
+      loading={!insight && !failed}
+      failed={failed}
+    />
+  );
+});
+
+type CardProps = ComponentProps<typeof RoomCard>;
+
+export const StaticRoomCardItem = memo(function StaticRoomCardItem(
+  props: CardProps,
+) {
+  return (
+    <div
+      data-room-id={props.room.id}
+      className="lr-sortable-card lr-sortable-card--disabled"
+    >
+      <RoomCard {...props} />
+    </div>
+  );
+});
+
+export const SortableRoomCardItem = memo(function SortableRoomCardItem(
+  props: CardProps,
+) {
+  const roomId = props.room.id;
+  const { setNodeRef, style, disabled, isDragging, listeners } =
+    useRoomSortableItem(roomId, "card");
   return (
     <div
       data-room-id={roomId}
-      ref={sortable.setNodeRef}
-      style={sortable.style}
-      className={`lr-sortable-card ${sortable.disabled ? "lr-sortable-card--disabled" : ""} ${sortable.isDragging ? "lr-sort-dragging" : ""}`}
-      {...sortable.listeners}
+      ref={setNodeRef}
+      style={style}
+      className={`lr-sortable-card ${disabled ? "lr-sortable-card--disabled" : ""} ${isDragging ? "lr-sort-dragging" : ""}`}
+      {...listeners}
     >
-      {children}
+      <RoomCard {...props} />
     </div>
   );
-}
+});
 
 const QUALITY_ORDER = ["original", "1080p", "720p", "540p", "360p"];
 const qualityRank = (q: string) => QUALITY_ORDER.indexOf(q);
@@ -91,9 +111,7 @@ export const RoomCard = memo(function RoomCard({
   acting,
   recentlyStopped,
   autoRecordEnabled,
-  insight,
-  insightsLoading,
-  insightsFailed,
+  insightStore,
   defaultQuality,
   bilibiliAuthorized,
   floatingEnabled,
@@ -102,21 +120,19 @@ export const RoomCard = memo(function RoomCard({
   room: Room;
   selectedTagIds: string[];
   onToggleTagFilter: (tagId: string) => void;
-  onManageRoom: (r: Room) => void;
+  onManageRoom: (id: string) => void;
   onWatch: (r: Room) => void;
-  onCheck: (r: Room) => void;
+  onCheck: (id: string) => void;
   onStop: (r: Room) => void;
-  onRecord: (r: Room) => void;
-  onFavorite: (r: Room, favorited: boolean) => void;
-  onEnableFloating: (r: Room) => void;
+  onRecord: (id: string) => void;
+  onFavorite: (id: string, favorited: boolean) => void;
+  onEnableFloating: (id: string) => void;
   layout: "card" | "list";
   actingAction?: "check" | "record" | "stop";
   acting?: boolean;
   recentlyStopped?: boolean;
   autoRecordEnabled: boolean;
-  insight?: RoomInsight;
-  insightsLoading?: boolean;
-  insightsFailed?: boolean;
+  insightStore?: InsightStore;
   defaultQuality: Quality | null;
   bilibiliAuthorized: boolean;
   floatingEnabled: boolean;
@@ -188,109 +204,27 @@ export const RoomCard = memo(function RoomCard({
           ) : undefined
         }
         title={
-          <>
-            <div className="lr-room-card__corner">
-              <div className="lr-room-card__corner-rot">
-                <Popover
-                  content={
-                    <div className="lr-room-card__avatar-preview">
-                      <RoomAvatar
-                        platform={room.platform}
-                        roomId={room.id}
-                        avatarUrl={room.avatarUrl}
-                        name={room.displayName}
-                        live={onAir}
-                        size={120}
-                      />
-                    </div>
-                  }
-                  mouseEnterDelay={0.15}
-                  placement="rightTop"
-                  trigger="hover"
-                >
-                  <span
-                    className="lr-room-card__avatar-trigger"
-                    aria-label="查看高清头像"
-                  >
-                    <RoomAvatar
-                      platform={room.platform}
-                      roomId={room.id}
-                      avatarUrl={room.avatarUrl}
-                      name={room.displayName}
-                      live={onAir}
-                      size={40}
-                    />
-                  </span>
-                </Popover>
-                <span className="lr-room-card__corner-logo">
-                  <PlatformLogoTag platform={room.platform} />
-                </span>
-              </div>
-            </div>
-            <Space className="lr-room-card__title-row" align="center">
-              <Tooltip title={room.displayName}>
-                <button
-                  type="button"
-                  className="lr-monitor-room-title"
-                  onClick={() => onManageRoom(room)}
-                >
-                  <Typography.Text
-                    className="lr-room-card__title"
-                    strong
-                    ellipsis
-                  >
-                    {room.displayName}
-                  </Typography.Text>
-                </button>
-              </Tooltip>
-            </Space>
-          </>
+          <RoomCardTitle
+            id={room.id}
+            displayName={room.displayName}
+            avatarUrl={room.avatarUrl}
+            platform={room.platform}
+            onAir={onAir}
+            onManageRoom={onManageRoom}
+          />
         }
         extra={
-          <Space size={0} className="lr-room-card__header-actions">
-            {recording ? (
-              <RoomQualityLight
-                recordingId={room.activeRecording?.recordingId}
-              />
-            ) : null}
-            {onAir ? (
-              <Tooltip
-                title={
-                  floatingReady
-                    ? `${floatingEnabled ? "关闭" : "启用"}录制按钮`
-                    : "正在加载录制按钮设置…"
-                }
-              >
-                <Button
-                  type="text"
-                  aria-label={floatingEnabled ? "关闭录制按钮" : "启用录制按钮"}
-                  className={`lr-floating-recorder-toggle ${floatingEnabled ? "lr-floating-recorder-toggle--enabled" : ""}`}
-                  disabled={!floatingReady}
-                  onClick={() => onEnableFloating(room)}
-                >
-                  <span
-                    className="lr-floating-recorder-toggle__ring"
-                    aria-hidden="true"
-                  >
-                    <span />
-                  </span>
-                </Button>
-              </Tooltip>
-            ) : null}
-            <Button
-              type="text"
-              size="small"
-              aria-label={room.favorited ? "取消收藏" : "收藏"}
-              icon={
-                room.favorited ? (
-                  <StarFilled style={{ color: "#faad14" }} />
-                ) : (
-                  <StarOutlined />
-                )
-              }
-              onClick={() => onFavorite(room, !room.favorited)}
-            />
-          </Space>
+          <RoomCardExtra
+            id={room.id}
+            favorited={room.favorited}
+            recording={recording}
+            recordingId={room.activeRecording?.recordingId}
+            onAir={onAir}
+            floatingReady={floatingReady}
+            floatingEnabled={floatingEnabled}
+            onEnableFloating={onEnableFloating}
+            onFavorite={onFavorite}
+          />
         }
       >
         {showLiveRoomCover && onAir && layout === "card" ? (
@@ -315,8 +249,10 @@ export const RoomCard = memo(function RoomCard({
               onTitleClick={streamTitle ? copyStreamTitle : undefined}
               titleOnly
             />
+          ) : insightStore && !recording ? (
+            <Prediction store={insightStore} id={room.id} />
           ) : (
-            <LivePredictionBadge insight={insight} hidden={recording} />
+            <LivePredictionBadge hidden={recording} />
           )}
           {room.tags.map((tag) => {
             const selected = selectedTagIds.includes(tag.id);
@@ -372,42 +308,22 @@ export const RoomCard = memo(function RoomCard({
                 )}
               </Typography.Text>
             </>
+          ) : insightStore ? (
+            <Health store={insightStore} id={room.id} />
           ) : (
-            <RoomHealth
-              insight={insight}
-              loading={insightsLoading}
-              failed={insightsFailed}
-            />
+            <RoomHealth />
           )}
         </div>
         <div
           className={`lr-room-card__actions ${(onAir || recording) && layout === "card" ? "lr-room-card__actions--live" : ""}`}
         >
-          <Tooltip title="立即检测">
-            <Button
-              size="middle"
-              aria-label="立即检测"
-              icon={<ReloadOutlined />}
-              loading={acting && actingAction === "check"}
-              disabled={acting || room.monitorState === "checking" || recording}
-              onClick={() => onCheck(room)}
-            >
-              <span className="lr-room-card__action-label">立即检测</span>
-            </Button>
-          </Tooltip>
-          <Tooltip title="打开直播间">
-            <Button
-              size="middle"
-              aria-label="打开直播间"
-              icon={<LinkOutlined />}
-              href={roomLivePageUrl(room)}
-              disabled={!roomLivePageUrl(room)}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span className="lr-room-card__action-label">直播间</span>
-            </Button>
-          </Tooltip>
+          <CheckAndOpen
+            id={room.id}
+            url={roomLivePageUrl(room)}
+            loading={acting && actingAction === "check"}
+            disabled={acting || room.monitorState === "checking" || recording}
+            onCheck={onCheck}
+          />
           {onAir || recording ? (
             <Tooltip title="观看直播">
               <Button
@@ -438,7 +354,7 @@ export const RoomCard = memo(function RoomCard({
                 icon={<VideoCameraAddOutlined />}
                 loading={acting && actingAction === "record"}
                 disabled={acting || recentlyStopped || !onAir}
-                onClick={() => onRecord(room)}
+                onClick={() => onRecord(room.id)}
               >
                 <span className="lr-room-card__action-label">开始录制</span>
               </Button>
@@ -447,5 +363,50 @@ export const RoomCard = memo(function RoomCard({
         </div>
       </Card>
     </div>
+  );
+});
+
+const CheckAndOpen = memo(function CheckAndOpen({
+  id,
+  url,
+  loading,
+  disabled,
+  onCheck,
+}: {
+  id: string;
+  url: ReturnType<typeof roomLivePageUrl>;
+  loading?: boolean;
+  disabled: boolean;
+  onCheck: (id: string) => void;
+}) {
+  return (
+    <>
+      {" "}
+      <Tooltip title="立即检测">
+        <Button
+          size="middle"
+          aria-label="立即检测"
+          icon={<ReloadOutlined />}
+          loading={loading}
+          disabled={disabled}
+          onClick={() => onCheck(id)}
+        >
+          <span className="lr-room-card__action-label">立即检测</span>
+        </Button>
+      </Tooltip>
+      <Tooltip title="打开直播间">
+        <Button
+          size="middle"
+          aria-label="打开直播间"
+          icon={<LinkOutlined />}
+          href={url}
+          disabled={!url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span className="lr-room-card__action-label">直播间</span>
+        </Button>
+      </Tooltip>
+    </>
   );
 });

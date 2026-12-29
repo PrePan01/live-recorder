@@ -35,7 +35,7 @@ export function applyServerEvent(e: ServerEvent) {
       ) {
         break;
       }
-      useRoomStore.getState().upsertRoom(e.room);
+      useRoomStore.getState().upsertRoom(e.room, "sse");
       break;
     case "recording:updated":
       if (

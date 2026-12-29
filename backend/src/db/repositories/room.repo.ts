@@ -128,9 +128,14 @@ export class RoomRepository {
     return rowToRoom(row, tags);
   }
 
+  private enrichList(rows: RoomRow[]): Room[] {
+    const tags = this.tags?.tagsForRooms(rows.map((row) => row.id));
+    return rows.map((row) => rowToRoom(row, tags?.get(row.id) ?? []));
+  }
+
   list(): Room[] {
     const rows = this.db.prepare('SELECT * FROM rooms ORDER BY sort_order ASC, created_at DESC, id DESC').all() as RoomRow[];
-    return rows.map((r) => this.enrich(r));
+    return this.enrichList(rows);
   }
 
   get(id: string): Room | null {
@@ -140,7 +145,7 @@ export class RoomRepository {
 
   listEnabled(): Room[] {
     const rows = this.db.prepare('SELECT * FROM rooms WHERE enabled = 1 ORDER BY created_at ASC').all() as RoomRow[];
-    return rows.map((r) => this.enrich(r));
+    return this.enrichList(rows);
   }
 
   create(input: NewRoomInput): Room {

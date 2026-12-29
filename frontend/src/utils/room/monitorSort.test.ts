@@ -57,3 +57,31 @@ describe("monitor sort", () => {
     expect(isMonitorSort("invalid")).toBe(false);
   });
 });
+
+it("keeps ties and non-finite or missing values stable without mutating the input", () => {
+  const sample = [
+    null,
+    "invalid",
+    "2025-01-01T00:00:00Z",
+    "2025-01-01T01:00:00+01:00",
+    Infinity,
+    NaN,
+    undefined,
+    0,
+  ];
+  const input = sample.map((_, i) => ({ id: String(i) }) as Room);
+  const data = Object.fromEntries(
+    sample.map((lastLiveAt, i) => [i, { sorting: { lastLiveAt } }]),
+  ) as unknown as Record<string, RoomInsight>;
+  expect(sortMonitorRooms(input, data, "lastLiveAt").map((r) => r.id)).toEqual([
+    "2",
+    "3",
+    "7",
+    "0",
+    "1",
+    "4",
+    "5",
+    "6",
+  ]);
+  expect(input.map((r) => r.id)).toEqual(sample.map((_, i) => String(i)));
+});

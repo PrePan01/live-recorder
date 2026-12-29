@@ -15,20 +15,19 @@ export function isMonitorSort(value: unknown): value is MonitorSort {
 
 export function sortMonitorRooms(
   rooms: Room[],
-  insights: Record<string, RoomInsight>,
+  insights: Record<string, Pick<RoomInsight, "sorting">>,
   sort: MonitorSort,
 ): Room[] {
   if (sort === "manual") return rooms;
-  const value = (room: Room) => {
+  const ranked = rooms.map((room) => {
     const raw = insights[room.id]?.sorting?.[sort];
     const number = typeof raw === "string" ? Date.parse(raw) : raw;
-    return typeof number === "number" && Number.isFinite(number)
-      ? number
-      : -Infinity;
-  };
-  return [...rooms].sort((a, b) => {
-    const av = value(a),
-      bv = value(b);
-    return av === bv ? 0 : av > bv ? -1 : 1;
+    const value =
+      typeof number === "number" && Number.isFinite(number)
+        ? number
+        : -Infinity;
+    return { room, value };
   });
+  ranked.sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1));
+  return ranked.map(({ room }) => room);
 }
