@@ -17,6 +17,7 @@ import {
   Table,
   Typography,
 } from "antd";
+import { shallow } from "zustand/shallow";
 import type { Dayjs } from "dayjs";
 import { useLocation, useNavigate } from "react-router-dom";
 import { fetchUploads, uploadRecording } from "../../../api/openlist";
@@ -29,6 +30,7 @@ import {
   groupInset,
   selectionWidth,
 } from "../../../utils/recording/historyLayout";
+import { usePageChange } from "../../../hooks/usePageChange";
 import { useRecordingAvailability } from "./useRecordingAvailability";
 import { useRecordingStore } from "../../../stores/recordingStore";
 import { useRoomStore } from "../../../stores/roomStore";
@@ -38,6 +40,7 @@ import type {
   Recording,
   RecordingFilters,
   RecordingGroupBy,
+  RecordingQuery,
 } from "../../../types/recording";
 import { describeError } from "../../../utils/error/errorMap";
 import { hasWarning, recordingWarnings } from "./RecordingWarning";
@@ -55,12 +58,14 @@ export default function RoomRecordingHistory({
   grouping,
   hidden,
   filters,
+  requested,
   onFilterChange,
   onPageChange,
 }: {
   grouping: RecordingGrouping;
   hidden: boolean;
   filters: RecordingFilters;
+  requested: RecordingQuery;
   onFilterChange: (patch: RecordingFilters) => void;
   onPageChange: (page: number, pageSize: number) => void;
 }) {
@@ -69,6 +74,7 @@ export default function RoomRecordingHistory({
   const navigate = useNavigate();
   const {
     items,
+    query,
     total,
     page,
     pageSize,
@@ -105,8 +111,17 @@ export default function RoomRecordingHistory({
     setSelectedKeys([]);
   }, [grouping]);
 
+  // The parent starts the request in an effect. Do not expose old rows
+  // under new filters during the render before the store catches up.
+  const matchesQuery = shallow(requested, query);
+  const { pagination, visible, pending, spinner } = usePageChange(
+    onPageChange,
+    { items: matchesQuery ? items : undefined, current: page, pageSize, total: matchesQuery ? total : 0 },
+    { loading: loading || !matchesQuery, scope: hidden || grouping !== "none" ? null : filters },
+  );
+
   useEffect(() => {
-    if (hidden || grouping !== "none") return;
+    if (hidden || grouping !== "none" || pending) return;
     const params = new URLSearchParams(location.search);
     const focusId = params.get("focus");
     if (!focusId) return;
@@ -131,7 +146,7 @@ export default function RoomRecordingHistory({
       },
       { replace: true, state: location.state },
     );
-  }, [grouping, hidden, items, location, navigate]);
+  }, [grouping, hidden, pending, visible, location, navigate]);
 
   const roomLabel = useCallback(
     (r: Pick<Recording, "roomId" | "roomName">) =>
@@ -249,7 +264,7 @@ export default function RoomRecordingHistory({
     setDanmakuAt(at);
   }, []);
 
-  const checkedItems = useRecordingAvailability(items, hidden || grouping !== "none");
+  const checkedItems = useRecordingAvailability(visible, hidden || grouping !== "none");
   const { ref, layout } = useHistoryLayout();
   const columnsForLayout = useMemo(
     () =>
@@ -300,18 +315,13 @@ export default function RoomRecordingHistory({
     () => ({
       columnWidth: selectionWidth,
       selectedRowKeys: selectedKeys,
-      onChange: setSelectedKeys,
+      getCheckboxProps: pending ? () => ({ disabled: true }) : undefined,
+      onChange: pending ? undefined : setSelectedKeys,
     }),
-    [selectedKeys],
+    [selectedKeys, pending],
   );
 
-  const pagination = {
-    current: page,
-    pageSize,
-    total,
-    showSizeChanger: true,
-    onChange: onPageChange,
-  };
+  const batchDisabled = batchBusy || (grouping === "none" && pending);
 
   return (
     <div
@@ -378,10 +388,10 @@ export default function RoomRecordingHistory({
           )}
           <RecordingBackupExport
             selectedKeys={selectedKeys}
-            disabled={batchBusy}
+            disabled={batchDisabled}
           />
           <Button
-            disabled={batchBusy || selectedKeys.length === 0}
+            disabled={batchDisabled || selectedKeys.length === 0}
             onClick={() => void handleBatchVerify()}
           >
             重新校验
@@ -389,11 +399,11 @@ export default function RoomRecordingHistory({
           <Popconfirm
             title={`确定删除所选 ${selectedKeys.length} 条录制？将连带删除文件且不可恢复。`}
             onConfirm={() => void handleBatchDelete()}
-            disabled={selectedKeys.length === 0}
+            disabled={batchDisabled || selectedKeys.length === 0}
           >
             <Button
               danger
-              disabled={batchBusy || selectedKeys.length === 0}
+              disabled={batchDisabled || selectedKeys.length === 0}
             >
               批量删除
               {selectedKeys.length > 0 ? ` (${selectedKeys.length})` : ""}
@@ -421,10 +431,11 @@ export default function RoomRecordingHistory({
           columns={resizedColumns}
           components={resizableComponents}
           dataSource={checkedItems}
-          loading={loading}
+          loading={spinner}
           sticky={{ offsetScroll: 8 }}
           onRow={(r) =>
             ({
+              inert: pending,
               "data-rec-id": r.id,
               "data-history-platform": r.platform,
             }) as React.HTMLAttributes<HTMLElement>
@@ -434,7 +445,7 @@ export default function RoomRecordingHistory({
           rowClassName={(row) => (hasWarning(row) ? "lr-history-alert" : "")}
           expandable={recordingWarnings(checkedItems, openDanmakuPlayer)}
           scroll={{ x: "100%" }}
-          pagination={pagination}
+          pagination={{ ...pagination, showSizeChanger: true }}
         />
       )}
       {pipelineRec !== undefined && (

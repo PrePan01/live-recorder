@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { usePageChange } from "../../../hooks/usePageChange";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import type { Room } from "../../../types/room";
 import { filterRooms } from "../utils/filterRooms";
@@ -19,21 +20,27 @@ export function useRoomList(rooms: Room[]) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
-  const filtered = useMemo(
-    () => filterRooms(rooms, {
+  const filters = useMemo(
+    () => ({
       keyword, platform, state, favOnly, autoRecordOnly, globalAutoRecord, filterTagIds,
     }),
-    [rooms, keyword, platform, state, favOnly, autoRecordOnly, globalAutoRecord, filterTagIds],
+    [keyword, platform, state, favOnly, autoRecordOnly, globalAutoRecord, filterTagIds],
   );
 
+  const filtered = useMemo(() => filterRooms(rooms, filters), [rooms, filters]);
   const currentPage = Math.min(
     page,
     Math.max(1, Math.ceil(filtered.length / pageSize)),
   );
-  const paginated = useMemo(
+  const rows = useMemo(
     () => filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [filtered, currentPage, pageSize],
   );
+
+  const { pagination, visible: paginated, pending } = usePageChange((nextPage, size) => {
+    setPage(nextPage);
+    setPageSize(size);
+  }, { items: rows, current: currentPage, pageSize, total: filtered.length }, { scope: filters });
 
   useEffect(() => {
     const params = new URLSearchParams(search);
@@ -86,11 +93,8 @@ export function useRoomList(rooms: Room[]) {
     setAutoRecordOnly,
     filterTagIds,
     setFilterTagIds,
-    pageSize,
-    setPageSize,
-    setPage,
-    currentPage,
-    filtered,
+    pagination,
+    pending,
     paginated,
     resetPage,
   };

@@ -17,6 +17,7 @@ import {
 import { useHistoryColumns, useHistoryLayout } from "./useHistoryLayout";
 import { useRecordingAvailability } from "./useRecordingAvailability";
 import { useCachedHistoryPage } from "../../../hooks/useCachedHistoryPage";
+import { usePageChange } from "../../../hooks/usePageChange";
 import { ApiError } from "../../../types/error";
 import {
   refreshWallTask,
@@ -82,8 +83,13 @@ export default function WallRecordingHistory() {
     [message, taskId],
   );
 
+  const { pagination, visible, pending, spinner } = usePageChange(
+    setPage,
+    { items: result?.items, current: page, pageSize: wallHistoryPageSize, total: result?.total ?? 0 },
+    { loading },
+  );
   const checkedItems = useRecordingAvailability(
-    result?.items,
+    visible,
     false,
     "wall-recordings",
   );
@@ -212,18 +218,13 @@ export default function WallRecordingHistory() {
         columns={columns}
         components={components}
         dataSource={checkedItems}
-        loading={loading}
+        onRow={() => ({ inert: pending })}
+        loading={spinner}
         locale={{ emptyText: "暂无直播墙录像" }}
         sticky={{ offsetScroll: 8 }}
         className="lr-history-list"
         scroll={{ x: "100%" }}
-        pagination={{
-          current: page,
-          pageSize: wallHistoryPageSize,
-          total: result?.total ?? 0,
-          showSizeChanger: false,
-          onChange: setPage,
-        }}
+        pagination={{ ...pagination, showSizeChanger: false }}
       />
     </div>
   );

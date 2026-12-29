@@ -20,6 +20,7 @@ import RoomAvatar from "../../Monitor/components/RoomAvatar";
 import { PlatformIcon } from "../../../components/PlatformLogo";
 import type { Platform, Room } from "../../../types/room";
 import { PLATFORM_LABEL } from "../../../constant/platformDisplayConstants";
+import { usePageChange } from "../../../hooks/usePageChange";
 import dayjs from "dayjs";
 import {
   useCachedHistoryPage,
@@ -260,13 +261,18 @@ export default function GroupedRecordingHistory({
     hidden,
     "录制分组加载失败，请稍后重试",
   );
+  const { pagination: pager, visible, pending, spinner } = usePageChange(
+    pagination.onChange,
+    { items: result?.items, ...pagination },
+    { loading, scope: hidden },
+  );
   const byRoom = grouping === "room";
 
   return (
-    <Spin spinning={loading}>
-      {result?.items.length ? (
-        <div className="lr-history-groups" key={result.page}>
-          {result.items.map((group) => {
+    <Spin {...spinner}>
+      {visible?.length ? (
+        <div className="lr-history-groups" key={pager.current} inert={pending}>
+          {visible.map((group) => {
             const room = roomsById.get(group.roomId);
             const source = group.platform ?? room?.platform;
             const platform =
@@ -309,11 +315,11 @@ export default function GroupedRecordingHistory({
       ) : (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
       )}
-      {!!result?.total && (
+      {!!pager.total && (
         <nav aria-label={byRoom ? "直播间分页" : "场次分页"}>
           <Pagination
             className="lr-history-group-pagination"
-            {...pagination}
+            {...pager}
             showSizeChanger
             showTotal={(total) =>
               byRoom ? `共 ${total} 个直播间` : `共 ${total} 场`

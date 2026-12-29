@@ -47,7 +47,7 @@ export default function RoomList({
   const [batchBusy, setBatchBusy] = useState(false);
   const [planRoom, setPlanRoom] = useState<Room | null>(null);
   const list = useRoomList(rooms);
-  const { pageSize, setPageSize, setPage, currentPage, filtered, paginated } = list;
+  const { pagination, pending, paginated } = list;
 
   const commitRoomOrder = async (roomIds: string[]) => {
     try {
@@ -124,14 +124,14 @@ export default function RoomList({
   const batchActions = (
     <>
       <Button
-        disabled={selectedIds.size === 0 || batchBusy}
+        disabled={selectedIds.size === 0 || batchBusy || pending}
         onClick={() => setBatchPolicyIds([...selectedIds])}
       >
         批量设置
       </Button>
       <Button
         danger
-        disabled={selectedIds.size === 0 || batchBusy}
+        disabled={selectedIds.size === 0 || batchBusy || pending}
         onClick={() =>
           confirmDeleteRooms(rooms.filter((room) => selectedIds.has(room.id)))
         }
@@ -166,7 +166,7 @@ export default function RoomList({
           indeterminate={
             selectedVisible > 0 && selectedVisible < paginated.length
           }
-          disabled={!paginated.length}
+          disabled={pending || !paginated.length}
           onChange={(event) => {
             const visible = new Set(paginated.map((room) => room.id));
             setSelectedKeys((keys) =>
@@ -178,17 +178,17 @@ export default function RoomList({
         >
           选择本页
         </Checkbox>
-        <span>{filtered.length} 个直播间</span>
+        <span>{pagination.total} 个直播间</span>
       </div>
       <Spin spinning={loading}>
         <RoomSortableProvider
           allRooms={rooms}
           visibleRooms={paginated}
           mode="management"
-          disabled={reorderBusy}
+          disabled={reorderBusy || pending}
           onReorder={commitRoomOrder}
         >
-          <div className="lr-room-management-list">
+          <div className="lr-room-management-list" inert={pending}>
             {paginated.map((room) => (
               <RoomManagementCard
                 key={room.id}
@@ -220,16 +220,10 @@ export default function RoomList({
       </Spin>
       <Pagination
         className="lr-rooms-pagination"
-        current={currentPage}
-        pageSize={pageSize}
-        total={filtered.length}
+        {...pagination}
         showSizeChanger
         pageSizeOptions={[10, 20, 50, 100, 200]}
         showTotal={(total) => `共 ${total} 个直播间`}
-        onChange={(nextPage, size) => {
-          setPage(nextPage);
-          setPageSize(size);
-        }}
       />
       {batchPolicyIds && (
         <Suspense fallback={<RouteLoading label="正在加载批量设置" />}>
