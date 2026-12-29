@@ -779,6 +779,7 @@ export class RecorderManager {
       });
       this.raiseAlert("error", "disk", err);
       await this.notifier.notify("disk_space_low", room.id, {
+        platform: room.platform,
         title: room.displayName,
       });
     }
@@ -829,6 +830,7 @@ export class RecorderManager {
         );
         this.raiseAlert("error", "disk", err);
         await this.notifier.notify("disk_space_low", room.id, {
+          platform: room.platform,
           title: room.displayName,
         });
       }
@@ -1131,6 +1133,7 @@ export class RecorderManager {
       this.services.events.emit({ type: "recording:updated", data: recording });
       this.emitServiceStatus();
       await this.notifier.notify("recording_started", room.id, {
+        platform: room.platform,
         title: room.displayName,
       });
 

@@ -4,7 +4,6 @@ export type QmsgSender = (
   key: string,
   text: string,
   signal: AbortSignal,
-  roomUrl?: string,
 ) => Promise<void>;
 export type QmsgResult = "submitted" | "skipped";
 const MAX_MESSAGE_LENGTH = 1800;
@@ -24,13 +23,8 @@ export function qmsgText(text: string): string {
     .join("");
 }
 
-export const sendQmsg: QmsgSender = async (key, text, signal, roomUrl) => {
-  const filtered = qmsgText(text);
-  const suffix = roomUrl ? ` ${roomUrl}` : "";
-  const suffixLength = Array.from(suffix).length;
-  const message = suffixLength < MAX_MESSAGE_LENGTH
-    ? Array.from(filtered).slice(0, MAX_MESSAGE_LENGTH - suffixLength).join("") + suffix
-    : filtered;
+export const sendQmsg: QmsgSender = async (key, text, signal) => {
+  const message = qmsgText(text);
   try {
     const response = await fetch(
       `https://qmsg.zendee.cn/v3/send/${encodeURIComponent(key)}`,
@@ -52,7 +46,6 @@ export const sendQmsg: QmsgSender = async (key, text, signal, roomUrl) => {
 
 type Job = {
   text: string;
-  roomUrl: string | undefined;
   allowed: () => boolean;
   epoch: number;
   resolve: (value: QmsgResult) => void;
@@ -86,7 +79,6 @@ export class QmsgQueue {
   enqueue(
     text: string,
     allowed: () => boolean = () => true,
-    roomUrl?: string,
   ): Promise<QmsgResult> {
     if (this.closed) return Promise.reject(new Error("QQ 通知服务已关闭"));
     if (this.jobs.length + Number(this.running) >= 100) {
@@ -96,7 +88,6 @@ export class QmsgQueue {
     const promise = new Promise<QmsgResult>((resolve, reject) => {
       this.jobs.push({
         text: qmsgText(text),
-        roomUrl,
         allowed,
         epoch: this.epoch,
         resolve,
@@ -164,7 +155,7 @@ export class QmsgQueue {
       let timeout: unknown;
       try {
         await Promise.race([
-          this.sender(key, job.text, this.controller.signal, job.roomUrl),
+          this.sender(key, job.text, this.controller.signal),
           new Promise<never>((_, reject) => {
             this.controller!.signal.addEventListener(
               "abort",

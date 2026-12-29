@@ -709,6 +709,7 @@ export class RecordingSessions {
         data: this.services.recordings.get(recordingId)!,
       });
       await this.notifier.notify("recording_failed", room.id, {
+        platform: room.platform,
         title: room.displayName,
       });
       return;
@@ -870,6 +871,7 @@ export class RecordingSessions {
       // 中断收尾由 finishInterrupted 发"录制失败"通知；这里不能再发一次"录制已结束"，否则用户收到两条互相打架的提醒。
       if (!options.failure)
         await this.notifier.notify("recording_ended", room.id, {
+          platform: room.platform,
           title: room.displayName,
         });
       // 异步校验文件完整性，不阻塞录制完成响应（#220 询问保留时进入待确认态挂起管线/上传）。
@@ -921,6 +923,7 @@ export class RecordingSessions {
     session?.resolveDone?.();
     this.host.raiseAlert("error", source, failure);
     await this.notifier.notify("recording_failed", room.id, {
+      platform: room.platform,
       title: room.displayName,
     });
   }

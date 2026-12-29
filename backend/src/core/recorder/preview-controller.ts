@@ -904,6 +904,7 @@ export class PreviewController {
     });
     this.host.emitServiceStatus();
     await this.notifier.notify("recording_started", room.id, {
+      platform: room.platform,
       title: room.displayName,
     });
     return true;

@@ -161,8 +161,10 @@ describe('Scheduler', () => {
       ...baseSettings(),
       autoRecord: false,
       mail: { enabled: true, host: 'smtp.x.com', port: 465, secure: true, username: 'u', from: 'u@x.com', recipients: ['me@x.com'] },
+      qmsg: { enabled: true },
       notifications: DEFAULT_NOTIFICATION_PREFERENCE,
     });
+    const qq = vi.spyOn(services.qmsg, 'enqueue').mockResolvedValue('submitted');
     const room = services.rooms.create({ platform: 'bilibili', url: 'https://live.bilibili.com/601', displayName: '主播A', liveNotificationEnabled: true, liveEmailNotificationEnabled: true });
     const adapter = services.adapterFor('bilibili');
     adapter.getRoomPageUrl = () => 'https://live.bilibili.com/1601';
@@ -176,7 +178,9 @@ describe('Scheduler', () => {
     await services.scheduler.triggerImmediateCheck(room.id);
     await services.scheduler.triggerImmediateCheck(room.id);
 
-    const expected = '[直播录制助手] 开播提醒：主播A 已开播 — 今晚聊新游戏 https://live.bilibili.com/1601';
+    const expected = '[直播录制助手] 开播提醒：【B站】主播A 已开播 — 今晚聊新游戏 https://live.bilibili.com/1601';
+    expect(qq).toHaveBeenCalledOnce();
+    expect(qq).toHaveBeenCalledWith('[直播录制助手] 开播提醒：【B站】主播A 已开播 — 今晚聊新游戏', expect.any(Function));
     expect(notices).toEqual([{ title: 'Live Recorder提醒', body: expected }]);
     const mailer = services.mailer as FakeMailer;
     expect(mailer.sent).toHaveLength(1);
@@ -263,7 +267,7 @@ describe('Scheduler', () => {
     const notices: string[] = [];
     services.events.on(event => { if (event.type === 'desktop:notification') notices.push(event.data.body); });
     await services.scheduler.triggerImmediateCheck(room.id);
-    expect(notices).toEqual(['[直播录制助手] 开播提醒：启动失败 已开播 https://live.bilibili.com/608']);
+    expect(notices).toEqual(['[直播录制助手] 开播提醒：【B站】启动失败 已开播 https://live.bilibili.com/608']);
     expect(services.rooms.get(room.id)!.lastError?.code).toBe('RECORDING_START_FAILED');
     services.db.close();
   });

@@ -722,6 +722,7 @@ export class UploadManager {
     if (job.status === "failed" && !job.error?.includes(OPENLIST_2FA_REQUIRED)) {
       const recording = this.services.recordings.get(job.recordingId);
       void this.services.notifier.notify("upload_failed", recording?.roomId ?? job.recordingId, {
+        platform: recording?.platform,
         title: recording?.roomName ?? recording?.streamTitle ?? job.recordingId,
       });
     }

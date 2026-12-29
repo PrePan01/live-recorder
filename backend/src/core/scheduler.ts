@@ -705,6 +705,7 @@ export class Scheduler {
           : currentRoom.url;
         await this.services.notifier.notify("live_started", room.id, {
           title: currentRoom.displayName,
+          platform: currentRoom.platform,
           streamTitle: status.streamTitle ?? null,
           autoRecordingStarted,
           roomUrl,

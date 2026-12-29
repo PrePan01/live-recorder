@@ -764,7 +764,7 @@ export class PipelineManager {
     if (run) {
       if (notify && !terminal && ['ok', 'partial', 'failed'].includes(status)) {
         const recording = this.services.recordings.get(run.recordingId);
-        if (recording) void this.services.notifier.notify(status === 'ok' ? 'pipeline_completed' : 'pipeline_failed', recording.roomId, { title: recording.roomName }).catch(() => undefined);
+        if (recording) void this.services.notifier.notify(status === 'ok' ? 'pipeline_completed' : 'pipeline_failed', recording.roomId, { title: recording.roomName, platform: recording.platform }).catch(() => undefined);
       }
       // 同步 recordings.pipelineStatus 与 state。
       const pipelineStatus = status === 'ok' ? 'ok' : status === 'partial' ? 'partial' : status === 'failed' ? 'failed' : 'queued';

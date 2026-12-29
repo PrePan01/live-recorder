@@ -32,23 +32,24 @@ describe("QQ notification delivery", () => {
     "recording_started",
     "recording_ended",
     "recording_failed",
+    "recording_remux_failed",
     "disk_space_low",
     "upload_failed",
     "pipeline_completed",
     "pipeline_failed",
   ])("sends and deduplicates %s even with email disabled", async (event) => {
     const { services, queue, notifier, send } = setup();
-    const context = { title: "主播", streamTitle: "今晚的直播", roomUrl: "https://live.douyin.com/123456" };
+    const context = { platform: "douyin" as const, title: "主播", streamTitle: "今晚的直播", roomUrl: "https://live.douyin.com/123456" };
     await notifier.notify(event, "room", context);
     await notifier.notify(event, "room", context);
     await settle();
     expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith("key", expect.stringContaining("【抖音】"), expect.any(AbortSignal));
     if (event === "live_started") {
       expect(send).toHaveBeenCalledWith(
         "key",
-        "[直播录制助手] 开播提醒：主播 已开播 — 今晚的直播",
+        "[直播录制助手] 开播提醒：【抖音】主播 已开播 — 今晚的直播",
         expect.any(AbortSignal),
-        context.roomUrl,
       );
     }
     await queue.dispose();
