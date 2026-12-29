@@ -1,3 +1,4 @@
+import { FramePreview } from "./recording-track/FramePreview";
 import { playbackClock as clock } from "../utils/player/playbackClock";
 import {
   CaretUpOutlined,
@@ -89,6 +90,12 @@ export default function RecordingTrack(props: RecordingTrackProps) {
     dragging != null,
   );
   const heatmapVisible = useDanmakuPrefsStore((state) => state.heatmapVisible);
+  // The guide and thumbnail follow the same clamped handle, including grip offsets.
+  const dragSecond = dragging && "kind" in dragging
+    ? dragging.kind === "playhead"
+      ? positionSecond ?? null
+      : range[dragging.kind === "start" ? 0 : 1]
+    : null;
   const labelInput = labelPosition != null ? (
     <LabelInput
       position={labelPosition}
@@ -382,11 +389,24 @@ export default function RecordingTrack(props: RecordingTrackProps) {
                   </div>
                 )}
               </div>
+              {props.frameId && !collapsed && recordingEnd > 0 && (!dragging || "kind" in dragging) && (
+                <FramePreview
+                  key={props.frameId}
+                  id={props.frameId}
+                  heatmapVisible={heatmapVisible}
+                  rail={railRef}
+                  end={recordingEnd}
+                  duration={timelineEnd}
+                  zoom={zoom}
+                  scrollLeft={scrollLeft}
+                  dragSecond={dragSecond}
+                />
+              )}
               {dragging && (
                 <i
                   className="lr-recording-track__guide"
                   style={{
-                    left: `${pct("kind" in dragging ? (dragging.kind === "playhead" ? (positionSecond ?? 0) : range[dragging.kind === "start" ? 0 : 1]) : (markerPositions[dragging.markerId] ?? 0))}%`,
+                    left: `${pct(("kind" in dragging ? dragSecond : markerPositions[dragging.markerId]) ?? 0)}%`,
                   }}
                 />
               )}

@@ -417,6 +417,7 @@ export function DanmakuPlayerModal({
       </div>
       <div className="lr-danmaku-player__panel">
         <RecordingTrack
+          frameId={recordingId}
           heatmapId={hasDanmaku ? recordingId : undefined}
           key={recordingId}
           onExport={(start, end) =>

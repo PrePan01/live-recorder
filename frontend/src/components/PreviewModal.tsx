@@ -437,6 +437,7 @@ export default function PreviewModal({
               />
             </div>
             <PreviewRecordingTrack
+              pictureInPicture={pictureInPicture}
               previewToken={previewToken}
               ref={trackControls}
               shortcutOverrides={shortcutOverrides}

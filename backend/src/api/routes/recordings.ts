@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { FramePreview } from "../../recorder/frame-preview.js";
 import { historyDanmaku } from "../../storage/history-danmaku.js";
 import { deleteHistoryFile, renameHistoryFile, assertIdle } from "../../storage/history-actions.js";
 import type { Analytics } from "../analytics/dispatch.js";
@@ -489,6 +491,41 @@ export function registerRecordingRoutes(
         integrity: rec?.integrity ?? "unknown",
       },
     });
+  });
+
+  const frames = new FramePreview();
+  app.addHook("preClose", async () => { await frames.close(); });
+  function previewOwner(req: FastifyRequest) {
+    const { viewer } = req.query as { viewer?: string };
+    if (typeof viewer === "string" && /^[a-zA-Z0-9-]{1,64}$/.test(viewer))
+      return JSON.stringify([(req.params as { id: string }).id, viewer]);
+  }
+  app.post("/api/v1/recordings/:id/frame-release", async (req, reply) => {
+    const owner = previewOwner(req);
+    if (owner) await frames.release(owner);
+    return reply.code(204).send();
+  });
+  app.get("/api/v1/recordings/:id/frame", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { second, precise } = req.query as { second?: string; precise?: string };
+    if (typeof second !== "string" || !second.trim() || !Number.isFinite(Number(second)) || Number(second) < 0) {
+      throw new AppError("CONFIG_INVALID", "预览时间必须为非负秒数");
+    }
+    const rec = services.recordings.get(id);
+    reply.header("Cache-Control", "no-store");
+    if (!rec?.filePath || !["completed", "recording", "reconnecting"].includes(rec.state)) {
+      return reply.code(204).send();
+    }
+    if (req.method === "HEAD") return reply.type("image/jpeg").send();
+    const controller = new AbortController();
+    reply.raw.once("close", () => controller.abort());
+    const owner = previewOwner(req);
+    const image = await frames.get(rec.filePath, Number(second), precise === "1", controller.signal, owner);
+    if (!image) return reply.code(204).send();
+    reply.header("Access-Control-Expose-Headers", "ETag, X-Preview-Session");
+    if (owner && frames.hasDecoder(owner)) reply.header("X-Preview-Session", "active");
+    const digest = createHash("sha256").update(image).digest("base64url");
+    return reply.header("ETag", '"' + digest + '"').type("image/jpeg").send(image);
   });
 
   // 跳播起流：从索引命中关键帧字节偏移直通 FLV 字节流（FLV 头+序列头+标签到已写尾部即止）。

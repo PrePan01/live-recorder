@@ -6,6 +6,7 @@ import type { PreviewTimelineGesture } from "../../utils/error/previewDiagnostic
 import { type RecordingTrackMode } from "../../utils/timeline/recordingTimeline";
 
 export type RecordingTrackProps = {
+  frameId?: string;
   heatmapId?: string;
   previewToken?: string;
   elapsedSeconds: number;

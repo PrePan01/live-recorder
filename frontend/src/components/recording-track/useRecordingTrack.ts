@@ -248,6 +248,8 @@ export function useRecordingTrack({
       frame = null;
     };
     const move = (event: PointerEvent) => {
+      // The mouse may have been released outside the webview.
+      if (event.pointerType === "mouse" && event.buttons === 0) return cancel();
       if (!movedRef.current && "kind" in dragging)
         onTimelineGesture?.({ stage: "drag-move", handle: dragging.kind });
       movedRef.current = true;
@@ -327,11 +329,17 @@ export function useRecordingTrack({
       setPlayheadSecond(null);
       setDragging(null);
     };
+    window.addEventListener("blur", cancel);
+    window.addEventListener("pagehide", cancel);
+    window.addEventListener("visibilitychange", cancel);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     return () => {
       cancelFrame();
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("pagehide", cancel);
+      window.removeEventListener("visibilitychange", cancel);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);

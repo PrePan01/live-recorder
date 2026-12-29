@@ -53,6 +53,7 @@ type Props = Pick<
     | "seekActualStart"
   > & {
     previewToken?: string;
+    pictureInPicture?: boolean;
     roomId: string;
     media: ReturnType<typeof useRecordingMediaPosition>;
     trackElapsedSeconds: number;
@@ -63,6 +64,7 @@ type Props = Pick<
 export function PreviewRecordingTrack({
   roomId,
   previewToken,
+  pictureInPicture,
   displayedTrack,
   trackClosing,
   trackRevealRef,
@@ -160,6 +162,7 @@ export function PreviewRecordingTrack({
         >
           <div>
             <RecordingTrack
+              frameId={pictureInPicture || trackClosing ? undefined : displayedTrack.id}
               heatmapId={displayedTrack.id}
               previewToken={previewToken}
               key={id}
