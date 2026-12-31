@@ -1,5 +1,5 @@
-import { mkdir, writeFile, rename, unlink, readFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { unlink, readFile } from 'node:fs/promises';
+import { writeStateFile } from './state-file.js';
 import type { AppInstance } from './types.js';
 
 /**
@@ -7,10 +7,7 @@ import type { AppInstance } from './types.js';
  * 由 Tauri 壳读取以获知运行时 base URL（不写死 43120/5173）。
  */
 export async function writeReadyFile(file: string, instance: AppInstance): Promise<void> {
-  await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(instance), 'utf8');
-  await rename(tmp, file);
+  await writeStateFile(file, instance);
 }
 
 export async function readReadyFile(file: string): Promise<AppInstance | null> {
