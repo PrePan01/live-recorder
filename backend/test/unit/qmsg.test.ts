@@ -40,6 +40,21 @@ describe("Qmsg sender and queue", () => {
     ).rejects.not.toThrow("secret-key");
   });
 
+  it("filters links and truncates queued messages", async () => {
+    const fetcher = vi.fn<(url: string, request: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(new Response(JSON.stringify({ success: true })));
+    vi.stubGlobal("fetch", fetcher);
+    const queue = new QmsgQueue(new FakeClock(), async () => "key");
+    await expect(queue.enqueue(
+      `主播https://example.com/123 ${"中".repeat(1800)}`,
+    )).resolves.toBe("submitted");
+    const body = fetcher.mock.calls[0]![1].body as URLSearchParams;
+    const message = body.get("msg")!;
+    expect(message).toHaveLength(1800);
+    expect(message).toMatch(/^主播（链接已省略） 中+$/);
+    await queue.dispose();
+  });
+
   it("serializes events and tests at least five seconds apart for the same key", async () => {
     const clock = new FakeClock();
     const times: number[] = [];

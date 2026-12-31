@@ -117,6 +117,7 @@ export function registerSettingsRoutes(app: FastifyInstance, services: Services)
     };
     validateSettings(merged);
     services.settings.save(merged);
+    if (merged.delayedStopEnabled !== true) services.manager.cancelAllDelayedStops();
     for (const [platform, cookie] of chineseCookies) await saveChineseLiveCookie(platform, cookie);
     if (merged.highlightEnabled === false) await services.manager.disableAllHighlightBuffers();
     if (password !== null) await services.secretStore.set(MAIL_PASSWORD_KEY, password);

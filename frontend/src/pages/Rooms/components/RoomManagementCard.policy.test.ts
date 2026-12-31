@@ -7,7 +7,7 @@ const hooks = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0,
   effects: [] as Array<() => void>,
   store: { editRoom: vi.fn(), favoriteRoom: vi.fn() },
-  settings: null as { recordingDirectory: string; autoUpload?: boolean } | null,
+  settings: null as { recordingDirectory: string; autoUpload?: boolean; danmaku?: { enabled: boolean } } | null,
   message: { error: vi.fn() },
 }));
 vi.mock("react", async (original) => ({
@@ -85,6 +85,14 @@ beforeEach(() => {
   vi.resetAllMocks();
 });
 
+it("shows the green live tag only in place of idle", () => {
+  const room = { ...DEFAULT_ROOM_POLICY, tags: [], monitorState: "idle", lastLiveStatus: "live" } as unknown as Room;
+  const live = elements(render(room).stateRow).find(el => el.type === "tag");
+  expect(live?.props).toMatchObject({ children: "直播中", style: { background: "rgb(14, 122, 99)" } });
+  const recording = elements(render({ ...room, monitorState: "recording" }).stateRow);
+  expect(recording.find(el => el.type === "status")?.props.state).toBe("recording");
+});
+
 it("preserves the default on cancel, saves a custom path and locks it during recording", async () => {
   const room = { id: "directory-room", displayName: "测试房间", tags: [], monitorState: "idle", ...DEFAULT_ROOM_POLICY } as unknown as Room;
   hooks.store.editRoom.mockResolvedValue(undefined);
@@ -153,7 +161,24 @@ it("resets an upload opt-out only when the global switch is on", async () => {
   expect(render(room).fields.value.uploadEnabled).toBe(false);
 });
 
+it.each([true, false])("preserves hidden danmaku preference %s during reset", async (danmakuEnabled) => {
+  const room = { id: "room", displayName: "测试房间", tags: [], ...DEFAULT_ROOM_POLICY, danmakuEnabled } as unknown as Room;
+  hooks.settings = { recordingDirectory: "/tmp", danmaku: { enabled: false } };
+  expect(render(room).reset).toBeUndefined();
+  render({ ...room, autoRecord: true }).reset!();
+  expect(hooks.store.editRoom.mock.calls[0][1]).not.toHaveProperty("danmakuEnabled");
+  await Promise.resolve();
+  render(room);
+  hooks.settings.danmaku = { enabled: true };
+  expect(render(room).fields.value.danmakuEnabled).toBe(danmakuEnabled);
+  render(room).reset!();
+  expect(hooks.store.editRoom.mock.calls[1][1]).toMatchObject({ danmakuEnabled: null });
+});
+
 describe("room policy reset with overlapping saves", () => {
+  beforeEach(() => {
+    hooks.settings = { recordingDirectory: "/tmp", danmaku: { enabled: true } };
+  });
   const changes: Array<{ key: keyof RoomPolicy; patch: RoomPolicy }> = [
     { key: "checkIntervalSec", patch: { checkIntervalSec: 60 } },
     { key: "quality", patch: { quality: "720p" } },

@@ -38,6 +38,8 @@ export interface StreamUrlResult {
   alternateUrls?: readonly string[];
   /** Same broadcast, same granted quality MPEG-TS playlists for on-demand repair. */
   recoveryPlaylists?: readonly string[];
+  /** Keep the original request order for sources without verified cross-CDN fallback. */
+  recoveryPlaylistMode?: "sequential";
 }
 
 export type RecordingSourceResult =
@@ -52,6 +54,7 @@ export interface PlatformAdapter {
   noteMediaSourceFailure?(roomUrl: string, sourceUrl: string): void;
   resolveRoomUrl?(rawUrl: string, cookie?: string): Promise<string>;
   getRoomPageUrl?(rawUrl: string): string | undefined;
+  takeRecentDetection?(roomUrl: string): LiveStatusResult | undefined;
   checkLiveStatusForStartup?(roomUrl: string, cookie?: string): Promise<LiveStatusResult>;
   resolvePreviewSource?(
     roomUrl: string,

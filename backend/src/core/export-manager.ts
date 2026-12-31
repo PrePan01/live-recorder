@@ -33,16 +33,25 @@ export class ExportManager {
     if (recordingIds.length === 0) {
       throw new AppError("CONFIG_INVALID", "请选择要导出的录制");
     }
-    for (const id of recordingIds) {
-      if (!this.services.recordings.get(id)) {
-        throw new AppError(
-          "RESOURCE_NOT_FOUND",
-          "录制不存在，无法创建导出任务",
-          { recordingId: id },
-        );
-      }
-    }
-    const job = this.repo.create({ recordingIds });
+    // Share RecordingFiles lock with history actions and automatic cleanup.
+    // The queued job row is written before releasing the lock, so cleanup can
+    // never start moving a recording between task creation and its protection.
+    const job = await this.services.recordingFiles.claim(
+      recordingIds,
+      false,
+      async () => {
+        for (const id of recordingIds) {
+          if (!this.services.recordings.get(id)) {
+            throw new AppError(
+              "RESOURCE_NOT_FOUND",
+              "录制不存在，无法创建导出任务",
+              { recordingId: id },
+            );
+          }
+        }
+        return this.repo.create({ recordingIds });
+      },
+    );
     const dir = path.join(
       baseDir,
       `export_${this.services.clock.iso().replace(/[-:]/g, "").replace(".", "_")}`,

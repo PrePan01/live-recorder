@@ -4,12 +4,13 @@ import { fetchDanmakuWindow } from "../../api/danmakuWindow";
 import { fetchRecordingGaps } from "../../api/recordings";
 import { useLiveDanmaku } from "../../hooks/useLiveDanmaku";
 import { useStreamHealth } from "../../hooks/useStreamHealth";
-import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
+import { useDanmakuDisplaySettings } from "../../hooks/useDanmakuDisplaySettings";
 import { useDanmakuStore } from "../../stores/danmakuStore";
-import type { DanmakuGap, DanmakuMessage, DanmakuStatus } from "../../types/danmaku";
+import type { DanmakuGap, DanmakuMessage } from "../../types/danmaku";
 import type { RecordingGap } from "../../types/recording";
 
 import type { RefObject } from "react";
+import type { usePreviewDanmakuSource } from "./usePreviewDanmakuSource";
 import type { VideoPlayerProps } from "../video/types";
 
 export function usePreviewDanmaku(
@@ -18,27 +19,17 @@ export function usePreviewDanmaku(
   seekPlayback: VideoPlayerProps["seek"],
   previewVideo: HTMLVideoElement | null,
   previewFrameGenerationRef: RefObject<number | null>,
-  danmakuStatus: DanmakuStatus | null,
-  cacheEnabled: boolean,
+  { keepCacheLease, previewOnly }: ReturnType<typeof usePreviewDanmakuSource>,
 ) {
-  const {
-    previewVisible: danmakuVisible,
-    opacity: danmakuOpacity,
-    density: danmakuDensity,
-    previewFontScale: danmakuFontScale,
-    previewSpeedMultiplier: danmakuSpeedMultiplier,
-    setPreviewVisible: setDanmakuVisible,
-    setOpacity: setDanmakuOpacity,
-    setDensity: setDanmakuDensity,
-    setPreviewFontScale: setDanmakuFontScale,
-    setPreviewSpeedMultiplier: setDanmakuSpeedMultiplier,
-  } = useDanmakuPrefsStore();
+  const danmakuDisplay = useDanmakuDisplaySettings("preview");
+  const danmakuVisible = danmakuDisplay.layerProps.visible;
   const liveDanmaku = useLiveDanmaku(
     roomId,
     danmakuVisible && !seekPlayback,
     previewVideo,
-    cacheEnabled,
+    keepCacheLease,
   );
+  const previewToken = previewOnly ? liveDanmaku.lease?.token : undefined;
   const [danmakuMessages, setDanmakuMessages] = useState<DanmakuMessage[]>([]);
   const [trackGaps, setTrackGaps] = useState<RecordingGap[]>([]);
   const streamHealth = useStreamHealth(activeRecordingId);
@@ -61,9 +52,6 @@ export function usePreviewDanmaku(
     };
   }, [activeRecordingId]);
   const [danmakuGaps, setDanmakuGaps] = useState<DanmakuGap[]>([]);
-  const displayedDanmakuStatus = seekPlayback
-    ? danmakuStatus
-    : liveDanmaku.status;
   const getDanmakuTimeMs = useCallback((): number => {
     if (!seekPlayback || !previewVideo || !previewVideo.buffered.length)
       return NaN;
@@ -75,7 +63,7 @@ export function usePreviewDanmaku(
   useEffect(() => {
     setDanmakuMessages([]);
     setDanmakuGaps([]);
-    if (!activeRecordingId || !seekPlayback || !danmakuVisible)
+    if (!activeRecordingId || !seekPlayback || !danmakuVisible || (previewOnly && !previewToken))
       return undefined;
     const controller = new AbortController();
     let running = false;
@@ -90,6 +78,7 @@ export function usePreviewDanmaku(
           Math.max(0, nowMs - 15_000),
           nowMs + 30_000,
           controller.signal,
+          previewToken,
         );
         if (controller.signal.aborted) return;
         setDanmakuMessages(data.messages);
@@ -111,6 +100,8 @@ export function usePreviewDanmaku(
     };
   }, [
     activeRecordingId,
+    previewOnly,
+    previewToken,
     getDanmakuTimeMs,
     seekPlayback,
     previewVideo,
@@ -118,22 +109,13 @@ export function usePreviewDanmaku(
   ]);
 
   return {
-    danmakuVisible,
-    danmakuOpacity,
-    danmakuDensity,
-    danmakuFontScale,
-    danmakuSpeedMultiplier,
-    setDanmakuVisible,
-    setDanmakuOpacity,
-    setDanmakuDensity,
-    setDanmakuFontScale,
-    setDanmakuSpeedMultiplier,
+    danmakuDisplay,
     liveDanmaku,
+    previewToken,
     danmakuMessages,
     danmakuGaps,
     trackGaps,
     streamHealth,
-    displayedDanmakuStatus,
     getDanmakuTimeMs,
   };
 }

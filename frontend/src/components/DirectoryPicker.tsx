@@ -9,6 +9,7 @@ import { ApiError } from "../types/error";
 
 interface DirectoryPickerProps {
   open: boolean;
+  title?: string;
   initialPath?: string;
   onClose: () => void;
   onPick: (path: string, fileName: string) => void;
@@ -27,6 +28,7 @@ function buildTree(children: { name: string; path: string }[]): TreeDataNode[] {
 
 export default function DirectoryPicker({
   open,
+  title,
   initialPath,
   onClose,
   onPick,
@@ -131,7 +133,7 @@ export default function DirectoryPicker({
 
   return (
     <Modal
-      title={saveFile ? `导出 ${saveFile.extension.toUpperCase()} 弹幕` : "选择录像保存目录"}
+      title={title ?? (saveFile ? `导出 ${saveFile.extension.toUpperCase()} 弹幕` : "选择录像保存目录")}
       open={open}
       onCancel={validating ? undefined : onClose}
       width={520}

@@ -43,7 +43,12 @@ export class ScheduleRepository {
   private readonly enabledRooms = new Set<string>();
 
   constructor(private db: DB) {
-    const rows = db.prepare('SELECT DISTINCT room_id FROM recording_schedules WHERE enabled = 1').all() as { room_id: string }[];
+    this.reloadIndex();
+  }
+
+  reloadIndex(): void {
+    this.clearIndex();
+    const rows = this.db.prepare('SELECT DISTINCT room_id FROM recording_schedules WHERE enabled = 1').all() as { room_id: string }[];
     for (const row of rows) this.enabledRooms.add(row.room_id);
   }
 
@@ -61,8 +66,7 @@ export class ScheduleRepository {
     else this.enabledRooms.delete(roomId);
   }
 
-  create(input: { roomId: string; daysOfWeek: ScheduleDay[]; startTime: string; endTime?: string | null; timezone: string; enabled?: boolean }): RecordingSchedule {
-    const id = newId('sch');
+  create(input: { roomId: string; daysOfWeek: ScheduleDay[]; startTime: string; endTime?: string | null; timezone: string; enabled?: boolean }, id = newId('sch')): RecordingSchedule {
     const now = nowIso();
     this.db
       .prepare(

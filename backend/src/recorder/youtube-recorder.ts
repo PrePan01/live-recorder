@@ -8,6 +8,7 @@ import type {
   StreamInput,
   RecordingResumeOptions,
 } from "./engine.js";
+import { recordingFileCreated } from "./engine.js";
 import { AppError } from "../types/error.js";
 import {
   youtubeArguments,
@@ -454,7 +455,7 @@ export class YoutubeRecordingEngine implements RecordingEngine {
       });
     };
     try {
-      if (outputPath) yield { type: "file_created", filePath: outputPath };
+      if (outputPath && ws) yield recordingFileCreated(outputPath, ws, resume?.previousBytes);
       readNext();
       while (!this.stopped) {
         if (!nextSource && !readFailure && !pending.length)

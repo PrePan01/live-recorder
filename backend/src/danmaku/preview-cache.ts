@@ -1,7 +1,9 @@
 import { lstat, readdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { DanmakuListPage } from "./store.js";
+import type { DanmakuListPage, DanmakuReadOptions } from "./store.js";
+import type { HeatmapPage } from "./heatmap.js";
 import type { DanmakuMessage } from "./types.js";
 
 const MAX_BYTES = 1024 * 1024;
@@ -45,6 +47,17 @@ export class DanmakuPreviewCache {
   private seq = 0;
   private discarded = false;
   private skipped = false;
+  // 时间映射仅在当前预览和录制重叠时有效，随缓存行一起淘汰。
+  private mediaTimes = new Map<number, number>();
+  private readonly generation = randomUUID();
+  private recordingId: string | undefined;
+  private mediaNow: (() => number | null) | undefined;
+
+  bindRecording(recordingId?: string, mediaNow?: () => number | null) {
+    if (recordingId !== this.recordingId) this.mediaTimes.clear();
+    this.recordingId = recordingId;
+    this.mediaNow = mediaNow;
+  }
 
   append(message: DanmakuMessage): void {
     const line = Buffer.from(JSON.stringify({ ...message, tMs: null, unmappable: true, beforeRecording: true }));
@@ -52,11 +65,14 @@ export class DanmakuPreviewCache {
       this.skipped = true;
       return;
     }
+    const tMs = this.mediaNow?.();
+    if (tMs != null && Number.isFinite(tMs) && tMs >= 0) this.mediaTimes.set(this.seq, tMs);
     this.items.push(line);
     this.seq++;
     this.bytes += line.length;
     while (this.bytes > MAX_BYTES || this.items.length - this.head > MAX_ROWS) {
       this.discarded = true;
+      this.mediaTimes.delete(this.seq - (this.items.length - this.head));
       this.bytes -= this.items[this.head]!.length;
       this.items[this.head++] = EMPTY;
     }
@@ -66,6 +82,39 @@ export class DanmakuPreviewCache {
     }
   }
 
+  private messageAt(offset: number): DanmakuMessage {
+    const row = JSON.parse(this.items[this.items.length - this.seq + offset]!.toString("utf8")) as DanmakuMessage;
+    const tMs = this.mediaTimes.get(offset);
+    if (tMs !== undefined) {
+      row.tMs = tMs;
+      delete row.beforeRecording;
+      delete row.unmappable;
+    }
+    return row;
+  }
+
+  readRange(fromMs: number, toMs: number, opts: DanmakuReadOptions) {
+    const messages: DanmakuMessage[] = [];
+    const cursor = Number(opts.cursor ?? 0);
+    for (const [offset, time] of this.mediaTimes) {
+      if (offset < cursor || time < fromMs || time > toMs) continue;
+      if (messages.length >= (opts.limit ?? MAX_ROWS)) return { messages, next: String(offset) };
+      messages.push(this.messageAt(offset));
+    }
+    return { messages, next: null };
+  }
+
+  readHeatmap(since?: string): HeatmapPage {
+    const version = this.generation + ":" + (this.recordingId ?? "") + ":" + this.seq;
+    if (version === since) return { version, reset: false, counts: [] };
+    const counts = new Map<number, number>();
+    for (const time of this.mediaTimes.values()) {
+      const second = Math.floor(time / 1000);
+      counts.set(second, (counts.get(second) ?? 0) + 1);
+    }
+    return { version, reset: true, counts: Array.from(counts) };
+  }
+
   readListPage(cursor: string, limit: number): DanmakuListPage {
     const oldest = this.seq - (this.items.length - this.head);
     const backwards = cursor === "latest" || cursor.startsWith("before:");
@@ -73,8 +122,7 @@ export class DanmakuPreviewCache {
     const clamped = Math.max(oldest, Math.min(boundary, this.seq));
     const offset = backwards ? Math.max(oldest, clamped - limit) : clamped;
     const end = backwards ? clamped : Math.min(this.seq, offset + limit);
-    const messages = this.items.slice(this.head + offset - oldest, this.head + end - oldest)
-      .map(line => JSON.parse(line.toString("utf8")) as DanmakuMessage);
+    const messages = Array.from({ length: end - offset }, (_, i) => this.messageAt(offset + i));
     return {
       messages,
       rowCursors: messages.map((_, index) => String(offset + index)),

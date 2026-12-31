@@ -108,3 +108,10 @@ it('keeps waiting without fabricated progress on servers that provide no storage
     expect(text).not.toMatch(/MB\/s|预计还需|云端处理中 0%/);
   }
 });
+
+it('does not turn a completed cloud transfer into an upload success', () => {
+  const { history } = render({ ...sample, cloudPercent: 100 });
+  expect(history).toContain('最终确认');
+  expect(history).not.toContain('100%');
+  expect(history).not.toContain('成功');
+});

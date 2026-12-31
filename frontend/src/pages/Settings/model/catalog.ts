@@ -21,7 +21,7 @@ export const SECTIONS = [
   ["authorization", "平台授权", "平台登录与凭据管理"],
   ["notifications", "消息通知", "桌面、邮件与 QQ 消息提醒"],
   ["upload", "自动上传", "OpenList 连接与上传行为"],
-  ["cache-management", "缓存管理", "查看和清理录像数据文件"],
+  ["cache-management", "存储管理", "缓存清理与录像存储上限"],
   ["maintenance", "运行信息", "诊断、备份与危险操作"],
 ] as const;
 export interface SettingDefinition {
@@ -152,7 +152,8 @@ export const DEFINITIONS: SettingDefinition[] = [
     domain: "settings",
     path: "danmaku.enabled",
     label: "录制弹幕",
-    keywords: "全局默认，房间单独设置优先；影响新启动的弹幕采集。",
+    keywords:
+      "开启后可在直播间管理中单独设置弹幕保存。关闭后保留各房间的设置，修改从下次录制生效。",
   }),
   field({
     id: "prevent-sleep",
@@ -161,6 +162,16 @@ export const DEFINITIONS: SettingDefinition[] = [
     path: "preventSleepWhileRecording",
     label: "录制中防止系统休眠",
     keywords: "录制期间保持系统唤醒，减少休眠导致的中断。",
+  }),
+  field({
+    id: "delayed-stop",
+    section: "recording",
+    domain: "settings",
+    path: "delayedStopEnabled",
+    label: "启用延迟停止录像",
+    description:
+      "启用延迟停止后可在“停止录像”按钮设定倒计时，倒计时结束后将自动停止录像",
+    keywords: "定时停止 倒计时 立即停止",
   }),
   field({
     id: "confirm-complete",

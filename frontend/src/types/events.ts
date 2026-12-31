@@ -27,7 +27,8 @@ export type ServerEvent =
   | { type: 'danmaku:status'; status: DanmakuStatus }
   | { type: 'danmaku:saved'; recordingId: string }
   | { type: 'stream-health'; health: StreamHealth }
-  | { type: 'clip-queue:updated' };
+  | { type: 'clip-queue:updated' }
+  | { type: 'storage:updated'; storage: { batchId: string | null; status: string } };
 
 export const SSE_EVENT_NAMES = [
   'insights:changed',
@@ -48,4 +49,5 @@ export const SSE_EVENT_NAMES = [
   'danmaku:saved',
   'stream-health',
   'clip-queue:updated',
+  'storage:updated',
 ] as const satisfies ServerEvent['type'][];

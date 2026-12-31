@@ -136,6 +136,8 @@ export function useTimelineZoom(timelineEnd: number, dragging: boolean) {
     return () => observer.disconnect();
   }, [ticks, timelineEnd]);
   return {
+    width,
+    scrollLeft,
     viewportRef,
     rulerRef,
     zoom,

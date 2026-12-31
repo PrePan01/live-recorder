@@ -20,6 +20,7 @@ import { renderRoomPlanTags } from "../../../components/RoomPlanTags";
 import RoomAvatar from "../../Monitor/components/RoomAvatar";
 import { ApiError } from "../../../types/error";
 import { describeError } from "../../../utils/error/errorMap";
+import { roomListState } from "../utils/filterRooms";
 import {
   roomPolicy,
   DEFAULT_ROOM_POLICY,
@@ -78,7 +79,6 @@ export default memo(function RoomManagementCard({
     room.id,
     "management",
   );
-  const showUpload = settings?.autoUpload === true;
   const policy: RoomPolicy = { ...roomPolicy(room), ...draft };
   useEffect(() => {
     if (
@@ -130,7 +130,7 @@ export default memo(function RoomManagementCard({
   const hiddenTags = room.tags.slice(visibleTagCount);
   const save = async (patch: RoomPolicy) => {
     const version = ++policySaveVersion.current;
-    const next = roomPolicyPatch({ ...pendingDraft.current, ...patch }, showUpload);
+    const next = roomPolicyPatch({ ...pendingDraft.current, ...patch }, settings);
     pendingDraft.current = next;
     setDraft(next);
     setSaving(true);
@@ -300,7 +300,11 @@ export default memo(function RoomManagementCard({
           )}
           <div className="lr-room-policy-state-row">
             <div className="lr-channel-state">
-              <MonitorStateTag state={room.monitorState} />
+              {roomListState(room) === "live" ? (
+                <Tag style={{ background: "rgb(14, 122, 99)", color: "#fff" }}>直播中</Tag>
+              ) : (
+                <MonitorStateTag state={room.monitorState} />
+              )}
               {renderRoomPlanTags(room.enabledPlans)}
             </div>
             <div className="lr-room-policy-tags">
@@ -384,7 +388,7 @@ export default memo(function RoomManagementCard({
             ) : undefined
           }
         />
-        {(!isDefaultPolicy(policy, showUpload) || (recordingDirectory && !directoryLocked)) && (
+        {(!isDefaultPolicy(policy, settings) || (recordingDirectory && !directoryLocked)) && (
           <div className="lr-room-policy-reset">
             <Button
               type="text"
@@ -396,7 +400,7 @@ export default memo(function RoomManagementCard({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 if (recordingDirectory && !directoryLocked) void saveDirectory(null);
-                if (!isDefaultPolicy({ ...roomPolicy(room), ...pendingDraft.current }, showUpload)) {
+                if (!isDefaultPolicy({ ...roomPolicy(room), ...pendingDraft.current }, settings)) {
                   void save(DEFAULT_ROOM_POLICY);
                 }
               }}

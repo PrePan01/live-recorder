@@ -107,6 +107,18 @@ function mergeRooms(
   });
 }
 
+// Only the monitor's presentation may defer ordinary SSE refreshes. The
+// authoritative store, snapshots and all other subscribers update immediately.
+const frameUpdates = new WeakSet<Room[]>();
+export function isOrdinaryRoomEvent(rooms: Room[]) {
+  return frameUpdates.has(rooms);
+}
+
+function isOrdinaryStatus(room: Room) {
+  return !room.activeRecording && room.monitorState !== "recording" &&
+    room.monitorState !== "reconnecting" && room.monitorState !== "failed";
+}
+
 interface RoomState {
   rooms: Room[];
   loading: boolean;
@@ -129,7 +141,7 @@ interface RoomState {
   stopRoomRecording: (id: string) => Promise<void>;
   updateRoomTags: (id: string, tagIds: string[]) => Promise<void>;
   reorderRooms: (roomIds: string[]) => Promise<void>;
-  upsertRoom: (room: Room) => void;
+  upsertRoom: (room: Room, source?: "sse") => void;
 }
 
 export const useRoomStore = create<RoomState>((set, get) => ({
@@ -298,7 +310,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       set({ reorderBusy: false });
     }
   },
-  upsertRoom(room) {
+  upsertRoom(room, source) {
     for (const updates of roomUpdatesDuringSnapshot) updates.set(room.id, room);
     set((s) => {
       let norm = normalizeRoom(room);
@@ -314,6 +326,11 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       if (JSON.stringify(s.rooms[idx]) === JSON.stringify(norm)) return s;
       const next = [...s.rooms];
       next[idx] = norm;
+      const old = s.rooms[idx]!;
+      if (source === "sse" && old.enabled === norm.enabled &&
+          isOrdinaryStatus(old) && isOrdinaryStatus(norm)) {
+        frameUpdates.add(next);
+      }
       return { rooms: next };
     });
   },

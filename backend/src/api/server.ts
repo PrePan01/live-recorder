@@ -1,3 +1,4 @@
+import { registerAvailabilityRoutes } from './routes/recording-availability.js';
 import { Analytics } from './analytics/dispatch.js';
 import { registerQmsgRoutes } from './routes/qmsg.js';
 import { registerXhsNativeRoutes } from "../platform/xiaohongshu/native.js";
@@ -12,6 +13,7 @@ import { WallRecorder } from '../recorder/wall-recording.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerClipQueueRoutes } from './routes/clip-queue.js';
 import { registerRecordingCacheRoutes } from './routes/recording-cache.js';
+import { registerStorageRoutes } from './routes/storage.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerServiceRoutes } from './routes/service.js';
@@ -55,6 +57,11 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   const taskWrites = new Set<string>();
   app.addHook('preHandler', async (req, reply) => {
     if (services.resetting) throw new AppError('DIAGNOSTIC_CONFLICT', '正在重置，请稍后重试');
+    // Scans never start tasks or mutate recordings. Their optional volume
+    // bindings are committed synchronously only after rechecking the rows.
+    if (req.routeOptions.url === '/api/v1/recordings/storage-changed' ||
+        req.routeOptions.url === '/api/v1/recordings/availability' ||
+        req.routeOptions.url === '/api/v1/wall-recordings/availability') return;
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       const affectsTasks = /^\/api\/v1\/(?:uploads|recordings|pipeline|clips|exports|settings\/openlist\/2fa)(?:\/|\?|$)/.test(req.url);
       if (services.manager.preparingUpdate && affectsTasks) {
@@ -185,15 +192,17 @@ export function buildApp(services: Services, opts: BuildAppOptions = {}): BuiltA
   const analytics = new Analytics(services);
   app.addHook('preClose', async () => analytics.close());
   registerRoomRoutes(app, services, analytics);
+  registerAvailabilityRoutes(app, services);
   registerRecordingRoutes(app, services, analytics);
   registerWallRecordingRoutes(app, wallRecorder);
   registerClipQueueRoutes(app, services);
   registerTaskRoutes(app, services);
   registerSettingsRoutes(app, services);
   registerRecordingCacheRoutes(app, services, () => recordingWrites.size > 0);
+  registerStorageRoutes(app, services);
   registerAlertRoutes(app, services);
   registerServiceRoutes(app, services, () => taskWrites.size > 0);
-  registerConfigRoutes(app, services, () => analytics.invalidate());
+  app.register(async scope => { registerConfigRoutes(scope, services, () => analytics.invalidate()); });
   registerTagRoutes(app, services);
   registerSearchRoutes(app, services);
   registerStatsRoutes(app, services, analytics);

@@ -3,7 +3,7 @@ import { ensureCriticalColumns } from '../migrations/index.js';
 import type { ErrorObject, Platform, Quality, Recording, RecordingEndReason, RecordingIntegrity, RecordingMetadata, RecordingOrigin, RecordingState, PipelineStatus, UploadJobStatus } from '../../types/index.js';
 import { newId, nowIso } from '../../utils/id.js';
 
-interface RecordingRow {
+export interface RecordingRow {
   id: string;
   room_id: string;
   room_name: string;
@@ -25,7 +25,6 @@ interface RecordingRow {
   integrity_last_attempt: string | null;
   integrity_error: string | null;
   gap_count: number | null;
-  system_sleep_interrupted?: number;
   pipeline_status: string | null;
   metadata: string | null;
   cover_path: string | null;
@@ -83,7 +82,6 @@ export function rowToRecording(row: RecordingRow): Recording {
   if (row.integrity_last_attempt) rec.integrityLastAttempt = row.integrity_last_attempt;
   if (row.integrity_error) rec.integrityError = row.integrity_error;
   if (row.gap_count != null) rec.gapCount = row.gap_count;
-  if (row.system_sleep_interrupted) rec.systemSleepInterrupted = true;
   if (row.pipeline_status) rec.pipelineStatus = row.pipeline_status as PipelineStatus;
   const metadata = parseMetadata(row.metadata);
   if (metadata) rec.metadata = metadata;
@@ -117,6 +115,7 @@ export interface RecordingListQuery extends RecordingFilters {
 export type RecordingGroupBy = 'room' | 'session';
 
 interface RecordingGroup {
+  platform: Platform;
   roomId: string;
   roomName: string;
   sessionId: string | null;
@@ -156,7 +155,7 @@ function whereClause(where: string[]): string {
 export interface RecordingExportCursor { startedAt: string; id: string }
 
 export class RecordingRepository {
-  constructor(private db: DB) {}
+  constructor(private db: DB, private onSaved?: (row: Recording) => void) {}
 
   create(input: {
     roomId: string;
@@ -196,8 +195,40 @@ export class RecordingRepository {
   }
 
   get(id: string): Recording | null {
-    const row = this.db.prepare("SELECT *, EXISTS(SELECT 1 FROM recording_gaps WHERE recording_id = recordings.id AND kind = 'system_sleep') AS system_sleep_interrupted FROM recordings WHERE id = ?").get(id) as RecordingRow | undefined;
-    return row ? rowToRecording(row) : null;
+    const row = this.db.prepare("SELECT * FROM recordings WHERE id = ?").get(id) as RecordingRow | undefined;
+    if (!row) return null;
+    const rec = rowToRecording(row);
+    this.attachGapSummaries([rec]);
+    this.attachTrash([rec]);
+    return rec;
+  }
+
+  private attachTrash(recs: Recording[]): void {
+    if (!recs.length) return;
+    const table = this.db
+      .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='recording_trash'")
+      .get();
+    if (!table) return;
+    const ids = recs.map((rec) => rec.id);
+    const rows = this.db
+      .prepare(
+        `SELECT recording_id, status, trashed_at, moved_files FROM recording_trash
+         WHERE recording_id IN (${ids.map(() => '?').join(',')})`,
+      )
+      .all(...ids) as Array<{ recording_id: string; status: 'complete' | 'partial'; trashed_at: string; moved_files: string }>;
+    const byId = new Map(rows.map((row) => [row.recording_id, row]));
+    for (const rec of recs) {
+      const trash = byId.get(rec.id);
+      if (!trash) continue;
+      let movedFiles: string[] = [];
+      try {
+        const parsed = JSON.parse(trash.moved_files) as unknown;
+        if (Array.isArray(parsed)) movedFiles = parsed.filter((v): v is string => typeof v === 'string');
+      } catch {
+        movedFiles = [];
+      }
+      rec.trash = { status: trash.status, trashedAt: trash.trashed_at, movedFiles };
+    }
   }
 
   missingIds(ids: readonly string[]): string[] {
@@ -218,7 +249,7 @@ export class RecordingRepository {
     }
     const whereSql = whereClause(where);
     const total = (this.db.prepare(`SELECT COUNT(*) AS c FROM recordings ${whereSql}`).get(...params) as { c: number }).c;
-    const sql = `SELECT *, EXISTS(SELECT 1 FROM recording_gaps WHERE recording_id = recordings.id AND kind = 'system_sleep') AS system_sleep_interrupted FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`;
+    const sql = `SELECT * FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`;
     const rows = this.db.prepare(sql).all(...params, pageSize, (page - 1) * pageSize) as RecordingRow[];
     if (query.groupBy === 'session') {
       // 同场直播多段（重连续录）合并为一组，取每组最新状态代表
@@ -232,7 +263,10 @@ export class RecordingRepository {
       rows.push(...bySession.values());
     }
     this.attachUploadSnapshots(rows);
-    return { items: rows.map(rowToRecording), total, page, pageSize };
+    const items = rows.map(rowToRecording);
+    this.attachGapSummaries(items);
+    this.attachTrash(items);
+    return { items, total, page, pageSize };
   }
 
   listGroups(groupBy: RecordingGroupBy, query: Omit<RecordingListQuery, 'groupBy' | 'recordingId'>) {
@@ -253,9 +287,9 @@ export class RecordingRepository {
     `).get(...params) as { total: number };
     const page = Math.min(Math.max(1, query.page ?? 1), Math.max(1, Math.ceil(total / pageSize)));
     const items = this.db.prepare(`
-      SELECT roomId, roomName, sessionId, recordingId, streamTitle, startedAt, count
+      SELECT roomId, roomName, platform, sessionId, recordingId, streamTitle, startedAt, count
       FROM (
-        SELECT room_id AS roomId, room_name AS roomName, ${session} AS sessionId,
+        SELECT room_id AS roomId, room_name AS roomName, platform, ${session} AS sessionId,
           ${recording} AS recordingId, stream_title AS streamTitle, started_at AS startedAt, id,
           COUNT(*) OVER (PARTITION BY ${partition}) AS count,
           ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY started_at DESC, id DESC) AS position
@@ -288,7 +322,9 @@ export class RecordingRepository {
     const whereSql = whereClause(where);
     const rows = this.db.prepare(`SELECT * FROM recordings ${whereSql} ORDER BY started_at DESC, id DESC LIMIT ?`)
       .all(...params, Math.min(500, Math.max(1, pageSize))) as RecordingRow[];
-    return rows.map(rowToRecording);
+    const items = rows.map(rowToRecording);
+    this.attachTrash(items);
+    return items;
   }
 
   /** 批量附最近上传任务快照：单次窗口函数查询取每录制最新任务，避免 N+1。 */
@@ -379,12 +415,31 @@ export class RecordingRepository {
       .run(input.recordingId);
   }
 
-  gapSummaries(recordingIds: string[]): Map<string, { gapCount: number; totalMissingMs: number }> {
-    if (!recordingIds.length) return new Map();
-    const rows = this.db.prepare(`SELECT recording_id AS recordingId, COUNT(*) AS gapCount,
-      SUM(missing_ms) AS totalMissingMs FROM recording_gaps WHERE recording_id IN (${recordingIds.map(() => '?').join(',')})
-      GROUP BY recording_id`).all(...recordingIds) as { recordingId: string; gapCount: number; totalMissingMs: number }[];
-    return new Map(rows.map(row => [row.recordingId, { gapCount: row.gapCount, totalMissingMs: row.totalMissingMs }]));
+  /** 主表保留原始统计，历史列表与录制状态推送统一排除未恢复的末尾静默。 */
+  private attachGapSummaries(items: Recording[]): void {
+    if (!items.length) return;
+    const rows = this.db.prepare(`SELECT recording_id AS recordingId,
+      COUNT(*) FILTER (WHERE kind <> 'recording_tail') AS gapCount,
+      COALESCE(SUM(missing_ms) FILTER (WHERE kind <> 'recording_tail'), 0) AS detailMs,
+      SUM(missing_ms) FILTER (WHERE kind = 'recording_tail') AS tailMs,
+      MAX(kind = 'system_sleep') AS sleep
+      FROM recording_gaps WHERE recording_id IN (${items.map(() => '?').join(',')})
+      GROUP BY recording_id`).all(...items.map(item => item.id)) as {
+        recordingId: string; gapCount: number; detailMs: number; tailMs: number | null; sleep: number;
+      }[];
+    const byId = new Map(rows.map(row => [row.recordingId, row]));
+    for (const item of items) {
+      const detail = byId.get(item.id);
+      if (!detail) continue;
+      if (detail.sleep) item.systemSleepInterrupted = true;
+      // 主表还可能含未单独存证的短中断，只扣除有明确记录的尾段。
+      const totalMissingMs = Math.max(detail.detailMs, (item.missingMs ?? 0) - (detail.tailMs ?? 0));
+      if (detail.tailMs != null) {
+        item.gapCount = detail.gapCount;
+        if (item.missingMs != null) item.missingMs = totalMissingMs;
+      }
+      item.gapSummary = { gapCount: detail.gapCount, totalMissingMs, estimated: item.missingMs == null };
+    }
   }
 
   listGaps(recordingId: string): Array<{ id: string; startedAt: string; endedAt: string; missingMs: number; kind: string; evidence: string | null }> {
@@ -507,7 +562,15 @@ export class RecordingRepository {
     if (sets.length) {
       this.db.prepare(`UPDATE recordings SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
     }
-    return this.get(id)!;
+    const saved = this.get(id)!;
+    // Only a producer publishing an output may establish its identity.
+    // Metadata edits and progress notifications must never refresh the proof.
+    if (saved?.filePath && patch.endReason !== 'service_restart' && (saved.state === 'completed' || saved.state === 'awaiting_confirmation' || saved.state === 'processing')
+      && ((patch.state && patch.filePath && !patch.highlightExportPending && saved.state !== 'processing')
+        || (patch.fileSizeBytes !== undefined && (patch.filePath || patch.state === 'completed')))) {
+      this.onSaved?.(saved);
+    }
+    return saved;
   }
 
   remove(id: string): void {

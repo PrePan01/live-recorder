@@ -1,4 +1,5 @@
-import { newId } from '../utils/id.js';
+import { legacyIdentity } from './backup-identity.js';
+import { AppError } from '../types/error.js';
 import type { Platform } from '../types/index.js';
 import type { Services } from './services.js';
 
@@ -163,6 +164,8 @@ export function importPredictionArchive(services: Services, input: unknown): Pre
 
   const roomIdByUrl = new Map(services.rooms.list().map((room) => [`${room.platform}|${room.url}`, room.id] as const));
   // 按源库行 id 判重：重复导入是 no-op，同房间同毫秒的多条观测也能原样保留。
+  const legacy = legacyIdentity('lev');
+  const existingEvent = services.db.prepare('SELECT room_id, detected_at FROM live_events WHERE id=?');
   const insertEvent = services.db.prepare(
     'INSERT OR IGNORE INTO live_events (id, room_id, detected_at, source, lower_bound_at, platform_started_at) VALUES (?, ?, ?, ?, ?, ?)',
   );
@@ -193,8 +196,9 @@ export function importPredictionArchive(services: Services, input: unknown): Pre
       for (const event of rows<PredictionArchiveRoom['events'][number]>(group.events)) {
         const detectedAt = moment(event?.detectedAt);
         if (!detectedAt) continue;
+        const id = text(event?.id) ?? legacy(roomId, detectedAt, event.source);
         const inserted = insertEvent.run(
-          text(event?.id) ?? newId('lev'),
+          id,
           roomId,
           detectedAt,
           oneOf(event?.source, LIVE_EVENT_SOURCES) ?? 'legacy',
@@ -202,6 +206,12 @@ export function importPredictionArchive(services: Services, input: unknown): Pre
           moment(event?.platformStartedAt),
         );
         if (inserted.changes > 0) summary.events += 1;
+        else {
+          const local = existingEvent.get(id) as { room_id: string; detected_at: string } | undefined;
+          if (!local || local.room_id !== roomId || local.detected_at !== detectedAt) {
+            throw new AppError('CONFIG_INVALID', '开播记录 ID 冲突，未应用更改');
+          }
+        }
       }
       for (const forecast of rows<PredictionArchiveRoom['forecasts'][number]>(group.forecasts)) {
         const targetDate = moment(forecast?.targetDate);

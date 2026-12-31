@@ -696,10 +696,20 @@ export class Scheduler {
         this.emitRoom(room.id);
         return;
       }
-      const shouldNotifyLiveStarted = () => {
+      const notifyLiveStarted = async (autoRecordingStarted = false) => {
+        if (room.lastLiveStatus !== "offline") return;
         const currentRoom = this.services.rooms.get(room.id);
-        return room.lastLiveStatus === "offline" &&
-          currentRoom?.enabled && currentRoom.liveNotificationEnabled;
+        if (!currentRoom?.enabled || !currentRoom.liveNotificationEnabled) return;
+        const roomUrl = adapter.getRoomPageUrl
+          ? adapter.getRoomPageUrl(currentRoom.url)
+          : currentRoom.url;
+        await this.services.notifier.notify("live_started", room.id, {
+          title: currentRoom.displayName,
+          platform: currentRoom.platform,
+          streamTitle: status.streamTitle ?? null,
+          autoRecordingStarted,
+          roomUrl,
+        });
       };
       if (opts.nameOnly) {
         this.services.rooms.setState(room.id, "idle", {
@@ -732,12 +742,7 @@ export class Scheduler {
           lastError: null,
         });
         this.emitRoom(room.id);
-        if (shouldNotifyLiveStarted()) {
-          await this.services.notifier.notify("live_started", room.id, {
-            title: checkedRoom.displayName,
-            streamTitle: status.streamTitle ?? null,
-          });
-        }
+        await notifyLiveStarted();
         return;
       }
       let autoRecordingStarted = false;
@@ -770,13 +775,7 @@ export class Scheduler {
         this.services.events.emit({ type: "alert:created", data: alert });
       }
       // 开播事实与自动录制能否启动相互独立，启动失败也不能吞掉已订阅的开播提醒。
-      if (shouldNotifyLiveStarted()) {
-        await this.services.notifier.notify("live_started", room.id, {
-          title: this.services.rooms.get(room.id)?.displayName ?? checkedRoom.displayName,
-          streamTitle: status.streamTitle ?? null,
-          autoRecordingStarted,
-        });
-      }
+      await notifyLiveStarted(autoRecordingStarted);
       return;
     }
     if (status.status === "offline") {

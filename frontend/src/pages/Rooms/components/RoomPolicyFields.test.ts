@@ -47,6 +47,28 @@ describe("room live reminder", () => {
   );
 });
 
+describe("room danmaku saving", () => {
+  it.each([false, true])("requires the global switch for single and batch controls (batch=%s)", (batch) => {
+    const markup = (enabled?: boolean, danmakuEnabled: boolean | null = true) =>
+      renderToStaticMarkup(
+        createElement(RoomPolicyFields, {
+          value: { danmakuEnabled },
+          settings: enabled === undefined ? null : { danmaku: { enabled } } as Settings,
+          presentation: batch ? "form" : "console",
+          batch,
+          onChange: () => {},
+        }),
+      );
+    expect(markup()).not.toContain("弹幕保存");
+    expect(markup(false)).not.toContain("弹幕保存");
+    expect(markup(true)).toContain('aria-label="弹幕保存"');
+    if (!batch) {
+      expect(markup(true, null)).toMatch(/aria-label="弹幕保存"[^>]*aria-checked="true"/);
+      expect(markup(true, false)).toMatch(/aria-label="弹幕保存"[^>]*aria-checked="false"/);
+    }
+  });
+});
+
 describe("room auto upload", () => {
   const markup = (autoUpload?: boolean, uploadEnabled?: boolean | null, batch = false) =>
     renderToStaticMarkup(

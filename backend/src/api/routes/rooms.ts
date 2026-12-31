@@ -49,6 +49,7 @@ export function registerRoomRoutes(
     return reply.send(services.danmaku.readPreview(id, token, Number(cursor), messages !== "0"));
   });
   app.get("/api/v1/rooms/:id/danmaku-preview/:token/list", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
     const { id, token } = danmakuPreview(req);
     const { cursor = "0" } = req.query as { cursor?: string };
     if (!isDanmakuListCursor(cursor))
@@ -443,6 +444,15 @@ export function registerRoomRoutes(
     });
   });
 
+  app.post("/api/v1/rooms/:id/delayed-stop", async (req) => {
+    const { id } = req.params as { id: string };
+    const { recordingId, minutes } = (req.body ?? {}) as { recordingId?: unknown; minutes?: unknown };
+    if (typeof recordingId !== "string" || (minutes !== null && typeof minutes !== "number")) {
+      throw new AppError("CONFIG_INVALID", "请指定当前录制和延迟分钟数", { roomId: id });
+    }
+    return { scheduledStopAt: services.manager.setDelayedStop(id, recordingId, minutes) };
+  });
+
   app.post("/api/v1/rooms/:id/stop-recording", async (req, reply) => {
     const { id } = req.params as { id: string };
     const room = services.rooms.get(id);
@@ -537,8 +547,10 @@ export function registerRoomRoutes(
     const recheckAccess = room.platform === "youtube" &&
       (room.lastLiveStatus === "unknown" || room.lastLiveStatus === "restricted");
     const needsInitialCheck = room.lastLiveStatus === null || recheckAccess;
-    let status: Awaited<ReturnType<ReturnType<typeof services.adapterFor>["checkLiveStatus"]>> | undefined;
-    if (!previewReady && (needsInitialCheck || (room.lastLiveStatus === "live" && !liveFresh))) {
+    const recent = !previewReady && room.platform === "douyin" && room.lastLiveStatus === "live"
+      ? services.adapterFor(room.platform).takeRecentDetection?.(room.url) : undefined;
+    let status = recent;
+    if (!status && !previewReady && (needsInitialCheck || (room.lastLiveStatus === "live" && !liveFresh))) {
       const cookie = await services.platformCookie(room.platform);
       const adapter = services.adapterFor(room.platform);
       status = await (adapter.checkLiveStatusForStartup?.(room.url, cookie) ??
@@ -581,7 +593,7 @@ export function registerRoomRoutes(
     const started = await services.manager.maybeStartRecording(
       { ...room, monitorState: "idle" },
       status ?? (cachedTitle ? { streamTitle: cachedTitle } : {}),
-      { manual: true, origin, douyinAuthorizationRevision },
+      { manual: true, origin, douyinAuthorizationRevision, ...(recent ? { reuseDetection: true } : {}) },
     );
     if (!started) {
       if (services.manager.isRoomActive(id)) {

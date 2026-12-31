@@ -1,5 +1,7 @@
 import { useId, type ReactNode } from "react";
-import { Slider, Switch } from "antd";
+import { CommentOutlined } from "@ant-design/icons";
+import { Button, Popover, Slider, Switch, Tooltip } from "antd";
+import { useDanmakuPrefsStore } from "../../stores/danmakuPrefsStore";
 import MemphisRadioGroup from "../MemphisRadioGroup";
 import { DANMUKU_DENSITY_OPTIONS } from "../../utils/danmaku/danmakuPrefs";
 
@@ -15,7 +17,7 @@ interface DanmakuSettingsProps {
   fontScale: number;
   speedMultiplier: number;
   statusText?: string;
-  compact?: boolean;
+  showHeatmapSwitch?: boolean;
   actions?: ReactNode;
   onVisibleChange: (visible: boolean) => void;
   onOpacityChange: (opacity: number) => void;
@@ -24,15 +26,33 @@ interface DanmakuSettingsProps {
   onDensityChange: (density: number) => void;
 }
 
-/** 回看与直播预览共用的显示设置；持久化由宿主处理。 */
-export default function DanmakuSettings({
+export default function DanmakuSettingsPopover(props: DanmakuSettingsProps) {
+  return (
+    <Popover
+      trigger="click"
+      placement="bottomRight"
+      content={<DanmakuSettings {...props} />}
+    >
+      <Tooltip title="弹幕设置">
+        <Button
+          type="text"
+          size="small"
+          aria-label="弹幕设置"
+          icon={<CommentOutlined />}
+        />
+      </Tooltip>
+    </Popover>
+  );
+}
+
+export function DanmakuSettings({
   visible,
   opacity,
   density,
   fontScale,
   speedMultiplier,
   statusText,
-  compact = false,
+  showHeatmapSwitch = true,
   actions,
   onVisibleChange,
   onOpacityChange,
@@ -41,6 +61,21 @@ export default function DanmakuSettings({
   onSpeedMultiplierChange,
 }: DanmakuSettingsProps) {
   const id = useId();
+  const heatmapVisible = useDanmakuPrefsStore((state) => state.heatmapVisible);
+  const setHeatmapVisible = useDanmakuPrefsStore(
+    (state) => state.setHeatmapVisible,
+  );
+  const heatmapField = showHeatmapSwitch && (
+    <div className="lr-danmaku-settings__field lr-danmaku-settings__visibility">
+      <label htmlFor={`${id}-heatmap`}>弹幕热力图</label>
+      <Switch
+        id={`${id}-heatmap`}
+        aria-label="弹幕热力图"
+        checked={heatmapVisible}
+        onChange={setHeatmapVisible}
+      />
+    </div>
+  );
   const densityField = (
     <div className="lr-danmaku-settings__field">
       <span id={`${id}-density`}>同屏密度</span>
@@ -53,17 +88,14 @@ export default function DanmakuSettings({
     </div>
   );
   return (
-    <section
-      className={`lr-danmaku-settings${compact ? " lr-danmaku-settings--compact" : ""}`}
-      aria-labelledby={`${id}-title`}
-    >
+    <section className="lr-danmaku-settings" aria-labelledby={`${id}-title`}>
       <div className="lr-danmaku-settings__heading">
         <span id={`${id}-title`}>弹幕设置</span>
-        {statusText ? (
-          <span className="lr-danmaku-settings__status">{statusText}</span>
-        ) : null}
         {actions ? (
           <div className="lr-danmaku-settings__actions">{actions}</div>
+        ) : null}
+        {statusText ? (
+          <span className="lr-danmaku-settings__status">{statusText}</span>
         ) : null}
       </div>
       <div className="lr-danmaku-settings__fields">
@@ -76,6 +108,7 @@ export default function DanmakuSettings({
             onChange={onVisibleChange}
           />
         </div>
+        {heatmapField}
         <div className="lr-danmaku-settings__field">
           <div className="lr-danmaku-settings__label">
             <span id={`${id}-opacity`}>弹幕透明度</span>
@@ -96,7 +129,6 @@ export default function DanmakuSettings({
             onChange={onOpacityChange}
           />
         </div>
-        {!compact && densityField}
         {[
           {
             key: "font",
@@ -130,7 +162,7 @@ export default function DanmakuSettings({
             />
           </div>
         ))}
-        {compact && densityField}
+        {densityField}
       </div>
     </section>
   );

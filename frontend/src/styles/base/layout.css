@@ -174,7 +174,7 @@
   width: 100%;
   max-width: 1760px;
   margin: 0 auto;
-  animation: lr-page-in 320ms var(--lr-bounce) both;
+  animation: lr-page-in 160ms var(--lr-bounce) both;
 }
 
 .lr-page-header {
@@ -254,20 +254,35 @@
 }
 
 .lr-route-loading {
-  min-height: 180px;
-  display: grid;
-  place-items: center;
-  background: var(--lr-surface);
+  max-width: 1760px;
+  margin: 0 auto;
 }
 
-.lr-route-pending {
+.lr-route-placeholder {
+  position: relative;
+  display: grid;
+  min-height: 180px;
+  place-items: center;
+}
+
+.lr-route-skeleton {
   position: absolute;
   inset: 0;
   display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--lr-surface) 0%, transparent);
-  pointer-events: none;
-  z-index: 2;
+  gap: 12px;
+}
+
+.lr-route-skeleton span {
+  border-radius: 6px;
+  background: var(--lr-surface-alt);
+}
+
+.lr-route-skeleton span:first-child {
+  width: 64%;
+}
+
+.lr-route-skeleton span:last-child {
+  width: 85%;
 }
 
 .lr-app-footer {

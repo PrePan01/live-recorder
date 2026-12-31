@@ -54,6 +54,7 @@ export const DEFAULT_SETTINGS = {
   qmsg: { enabled: false },
   pipeline: DEFAULT_PIPELINE_CONFIG,
   namingRule: '{room}_{date}_{time}',
+  delayedStopEnabled: false,
   confirmAfterComplete: false,
   preventSleepWhileRecording: true,
   highlightBufferSeconds: 300,

@@ -74,6 +74,7 @@ export interface Recording {
   verifyQueuePosition?: number | null;
   /** 本场中断次数（与缺失时长同口径：主表聚合「N 次中断·共 X 秒」；空=旧数据只显秒数）。 */
   gapCount?: number;
+  gapSummary?: { gapCount: number; totalMissingMs: number; estimated: boolean };
   /** V5 后处理管线状态（未参与管线时缺省）。 */
   pipelineStatus?: PipelineStatus;
   /** V5 后处理 sidecar 元数据（真实时长/片段数/清晰度/大小）。 */
@@ -97,4 +98,12 @@ export interface Recording {
   seekIndexState?: 'ready' | 'building' | 'missing';
   /** 索引补建进度（0-100），仅 building 时携带。 */
   seekIndexProgress?: number;
+  /** 自动存储清理把本地视频移入系统回收站后的结果（历史记录与资料保留）。 */
+  trash?: RecordingTrashInfo;
+}
+
+export interface RecordingTrashInfo {
+  status: 'complete' | 'partial';
+  trashedAt: string;
+  movedFiles: string[];
 }

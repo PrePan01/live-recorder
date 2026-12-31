@@ -1,15 +1,19 @@
+import { createHash } from "node:crypto";
+import { FramePreview } from "../../recorder/frame-preview.js";
+import { historyDanmaku } from "../../storage/history-danmaku.js";
+import { deleteHistoryFile, renameHistoryFile, assertIdle } from "../../storage/history-actions.js";
 import type { Analytics } from "../analytics/dispatch.js";
-import { finalizeYoutube, removeYoutubeParts } from "../../recorder/youtube-media.js";
+
 import { openYoutubePlayback, stopYoutubePlayback } from "../../recorder/youtube-playback.js";
 import { recordedSeconds, assertSegmentRange } from '../../core/recording-range.js';
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { open, stat } from "node:fs/promises";
-import { dirname, basename, join } from "node:path";
-import { rename, unlink } from "node:fs/promises";
-import { renameRecordingWithBuffer, removeRecordingBuffer } from "../../recorder/buffered-writer.js";
-import { DanmakuStore, isDanmakuListCursor } from "../../danmaku/store.js";
+import { dirname, basename, isAbsolute, join } from "node:path";
+import { unlink } from "node:fs/promises";
+
+import { isDanmakuListCursor } from "../../danmaku/store.js";
 import { exportDanmakuFiles } from "../../danmaku/export.js";
 import { AppError } from "../../types/error.js";
 import { SeekRangeError } from "../../core/seek-service.js";
@@ -18,14 +22,9 @@ import type { RecordingListQuery } from "../../db/repositories/recording.repo.js
 import type { Recording, RecordingState } from "../../types/index.js";
 import { CsvExportWorkerPool } from "../csv-export-worker-pool.js";
 import {
-  moveMarkerSidecar,
-  removeMarkerSidecar,
   syncMarkerSidecar,
 } from "../../storage/recording-markers.js";
-import {
-  moveSeekIndexSidecar,
-  removeSeekIndexSidecar,
-} from "../../storage/seek-index.js";
+
 import { compositeClipProgress } from "../../core/task-progress.js";
 import { openSystemPath } from "../../utils/open-system-path.js";
 
@@ -216,14 +215,6 @@ export function registerRecordingRoutes(
     );
     return reply.status(201).send(result);
   });
-  async function hasDanmakuRows(filePath: string | null | undefined): Promise<boolean> {
-    if (!filePath) return false;
-    const { stat } = await import("node:fs/promises");
-    const store = await DanmakuStore.openExisting(filePath);
-    const info = store ? await stat(store.filePath).catch(() => null) : null;
-    return Boolean(info && info.size > 0);
-  }
-
   function parseRecordingListQuery(q: Record<string, string | undefined>, reply: FastifyReply): RecordingListQuery | undefined {
     const page = Number(q.page ?? "1");
     const pageSize = Number(q.pageSize ?? "20");
@@ -317,22 +308,19 @@ export function registerRecordingRoutes(
       recordingId: q.recordingId,
       groupBy: q.groupBy === "session" ? "session" : undefined,
     });
-    const gapSummaries = services.recordings.gapSummaries(rawResult.items.map(item => item.id));
+    const savedChat = await historyDanmaku(services.recordingFiles,rawResult.items);
     const result = {
       ...rawResult,
-      items: await Promise.all(rawResult.items.map(async (item) => ({
+      items: rawResult.items.map((item) => ({
         ...item,
         // 弹幕记账：sidecar 存在且非空=该录像有弹幕（列表入口灰/亮的依据）。
-        hasDanmaku: await hasDanmakuRows(item.filePath),
+        hasDanmaku: savedChat.get(item.id),
         // 中断记账：次数与累计缺失分开出（历史列「N 次中断·共 X 秒」直接渲染）。
-        gapSummary: (() => {
-          const detail = gapSummaries.get(item.id);
-          return {
-            gapCount: detail?.gapCount ?? item.gapCount ?? 0,
-            totalMissingMs: Math.max(item.missingMs ?? 0, detail?.totalMissingMs ?? 0),
-            estimated: item.missingMs == null,
-          };
-        })(),
+        gapSummary: item.gapSummary ?? {
+          gapCount: item.gapCount ?? 0,
+          totalMissingMs: item.missingMs ?? 0,
+          estimated: item.missingMs == null,
+        },
         verifyQueuePosition: services.verificationQueue.positionOf(item.id),
         progressPercent:
           item.origin === "clip" && item.state === "processing"
@@ -350,7 +338,7 @@ export function registerRecordingRoutes(
             : services.manager.clipExportProgress(item.id),
         // 跳播索引状态：仅录制中的 FLV 行携带（ready/building/missing）。
         ...(services.seek.seekInfo(item) ?? {}),
-      }))),
+      })),
     };
     return reply.send(result);
   });
@@ -373,9 +361,7 @@ export function registerRecordingRoutes(
     }
     if (format !== undefined && (
       (format !== "ass" && format !== "srt" && format !== "xml") ||
-      typeof fileName !== "string" || !fileName.trim() || /[\/\\\u0000-\u001f]/.test(fileName) ||
-      (process.platform === "win32" && (/[<>:"|?*]/.test(fileName) ||
-        /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(fileName))) ||
+      !validExportName(fileName) ||
       (overwrite !== undefined && typeof overwrite !== "boolean")
     )) {
       throw new AppError("CONFIG_INVALID", "弹幕导出格式或文件名无效");
@@ -391,6 +377,19 @@ export function registerRecordingRoutes(
       if (error instanceof AppError) throw error;
       throw new AppError("RECORDING_WRITE_FAILED", "弹幕导出失败，请检查目录权限和磁盘空间");
     }
+  });
+
+  app.get("/api/v1/recordings/:id/danmaku/heatmap", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const rec = services.recordings.get(id);
+    if (!rec) throw new AppError("RECORDING_NOT_AVAILABLE", "录像不存在", { recordingId: id });
+    const { since, previewToken } = req.query as { since?: string; previewToken?: string };
+    reply.header("Cache-Control", "no-store");
+    if (previewToken !== undefined) {
+      const cache = services.danmaku.previewCacheFor(id, previewToken);
+      return reply.send(cache?.readHeatmap(since) ?? { version: "", reset: true, counts: [] });
+    }
+    return reply.send(await services.danmaku.readHeatmap(rec.filePath ?? "", since));
   });
 
   app.get("/api/v1/recordings/:id/danmaku", async (req, reply) => {
@@ -414,13 +413,14 @@ export function registerRecordingRoutes(
     const limit = q.limit ? Number(q.limit) : undefined;
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 20000)) throw new AppError("CONFIG_INVALID", "弹幕条数必须为 1-20000");
     const includeUnmappable = q.includeUnmappable === "1";
-    const result = await services.danmaku.readRange(
-      id,
-      rec.filePath ?? "",
-      fromMs,
-      toMs,
-      { ...(limit ? { limit } : {}), ...(q.cursor !== undefined ? { cursor: q.cursor } : {}), includeUnmappable },
-    );
+    const options = { ...(limit ? { limit } : {}), ...(q.cursor !== undefined ? { cursor: q.cursor } : {}), includeUnmappable };
+    if (q.previewToken !== undefined) {
+      reply.header("Cache-Control", "no-store");
+      const cache = services.danmaku.previewCacheFor(id, q.previewToken);
+      const page = cache?.readRange(fromMs, toMs, options) ?? { messages: [], next: null };
+      return reply.send({ ...page, gaps: [] });
+    }
+    const result = await services.danmaku.readRange(id, rec.filePath ?? "", fromMs, toMs, options);
     return reply.send(result);
   });
 
@@ -450,7 +450,7 @@ export function registerRecordingRoutes(
       throw new AppError("RECORDING_NOT_AVAILABLE", "录制不存在", {
         details: { recordingId: id },
       });
-    const rawGaps = services.recordings.listGaps(id);
+    const rawGaps = services.recordings.listGaps(id).filter(gap => gap.kind !== "recording_tail");
     let previousMissingMs = 0;
     const gaps = rawGaps.map((g) => {
       let mediaPositionMs: number | null = null;
@@ -491,6 +491,41 @@ export function registerRecordingRoutes(
         integrity: rec?.integrity ?? "unknown",
       },
     });
+  });
+
+  const frames = new FramePreview();
+  app.addHook("preClose", async () => { await frames.close(); });
+  function previewOwner(req: FastifyRequest) {
+    const { viewer } = req.query as { viewer?: string };
+    if (typeof viewer === "string" && /^[a-zA-Z0-9-]{1,64}$/.test(viewer))
+      return JSON.stringify([(req.params as { id: string }).id, viewer]);
+  }
+  app.post("/api/v1/recordings/:id/frame-release", async (req, reply) => {
+    const owner = previewOwner(req);
+    if (owner) await frames.release(owner);
+    return reply.code(204).send();
+  });
+  app.get("/api/v1/recordings/:id/frame", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { second, precise } = req.query as { second?: string; precise?: string };
+    if (typeof second !== "string" || !second.trim() || !Number.isFinite(Number(second)) || Number(second) < 0) {
+      throw new AppError("CONFIG_INVALID", "预览时间必须为非负秒数");
+    }
+    const rec = services.recordings.get(id);
+    reply.header("Cache-Control", "no-store");
+    if (!rec?.filePath || !["completed", "recording", "reconnecting"].includes(rec.state)) {
+      return reply.code(204).send();
+    }
+    if (req.method === "HEAD") return reply.type("image/jpeg").send();
+    const controller = new AbortController();
+    reply.raw.once("close", () => controller.abort());
+    const owner = previewOwner(req);
+    const image = await frames.get(rec.filePath, Number(second), precise === "1", controller.signal, owner);
+    if (!image) return reply.code(204).send();
+    reply.header("Access-Control-Expose-Headers", "ETag, X-Preview-Session");
+    if (owner && frames.hasDecoder(owner)) reply.header("X-Preview-Session", "active");
+    const digest = createHash("sha256").update(image).digest("base64url");
+    return reply.header("ETag", '"' + digest + '"').type("image/jpeg").send(image);
   });
 
   // 跳播起流：从索引命中关键帧字节偏移直通 FLV 字节流（FLV 头+序列头+标签到已写尾部即止）。
@@ -791,7 +826,7 @@ export function registerRecordingRoutes(
     }
     const title = body.streamTitle.trim();
     // 重命名同步改名落盘文件（保留目录与扩展名），文件缺失时仅改记录并容错。
-    if (rec.platform === "youtube" && (rec.state === 'recording' || rec.state === 'reconnecting')) {
+    if (rec.state === "recording" || rec.state === "reconnecting") {
       const updated = services.recordings.update(id, { streamTitle: title });
       services.events.emit({ type: "recording:updated", data: updated });
       return reply.send({ recording: updated });
@@ -801,20 +836,7 @@ export function registerRecordingRoutes(
       const ext = extnameOf(rec.filePath);
       const nextName = sanitizeFileBase(title) + ext;
       const nextPath = join(dir, nextName);
-      try {
-        if (rec.platform === "youtube") await finalizeYoutube(rec.filePath, services.recordingBufferDirectory);
-        await renameRecordingWithBuffer(services.recordingBufferDirectory, rec.filePath, nextPath);
-        await services.danmaku.moveSidecar(id, rec.filePath, nextPath);
-        await moveMarkerSidecar(rec.filePath, nextPath);
-        await moveSeekIndexSidecar(rec.filePath, nextPath);
-        services.recordings.update(id, {
-          streamTitle: title,
-          filePath: nextPath,
-        });
-      } catch {
-        // 文件缺失/重命名失败：仅更新记录标题，不阻断。
-        services.recordings.update(id, { streamTitle: title });
-      }
+      await renameHistoryFile(services,rec,nextPath,title);
     } else {
       services.recordings.update(id, { streamTitle: title });
     }
@@ -832,35 +854,14 @@ export function registerRecordingRoutes(
         details: { resource: "recording" },
       });
     }
-    if (rec.state === "recording" || rec.state === "reconnecting") {
-      throw new AppError(
-        "RECORDING_NOT_AVAILABLE",
-        "录制进行中，请先停止录制再删除",
-        {
-          recordingId: id,
-        },
-      );
-    }
-    await services.manager.cancelHighlightExport(id);
-    await services.manager.stopActiveSessionForDeletion(id);
-    await services.danmaku.stopForRecording(id);
-    await services.danmaku.removeSidecar(rec.filePath);
-    await services.clipQueueManager.removeByRecording(id);
-    services.pipeline.cancel(id, "录制已删除");
-    const upload = services.uploader.uploadRepo.jobForRecording(id);
-    if (upload) services.uploader.cancel(upload.id);
-    services.manager.cancelClipExport(id);
-    // 连带删除文件；文件缺失容错（记录仍删除）。
-    if (rec.filePath) {
-      if (rec.platform === "youtube") await removeYoutubeParts(rec.filePath);
-      await unlink(rec.filePath).catch(() => undefined);
-      await removeMarkerSidecar(rec.filePath);
-      await removeSeekIndexSidecar(rec.filePath);
-      await removeRecordingBuffer(services.recordingBufferDirectory, rec.filePath);
-    }
-    services.recordingMarkers.removeForRecording(id);
-    services.recordings.remove(id);
-    services.events.emit({ type: "recording:deleted", data: { id } });
+    await deleteHistoryFile(services,rec);
+    return reply.status(204).send();
+  });
+  app.post("/api/v1/recordings/:id/remove-history",async(req,reply)=>{
+    const {id}=req.params as {id:string};
+    const rec=services.recordings.get(id);
+    if(!rec || rec.state!=="completed")throw new AppError("RECORDING_NOT_AVAILABLE","只能移除已完成的录像记录");
+    await deleteHistoryFile(services,rec,true);
     return reply.status(204).send();
   });
 
@@ -904,7 +905,7 @@ export function registerRecordingRoutes(
     if (services.manager.deferHighlightConfirmation(id, false)) {
       return reply.status(204).send();
     }
-    services.manager.discardAfterConfirmation(id);
+    await services.manager.discardAfterConfirmation(id);
     return reply.status(204).send();
   });
 
@@ -957,7 +958,7 @@ export function registerRecordingRoutes(
       services.manager.resumeAfterConfirmation(id);
       return reply.send({ recording: services.recordings.get(id)! });
     }
-    services.manager.discardAfterConfirmation(id);
+    await services.manager.discardAfterConfirmation(id);
     return reply.status(204).send();
   });
 
@@ -970,6 +971,10 @@ export function registerRecordingRoutes(
     if (body.ids.length > 100) {
       throw new AppError("CONFIG_INVALID", "单次批量删除最多 100 条");
     }
+    for (const raw of body.ids) {
+      const rec = services.recordings.get(String(raw));
+      if (rec && (rec.state === "recording" || rec.state === "reconnecting")) assertIdle(rec);
+    }
     const deleted: string[] = [];
     const failed: Array<{ id: string; reason: string }> = [];
     for (const raw of body.ids) {
@@ -979,37 +984,19 @@ export function registerRecordingRoutes(
         failed.push({ id, reason: "记录不存在" });
         continue;
       }
-      if (rec.state === "recording" || rec.state === "reconnecting") {
-        throw new AppError(
-          "RECORDING_NOT_AVAILABLE",
-          "录制进行中，请先停止录制再删除",
-          {
-            recordingId: id,
-          },
-        );
+      try {
+        await deleteHistoryFile(services,rec);
+        deleted.push(id);
+      } catch (error) {
+        failed.push({ id, reason: error instanceof AppError ? error.message : "无法安全删除录像" });
       }
-      await services.manager.cancelHighlightExport(id);
-      await services.manager.stopActiveSessionForDeletion(id);
-      await services.danmaku.stopForRecording(id);
-      await services.danmaku.removeSidecar(rec.filePath);
-      await services.clipQueueManager.removeByRecording(id);
-      services.pipeline.cancel(id, "录制已删除");
-      const upload = services.uploader.uploadRepo.jobForRecording(id);
-      if (upload) services.uploader.cancel(upload.id);
-      services.manager.cancelClipExport(id);
-      if (rec.filePath) {
-        if (rec.platform === "youtube") await removeYoutubeParts(rec.filePath);
-      await unlink(rec.filePath).catch(() => undefined);
-      }
-      services.recordings.remove(id);
-      services.events.emit({ type: "recording:deleted", data: { id } });
-      deleted.push(id);
     }
     return reply.send({ deleted, failed });
   });
 
   // CSV 导出（#69）：按现筛选条件导出清单+时长统计，UTF-8 BOM。
-  app.get("/api/v1/recordings/export", async (req, reply) => {
+  const exportCsv = async (req: FastifyRequest, reply: FastifyReply) => {
+    const target = req.method === "POST" ? csvTarget(req.body) : undefined;
     const q = req.query as Record<string, string | undefined>;
     for (const [k, v] of [
       ["dateFrom", q.dateFrom],
@@ -1087,11 +1074,6 @@ export function registerRecordingRoutes(
       "quality",
       "integrity",
     ];
-    reply.header("Content-Type", "text/csv; charset=utf-8");
-    reply.header(
-      "Content-Disposition",
-      'attachment; filename="recordings.csv"',
-    );
     // （释放监听已在租约到手时提前挂载，见上方 close 监听——先于 start 与一切失败点。）
     async function* rows(): AsyncGenerator<string> {
       let cursor:
@@ -1157,8 +1139,23 @@ export function registerRecordingRoutes(
         await lease?.release();
       }
     }
+    if (target) {
+      try {
+        await saveCsv(target, rows());
+        return reply.send({ path: target });
+      } finally {
+        await lease?.release();
+      }
+    }
+    reply.header("Content-Type", "text/csv; charset=utf-8");
+    reply.header(
+      "Content-Disposition",
+      'attachment; filename="recordings.csv"',
+    );
     return reply.send(Readable.from(rows()));
-  });
+  };
+  app.get("/api/v1/recordings/export", exportCsv);
+  app.post("/api/v1/recordings/export", exportCsv);
 }
 
 /** 确认保留时改名：用户只控制文件基名，扩展名沿用当前录制格式。 */
@@ -1177,15 +1174,41 @@ async function renameRecordingFile(
     `${sanitizeFileBase(base)}${ext}`,
   );
   try {
-    if (rec.platform === "youtube") await finalizeYoutube(rec.filePath, services.recordingBufferDirectory);
-        await renameRecordingWithBuffer(services.recordingBufferDirectory, rec.filePath, nextPath);
-    services.recordings.update(rec.id, {
-      streamTitle: base.trim(),
-      filePath: nextPath,
-    });
+    await renameHistoryFile(services,rec,nextPath,base.trim());
   } catch {
     // 文件缺失/改名失败时不阻断保留流程，仍使用原文件继续处理。
     services.recordings.update(rec.id, { streamTitle: base.trim() });
+  }
+}
+
+function validExportName(fileName: unknown): fileName is string {
+  return !(typeof fileName !== "string" || !fileName.trim() || /[\/\\\u0000-\u001f]/.test(fileName) ||
+      (process.platform === "win32" && (/[<>:"|?*]/.test(fileName) ||
+        /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(fileName))));
+}
+
+function csvTarget(body: unknown): string {
+  const { directory, fileName } = (body ?? {}) as { directory?: unknown; fileName?: unknown };
+  const name = typeof fileName === "string" ? fileName.trim().replace(/\.csv$/i, "") : "";
+  if (typeof directory !== "string" || !isAbsolute(directory) || !validExportName(name)) {
+    throw new AppError("CONFIG_INVALID", "CSV 导出目录或文件名无效");
+  }
+  return join(directory, name + ".csv");
+}
+
+async function saveCsv(target: string, rows: AsyncIterable<string>): Promise<void> {
+  const file = await open(target, "wx").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "EEXIST") {
+      throw new AppError("CONFIG_INVALID", "同名 CSV 文件已存在，请更换文件名");
+    }
+    throw new AppError("DIRECTORY_NOT_WRITABLE", "无法创建 CSV 文件，请检查导出目录");
+  });
+  try {
+    await file.writeFile(rows).finally(() => file.close());
+  } catch (error) {
+    await unlink(target).catch(() => undefined);
+    if (error instanceof AppError) throw error;
+    throw new AppError("DIRECTORY_NOT_WRITABLE", "CSV 写入失败，请检查目录权限和磁盘空间");
   }
 }
 

@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from 'react';
 import { Button, Result } from 'antd';
+import { RouteLoadError } from '../routes/retryableLazy';
 import { reportError } from '../utils/error/errorDiagnostics';
 
 interface Props {
@@ -25,7 +26,7 @@ export default class LazyRouteErrorBoundary extends Component<Props, State> {
     return {
       hasError: true,
       // 动态 import 失败、脚本加载错误、SyntaxError/ChunkLoadError 均属可重试。
-      isChunkError: /loading chunk|importing module|failed to fetch|ChunkLoadError|dynamic import|unexpected token|script error/i.test(message),
+      isChunkError: error instanceof RouteLoadError || /loading chunk|importing module|failed to fetch|ChunkLoadError|dynamic import|unexpected token|script error/i.test(message),
     };
   }
 
@@ -34,6 +35,7 @@ export default class LazyRouteErrorBoundary extends Component<Props, State> {
   };
 
   componentDidCatch(error: unknown): void {
+    if (error instanceof RouteLoadError) error.reset();
     console.error('[LazyRoute] 页面加载或渲染失败', error);
     reportError('react.page', error);
   }

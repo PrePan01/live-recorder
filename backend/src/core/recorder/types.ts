@@ -33,6 +33,8 @@ export interface PreviewSink {
 }
 
 export interface ActiveSession {
+  finishing?: boolean;
+  delayedStop?: { at: string; timer: unknown };
   expectedQuality: import("../../types/index.js").Quality;
   downloadSpeed: DownloadSpeed;
   recordingId: string;
@@ -50,6 +52,8 @@ export interface ActiveSession {
   reconnectAlertCodes?: Set<ErrorObject["code"]>;
   requestedEndReason?: RecordingEndReason;
   size: number;
+  /** 仅用于展示，不计入仍在缓冲区等待写盘的数据。 */
+  readFileSize?: () => number;
   startedAt: string;
   /** 当前分段实际使用的引擎；停止时必须作用于这个实例。 */
   engine: import("../../recorder/engine.js").RecordingEngine | null;

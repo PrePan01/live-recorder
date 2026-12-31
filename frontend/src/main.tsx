@@ -5,7 +5,7 @@ import zhCN from "antd/locale/zh_CN";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import "dayjs/locale/zh-cn";
 import dayjs from "dayjs";
-import App from "./App";
+import { appRoutes } from "./routes/appRoutes";
 import { AppThemeProvider } from "./theme";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import ReactMountedMarker from "./components/ReactMountedMarker";
@@ -29,7 +29,7 @@ if (bridge.isDesktop) {
 
 console.log("[live-recorder] main.tsx executing, rendering React root...");
 
-const router = createBrowserRouter([{ path: "*", element: <App /> }]);
+const router = createBrowserRouter(appRoutes);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

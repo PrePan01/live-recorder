@@ -1,18 +1,11 @@
-// 适当延后组件渲染
 import { startTransition, useEffect, useState } from "react";
 
+// Keep heavy lists out of the sidebar's flushSync commit. Schedule them as
+// soon as the shell mounts, without forcing two empty animation frames.
 export function useDeferredContentRender() {
-  const [canRenderContent, setCanRenderContent] = useState(false);
-
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    // Give the browser a chance to paint the heading and controls before rendering the list.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() =>
-        startTransition(() => setCanRenderContent(true)),
-      );
-    });
-    return () => cancelAnimationFrame(frame);
+    startTransition(() => setVisible(true));
   }, []);
-
-  return canRenderContent;
+  return visible;
 }

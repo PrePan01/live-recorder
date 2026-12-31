@@ -100,6 +100,13 @@ export async function startRoomRecording(
   );
 }
 
+export async function setDelayedStop(id: string, recordingId: string, minutes: number | null) {
+  const { data } = await http.post<{ scheduledStopAt: string | null }>(
+    `/rooms/${id}/delayed-stop`, { recordingId, minutes },
+  );
+  return data.scheduledStopAt;
+}
+
 export async function stopRecording(id: string): Promise<void> {
   await http.post(`/rooms/${id}/stop-recording`);
 }

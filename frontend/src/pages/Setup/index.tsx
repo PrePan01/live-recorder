@@ -196,9 +196,6 @@ export default function Setup() {
               options={QUALITY_OPTIONS}
               style={{ width: "100%", maxWidth: 320 }}
             />
-            <Typography.Text type="secondary">
-              默认原画，可在设置中修改。若直播间未提供所选画质，将按实际可用画质录制。
-            </Typography.Text>
             <hr />
             <Typography.Text style={{ fontWeight: "bold" }}>
               检测到开播自动录制
@@ -234,7 +231,10 @@ export default function Setup() {
               并发数：{concurrency}
               <br />
               清晰度：
-              {QUALITY_OPTIONS.find((option) => option.value === quality)?.label}
+              {
+                QUALITY_OPTIONS.find((option) => option.value === quality)
+                  ?.label
+              }
               <br />
               自动录制：{autoRecord ? "开启" : "关闭"}
               <br />

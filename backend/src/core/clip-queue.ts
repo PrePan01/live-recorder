@@ -25,49 +25,57 @@ export class ClipQueueManager {
   ): Promise<string> {
     const old = this.repo.findBatch(recordingId, requestId);
     if (old) return old;
-    const rec = this.services.recordings.get(recordingId);
-    if (!rec || !["recording", "reconnecting", "completed"].includes(rec.state))
-      throw new AppError("RECORDING_NOT_AVAILABLE", "录像当前不可导出", {
-        recordingId,
-      });
-    const duration = await recordedSeconds(this.services, rec);
-    // Read after awaiting duration so edits/deletions cannot race validation.
-    const markers = markerIds.map((id) => {
-      const marker = this.services.recordingMarkers.get(recordingId, id);
-      if (!marker || marker.endPositionSeconds == null)
-        throw new AppError("CONFIG_INVALID", "请选择已保存的片段", {
+    return this.services.recordingFiles.claim([recordingId], false, async () => {
+      const again = this.repo.findBatch(recordingId, requestId);
+      if (again) return again;
+      const rec = this.services.recordings.get(recordingId);
+      if (!rec || !["recording", "reconnecting", "completed"].includes(rec.state))
+        throw new AppError("RECORDING_NOT_AVAILABLE", "录像当前不可导出", {
           recordingId,
-          details: { markerId: id },
         });
-      assertSegmentRange(
-        marker.positionSeconds,
-        marker.endPositionSeconds,
-        duration,
-        recordingId,
-      );
-      return marker;
+      const duration = await recordedSeconds(this.services, rec);
+      // Read after awaiting duration so edits/deletions cannot race validation.
+      const markers = markerIds.map((id) => {
+        const marker = this.services.recordingMarkers.get(recordingId, id);
+        if (!marker || marker.endPositionSeconds == null)
+          throw new AppError("CONFIG_INVALID", "请选择已保存的片段", {
+            recordingId,
+            details: { markerId: id },
+          });
+        assertSegmentRange(
+          marker.positionSeconds,
+          marker.endPositionSeconds,
+          duration,
+          recordingId,
+        );
+        return marker;
+      });
+      const mode = this.services.settings.load()?.encodingMode ?? "auto";
+      const batch = this.repo.createBatch(recordingId, requestId, markers, mode);
+      this.emit(recordingId);
+      this.pump();
+      return batch;
     });
-    const mode = this.services.settings.load()?.encodingMode ?? "auto";
-    const batch = this.repo.createBatch(recordingId, requestId, markers, mode);
-    this.emit(recordingId);
-    this.pump();
-    return batch;
   }
   async submitRange(recordingId: string, start: number, end: number, name: string, requestId: string): Promise<string> {
     const old = this.repo.findBatch(recordingId, requestId);
     if (old) return old;
-    const rec = this.services.recordings.get(recordingId);
-    if (!rec || !["recording", "reconnecting", "completed"].includes(rec.state))
-      throw new AppError("RECORDING_NOT_AVAILABLE", "录像当前不可导出", { recordingId });
-    const fileName = validateClipName(name, recordingId);
-    assertSegmentRange(start, end, await recordedSeconds(this.services, rec), recordingId);
-    const mode = this.services.settings.load()?.encodingMode ?? "auto";
-    const batch = this.repo.createBatch(recordingId, requestId, [{
-      id: null, positionSeconds: start, endPositionSeconds: end, text: fileName,
-    }], mode);
-    this.emit(recordingId);
-    this.pump();
-    return batch;
+    return this.services.recordingFiles.claim([recordingId], false, async () => {
+      const again = this.repo.findBatch(recordingId, requestId);
+      if (again) return again;
+      const rec = this.services.recordings.get(recordingId);
+      if (!rec || !["recording", "reconnecting", "completed"].includes(rec.state))
+        throw new AppError("RECORDING_NOT_AVAILABLE", "录像当前不可导出", { recordingId });
+      const fileName = validateClipName(name, recordingId);
+      assertSegmentRange(start, end, await recordedSeconds(this.services, rec), recordingId);
+      const mode = this.services.settings.load()?.encodingMode ?? "auto";
+      const batch = this.repo.createBatch(recordingId, requestId, [{
+        id: null, positionSeconds: start, endPositionSeconds: end, text: fileName,
+      }], mode);
+      this.emit(recordingId);
+      this.pump();
+      return batch;
+    });
   }
   pump(): void {
     if (this.stopping || this.wakeTimer) return;
@@ -201,6 +209,10 @@ export class ClipQueueManager {
       this.active.has(id)
     )
       return;
+    if (this.services.recordingFiles.isLocked(item.recordingId))
+      throw new AppError("RECORDING_NOT_AVAILABLE", "录像正在操作，请稍后重试", {
+        recordingId: item.recordingId,
+      });
     this.repo.setState(id, "queued", { error: null });
     this.emit(item.recordingId);
     this.pump();

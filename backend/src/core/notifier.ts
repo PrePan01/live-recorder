@@ -1,5 +1,5 @@
 import type { QmsgQueue } from '../notifications/qmsg.js';
-import { DEFAULT_NOTIFICATION_PREFERENCE, type MailConfig, type NotificationPreference } from '../types/index.js';
+import { DEFAULT_NOTIFICATION_PREFERENCE, type MailConfig, type NotificationPreference, type Platform } from '../types/index.js';
 import type { Mailer } from '../mail/mailer.js';
 import type { Clock } from './clock.js';
 import type { AlertRepository } from '../db/repositories/alert.repo.js';
@@ -8,6 +8,15 @@ import { AppEventBus } from './events.js';
 export type NotifyEvent = 'live_started' | 'recording_started' | 'recording_ended' | 'recording_failed' | 'recording_remux_failed' | 'disk_space_low' | 'upload_failed' | 'pipeline_completed' | 'pipeline_failed';
 type PreferenceKey = 'liveStarted' | 'recordingStarted' | 'recordingEnded' | 'recordingFailed' | 'diskSpaceLow' | 'uploadFailed' | 'pipelineCompleted' | 'pipelineFailed';
 
+const PLATFORM_LABEL: Record<Platform, string> = {
+  bilibili: 'B站',
+  douyin: '抖音',
+  xiaohongshu: '小红书',
+  youtube: 'YouTube',
+  douyu: '斗鱼',
+  huya: '虎牙',
+};
+
 const SUBJECTS: Record<Exclude<NotifyEvent, 'live_started'>, string> = {
   pipeline_completed: '[直播录制助手] 后处理完成：{title}',
   pipeline_failed: '[直播录制助手] 后处理失败或部分失败：{title}',
@@ -15,7 +24,7 @@ const SUBJECTS: Record<Exclude<NotifyEvent, 'live_started'>, string> = {
   recording_ended: '[直播录制助手] 录制已结束：{title}',
   recording_failed: '[直播录制助手] 录制失败：{title}',
   recording_remux_failed: '[直播录制助手] 转 MP4 失败，已保留源 FLV：{title}',
-  disk_space_low: '[直播录制助手] 磁盘空间不足，请及时清理',
+  disk_space_low: '[直播录制助手] {platform}磁盘空间不足，请及时清理',
   upload_failed: '[直播录制助手] 上传失败：{title}',
 };
 // QQ uses a compact plain-text template; transport filtering is confined to this channel.
@@ -24,7 +33,7 @@ const QQ_MESSAGES: Record<Exclude<NotifyEvent, 'live_started'>, string> = {
   recording_ended: '录制结束：{title}',
   recording_failed: '录制失败：{title}，请打开应用查看详情',
   recording_remux_failed: '转 MP4 失败：{title}，源 FLV 已保留',
-  disk_space_low: '磁盘空间不足，请及时清理',
+  disk_space_low: '{platform}磁盘空间不足，请及时清理',
   upload_failed: '上传失败：{title}，请打开应用查看详情',
   pipeline_completed: '后处理完成：{title}',
   pipeline_failed: '后处理失败或部分失败：{title}，请打开应用查看详情',
@@ -58,15 +67,30 @@ export class Notifier {
     private roomSubscribed: (roomId: string) => boolean = () => true,
   ) {}
 
-  async notify(event: NotifyEvent, roomId: string, context: { title?: string; streamTitle?: string | null; autoRecordingStarted?: boolean } = {}): Promise<void> {
+  async notify(
+    event: NotifyEvent,
+    roomId: string,
+    context: {
+      title?: string;
+      streamTitle?: string | null;
+      autoRecordingStarted?: boolean;
+      platform?: Platform | undefined;
+      roomUrl?: string | undefined;
+    } = {},
+  ): Promise<void> {
     if (this.stopping) return;
-    const title = context.title ?? '直播';
+    const platform = context.platform && PLATFORM_LABEL[context.platform];
+    const prefix = platform ? `【${platform}】` : '';
+    const title = prefix + (context.title ?? '直播');
     const streamTitle = context.streamTitle?.trim();
     const streamTitleSuffix = streamTitle ? ` — ${streamTitle}` : '';
     const recordingSuffix = context.autoRecordingStarted ? '，自动录制已开始' : '';
-    const subject = event === 'live_started'
+    const format = (template: string) => template.replace('{platform}', () => prefix).replace('{title}', () => title);
+    const message = event === 'live_started'
       ? `[直播录制助手] 开播提醒：${title} 已开播${streamTitleSuffix}${recordingSuffix}`
-      : SUBJECTS[event].replace('{title}', title);
+      : format(SUBJECTS[event]);
+    const roomUrl = event === 'live_started' ? context.roomUrl : undefined;
+    const subject = roomUrl ? `${message} ${roomUrl}` : message;
     const preferenceKey = PREFERENCE_KEY[event];
     const preferences = this.preferences();
     const desktopKey = `desktop:${roomId}:${event}`;
@@ -78,8 +102,13 @@ export class Notifier {
     const qqKey = `qq:${roomId}:${event}`;
     if (this.qmsg && this.qqEnabled() && preferences.qq?.[preferenceKey] && this.canSend(qqKey) && !this.qqPending.has(qqKey)) {
       this.qqPending.add(qqKey);
-      const qqText = event === 'live_started' ? subject : '[直播录制助手] ' + QQ_MESSAGES[event].replace('{title}', title);
-      void this.qmsg.enqueue(qqText, () => !this.stopping && this.qqEnabled() && this.preferences().qq[preferenceKey] && (event !== 'live_started' || this.roomSubscribed(roomId)))
+      const qqText = event === 'live_started'
+        ? message
+        : '[直播录制助手] ' + format(QQ_MESSAGES[event]);
+      void this.qmsg.enqueue(
+        qqText,
+        () => !this.stopping && this.qqEnabled() && this.preferences().qq[preferenceKey] && (event !== 'live_started' || this.roomSubscribed(roomId)),
+      )
         .then(result => { if (result === 'submitted') this.lastSent.set(qqKey, this.clock.now()); })
         .catch(() => {
           if (this.qmsg?.disposed) return;

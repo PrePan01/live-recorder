@@ -131,12 +131,12 @@ interface RecordingState {
   ) => Promise<void>;
   openDirectory: (id: string) => Promise<void>;
   renameRecording: (id: string, streamTitle: string) => Promise<void>;
-  removeRecording: (id: string) => Promise<void>;
+  removeRecording: (id: string, recordOnly?:boolean) => Promise<void>;
   batchRemove: (ids: string[]) => Promise<{
     deleted: string[];
     failed: Array<{ id: string; reason: string }>;
   }>;
-  exportCsv: () => Promise<string>;
+  exportCsv: (directory: string, fileName: string) => Promise<void>;
   upsertRecording: (rec: Recording) => void;
   /** 仅由 SSE 写入，用于避免打开历史页时把旧记录误报成刚完成。 */
   upsertRecordingFromEvent: (rec: Recording) => void;
@@ -149,7 +149,7 @@ interface RecordingState {
   completionNotice: Recording | null;
   /** #220/#221：录制完成进入「待确认保留」态的录制（SSE recording:updated 到 awaiting_confirmation 时设置）。 */
   pendingConfirm: Recording | null;
-  /** 按事件到达顺序逐个询问，队首为 pendingConfirm。 */
+  /** 按事件到达顺序同时展示，各自从出现时开始自动保留倒计时。 */
   pendingConfirmQueue: Recording[];
   /** #221：清空待确认保留提示（决策后或弹窗关闭）。 */
   clearPendingConfirm: (recordingId?: string) => void;
@@ -243,8 +243,8 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     get().upsertRecording(rec);
     get().invalidateRecordingGroups();
   },
-  async removeRecording(id) {
-    await deleteRecording(id);
+  async removeRecording(id,recordOnly) {
+    await deleteRecording(id,recordOnly);
     const ids = new Set([id]);
     removeCachedRecordings(ids);
     set((s) => ({
@@ -262,9 +262,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     }));
     return res;
   },
-  async exportCsv() {
-    return exportRecordingsCsv();
-  },
+  exportCsv: exportRecordingsCsv,
   upsertRecording(rec) {
     const apply = (item: Recording) => ({ ...item, ...rec, upload: rec.upload ?? item.upload });
     patchCachedRecording(rec.id, apply);

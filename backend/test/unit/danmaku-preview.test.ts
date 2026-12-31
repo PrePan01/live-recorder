@@ -43,7 +43,7 @@ const token = '12345678-1234-1234';
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(fn => fn())); vi.restoreAllMocks(); });
 function manager(fake: ReturnType<typeof transport>, emit = vi.fn()) {
-  const services = { settings: { load: () => ({ danmaku: { enabled: false } }) }, platformCookie: async () => '', events: { emit } } as unknown as Services;
+  const services = { settings: { load: () => ({ danmaku: { enabled: true } }) }, platformCookie: async () => '', events: { emit } } as unknown as Services;
   const instance = new DanmakuManager(services, () => fake.adapter);
   cleanup.push(() => instance.shutdown());
   return instance;
@@ -72,6 +72,34 @@ it('bounds preview cache bytes and rows and continues after an oversized seriali
   const tiny = new DanmakuPreviewCache();
   for (let index = 0; index <= 2000; index++) tiny.append({ id: String(index), text: '', tMs: null, wallMs: 1 });
   expect(tiny.readListPage('0', 1)).toMatchObject({ cacheTruncated: true, messages: [{ id: '1' }] });
+});
+
+it('limits temporary seeking and heatmaps to retained rows in the current recording', () => {
+  const cache = new DanmakuPreviewCache();
+  let tMs: number | null = null;
+  const append = (id: string) => cache.append({ id, text: id, tMs: 50, wallMs: 1 });
+  append('before');
+  cache.bindRecording('one', () => tMs);
+  append('unmapped');
+  tMs = 1050;
+  append('first');
+  append('second');
+  tMs = 2500;
+  append('third');
+  const page = cache.readRange(1000, 1500, { limit: 1 });
+  expect(page.messages).toEqual([{ id: 'first', text: 'first', tMs: 1050, wallMs: 1 }]);
+  expect(cache.readRange(1000, 1500, { cursor: page.next! }).messages).toMatchObject([{ id: 'second' }]);
+  const heat = cache.readHeatmap();
+  expect(heat.counts).toEqual([[1, 2], [2, 1]]);
+  expect(cache.readHeatmap(heat.version)).toMatchObject({ reset: false, counts: [] });
+  for (let i = 0; i < 2000; i++) append(String(i));
+  expect(cache.readHeatmap().counts).toEqual([[2, 2000]]);
+  expect(cache.readRange(1000, 1500, {}).messages).toEqual([]);
+  expect(cache.readListPage('latest', 1).messages).toMatchObject([{ id: '1999', tMs: 2500 }]);
+  cache.bindRecording('two', () => 10);
+  expect(cache.readListPage('latest', 1).messages).toMatchObject([{ tMs: null, beforeRecording: true }]);
+  expect(cache.readRange(0, 3000, {}).messages).toEqual([]);
+  expect(cache.readHeatmap().counts).toEqual([]);
 });
 
 it('removes stale legacy cache directories and leaves recent or unrelated ones alone', async () => {
@@ -118,7 +146,7 @@ it('does not append the replay of a bridged YouTube message when recording conne
     },
   };
   const instance = new DanmakuManager({
-    settings: { load: () => ({}) },
+    settings: { load: () => ({ danmaku: { enabled: true } }) },
     recordings: { get: () => ({ streamSessionId: 'video' }) },
     platformCookie: vi.fn().mockResolvedValueOnce('').mockReturnValue(cookie),
     events: { emit: vi.fn() },
@@ -307,7 +335,7 @@ it('closing preview during recording startup does not cancel the pending recordi
   let resolveCookie!: (cookie: string) => void;
   const cookie = new Promise<string>(resolve => { resolveCookie = resolve; });
   const services = {
-    settings: { load: () => ({ danmaku: { enabled: false } }) },
+    settings: { load: () => ({ danmaku: { enabled: true } }) },
     platformCookie: vi.fn().mockResolvedValueOnce('').mockReturnValue(cookie),
     events: { emit: vi.fn() },
   } as unknown as Services;
@@ -339,16 +367,25 @@ it('room recording preference disables persistence even while preview displays m
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const disabledRoom = { ...room, danmakuEnabled: false };
   instance.startForRecording('rec', path.join(dir, 'rec.flv'), disabledRoom, () => 1000);
-  instance.subscribePreview(disabledRoom, token);
+  instance.subscribePreview({ ...disabledRoom, monitorState: 'recording' }, token, false);
   await vi.waitFor(() => expect(fake.active()).toBe(1));
   fake.publish('只展示');
-  await vi.waitFor(() => expect(instance.readPreview(room.id, token, 0).messages).toHaveLength(1));
+  await vi.waitFor(() => expect(instance.readPreview(room.id, token, 0, false)).toMatchObject({ messages: [], cursor: 1 }));
+  expect((await instance.readPreviewList(room.id, token, 'latest', 500)).messages).toMatchObject([
+    { text: '只展示', tMs: 1000 },
+  ]);
+  await instance.moveSidecar('rec', path.join(dir, 'rec.flv'), path.join(dir, 'renamed.flv'));
+  expect(instance.previewCacheFor('rec', token)?.readRange(0, 2000, {}).messages).toMatchObject([
+    { text: '只展示', tMs: 1000 },
+  ]);
   expect(instance.statusFor('rec')).toBeNull();
   await instance.unsubscribePreview(room.id, token);
+  expect(instance.previewCacheFor('rec', token)).toBeUndefined();
+  expect(fake.active()).toBe(0);
   expect(await readdir(dir)).toEqual([]);
 });
 
-it('publishes one saved notification for a readable batch when the room overrides global off', async () => {
+it('publishes one saved notification for a readable batch with global and room saving enabled', async () => {
   const fake = transport();
   const emit = vi.fn();
   const instance = manager(fake, emit);

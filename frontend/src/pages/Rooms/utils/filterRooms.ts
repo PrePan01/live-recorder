@@ -10,6 +10,12 @@ interface RoomFilters {
   filterTagIds: string[];
 }
 
+export function roomListState(room: Room) {
+  return room.monitorState === "idle" && room.lastLiveStatus === "live"
+    ? "live"
+    : room.monitorState;
+}
+
 export function filterRooms(
   rooms: Room[],
   {
@@ -30,7 +36,7 @@ export function filterRooms(
 
   return rooms.filter((room) => {
     if (platform && room.platform !== platform) return false;
-    if (state && room.monitorState !== state) return false;
+    if (state && roomListState(room) !== state) return false;
     if (favOnly && !room.favorited) return false;
     if (
       autoRecordOnly &&

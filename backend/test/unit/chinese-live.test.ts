@@ -20,6 +20,7 @@ function huyaPage(expiration: number, category = 1): string {
       gameLiveInfo: { profileRoom: 42, uid: 90000, liveId: '900000001', nick: '主播', introduction: '标题', gid: category },
       gameStreamInfoList: ['al', 'tx'].map(s => ({
         sFlvUrl: `https://${s}.flv.huya.com/huyalive`, sFlvUrlSuffix: 'flv', sFlvAntiCode: antiCode, sStreamName: 'stream',
+        sHlsUrl: `https://${s}.hls.huya.com/huyalive`, sHlsUrlSuffix: 'm3u8', sHlsAntiCode: antiCode,
       })),
     }],
     vMultiStreamInfo: [{ iBitRate: 0, sDisplayName: '蓝光10M' }, { iBitRate: 2000, sDisplayName: '超清' }],
@@ -115,6 +116,25 @@ describe('Douyu and Huya platform adapters', () => {
     expect(await denied.checkLiveStatus(huya)).toMatchObject({ status: 'restricted' });
     expect(parseHuyaRoom('<script>var TT_ROOM_DATA = {"state":"OFF"}; var TT_PROFILE_INFO = {"profileRoom":42,"yyid":90};</script>').live.status).toBe('offline');
     expect(() => parseHuyaRoom('<html>unexpected response</html>')).toThrow();
+  });
+
+  it('pairs Huya lines by stream name with matching quality and no additional requests', async () => {
+    let requests = 0;
+    const adapter = new HuyaAdapter(async () => {
+      requests++;
+      return new Response(huyaPage(Math.floor(Date.now() / 1000) + 3600, 2));
+    });
+    const stream = await adapter.getStreamUrl(huya, '720p', 'yyuid=123');
+    expect(requests).toBe(1);
+    expect(stream.alternateUrls).toHaveLength(1);
+    expect(stream.recoveryPlaylists).toHaveLength(2);
+    for (const source of [...stream.recoveryPlaylists!, ...stream.alternateUrls!]) {
+      const url = new URL(source);
+      expect(url.searchParams.get('ratio')).toBe('2000');
+      expect(url.searchParams.get('codec')).toBe('264');
+      expect(url.searchParams.get('wsSecret')).toBeTruthy();
+      expect(url.hostname).not.toBe(new URL(stream.url).hostname);
+    }
   });
 
   it('refreshes an expired Huya source through WUP and uses an alternative host', async () => {

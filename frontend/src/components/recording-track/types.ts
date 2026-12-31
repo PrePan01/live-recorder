@@ -1,10 +1,14 @@
 import type { useSegmentExport } from "../../hooks/useSegmentExport";
 import { type ReactNode } from "react";
 import type { RecordingGap, RecordingMarker } from "../../types/recording";
+import type { PreviewTimelineGesture } from "../../utils/error/previewDiagnostics";
 
 import { type RecordingTrackMode } from "../../utils/timeline/recordingTimeline";
 
 export type RecordingTrackProps = {
+  frameId?: string;
+  heatmapId?: string;
+  previewToken?: string;
   elapsedSeconds: number;
   /** 文件回放使用真实时长，选区调整不跳播。 */
   mode?: RecordingTrackMode;
@@ -39,6 +43,7 @@ export type RecordingTrackProps = {
   onCancelRange?: () => void;
   onCollapsedChange?: (collapsed: boolean) => void;
   onSeekIntent?: (second: number) => void;
+  onTimelineGesture?: (gesture: PreviewTimelineGesture) => void;
   onSeekCommit?: (target: number | "live", indicatorSecond?: number) => void;
   onReturnToLive?: () => void;
   returnToLiveTitle?: string;

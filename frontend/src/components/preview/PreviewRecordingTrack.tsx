@@ -46,11 +46,14 @@ type Props = Pick<
     ReturnType<typeof usePreviewSeek>,
     | "displayPreview"
     | "handleSeekIntent"
+    | "handleTimelineGesture"
     | "handleSeekCommit"
     | "seekPlayback"
     | "seekIndexState"
     | "seekActualStart"
   > & {
+    previewToken?: string;
+    pictureInPicture?: boolean;
     roomId: string;
     media: ReturnType<typeof useRecordingMediaPosition>;
     trackElapsedSeconds: number;
@@ -60,6 +63,8 @@ type Props = Pick<
   };
 export function PreviewRecordingTrack({
   roomId,
+  previewToken,
+  pictureInPicture,
   displayedTrack,
   trackClosing,
   trackRevealRef,
@@ -71,6 +76,7 @@ export function PreviewRecordingTrack({
   displayPreview,
   recording,
   handleSeekIntent,
+  handleTimelineGesture,
   handleSeekCommit,
   seekPlayback,
   seekIndexState,
@@ -156,6 +162,9 @@ export function PreviewRecordingTrack({
         >
           <div>
             <RecordingTrack
+              frameId={pictureInPicture || trackClosing ? undefined : displayedTrack.id}
+              heatmapId={displayedTrack.id}
+              previewToken={previewToken}
               key={id}
               onExport={
                 marking.start != null || editingRange
@@ -200,6 +209,7 @@ export function PreviewRecordingTrack({
               addingMarker={addingMarker}
               quickAddDisabled={markDisabled}
               onSeekIntent={handleSeekIntent}
+              onTimelineGesture={handleTimelineGesture}
               onSeekCommit={handleSeekCommit}
               onReturnToLive={returnToLive}
               returnToLiveTitle={shortcutTitle("返回直播", previewBinding(shortcutOverrides, "returnToLive"))}

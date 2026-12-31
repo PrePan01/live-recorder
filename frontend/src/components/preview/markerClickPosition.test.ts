@@ -85,6 +85,28 @@ describe("marker click position", () => {
     expect(onSeekCommit).not.toHaveBeenCalled();
     expect(onMove).not.toHaveBeenCalled();
   });
+  it.each(["blur", "pointermove"])("cancels a lost playhead release on %s without seeking", (type) => {
+    const target = new EventTarget();
+    vi.stubGlobal("window", target);
+    const onSeekCommit = vi.fn();
+    const props = { mode: "playback" as const, onSeekCommit };
+    let cleanup: (() => void) | undefined;
+    try {
+      const track = RecordingTrackHarness(props);
+      track.beginPlayhead({ clientX: 12, preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as React.PointerEvent);
+      expect(RecordingTrackHarness(props).dragging).toBeTruthy();
+      cleanup = hooks.effects.at(-1)!() as () => void;
+      const event = new Event(type);
+      Object.defineProperties(event, { buttons: { value: 0 }, pointerType: { value: "mouse" } });
+      target.dispatchEvent(event);
+      expect(RecordingTrackHarness(props).dragging).toBeNull();
+      expect(onSeekCommit).not.toHaveBeenCalled();
+    } finally {
+      cleanup?.();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     [0, 8, 8, 0], [0, 8, 18, 10],
     [100, 92, 92, 100], [100, 92, 82, 90],

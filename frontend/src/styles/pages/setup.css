@@ -83,7 +83,6 @@
     color-mix(in srgb, var(--lr-primary) 18%, var(--lr-surface)),
     var(--lr-surface)
   );
-  box-shadow: 5px 5px 0 var(--lr-ink);
 }
 
 .lr-setup-first-room__copy {
@@ -113,7 +112,6 @@
   color: var(--lr-surface);
   border-color: var(--lr-ink);
   background: var(--lr-ink);
-  box-shadow: 3px 3px 0 var(--lr-primary);
 }
 
 .lr-setup-first-room__action.ant-btn:hover {

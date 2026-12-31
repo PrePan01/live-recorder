@@ -112,3 +112,12 @@ export function withParameterSets(tag: Buffer, sets: Buffer): Buffer {
   result.writeUInt32BE(size + 11, result.length - 4);
   return result;
 }
+
+/** Only infer packet duration for the common 1024-sample AAC-LC format. */
+export function aacFrameMs(config?: Buffer): number | undefined {
+  if (!config || config.length < 4 || config[0]! >> 4 !== 10 ||
+      config[2]! >> 3 !== 2 || (config[3]! & 7)) return;
+  const rate = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
+    16000, 12000, 11025, 8000, 7350][(config.readUInt16BE(2) >> 7) & 15];
+  return rate ? 1024000 / rate : undefined;
+}

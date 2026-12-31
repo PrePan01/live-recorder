@@ -82,6 +82,24 @@ describe('recording power policy and sleep evidence', () => {
     await app.close();
   });
 
+  it('excludes a silent tail from history until a late wake notification confirms sleep', async () => {
+    const { services, app, clock, rec } = setup();
+    try {
+      const startedAt = clock.now();
+      clock.advance(60_000);
+      services.recordings.insertGap({ recordingId: rec.id, startedAt: new Date(startedAt).toISOString(), endedAt: clock.iso(), missingMs: 60_000, kind: 'recording_tail' });
+      services.recordings.update(rec.id, { state: 'completed', endedAt: clock.iso(), missingMs: 60_000 });
+      const history = async () => (await app.inject({ method: 'GET', url: '/api/v1/recordings', headers })).json().items[0];
+      const details = async () => (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/gaps`, headers })).json();
+      expect(await history()).toMatchObject({ gapCount: 0, missingMs: 0, gapSummary: { gapCount: 0, totalMissingMs: 0 } });
+      expect(await details()).toMatchObject({ gaps: [], summary: { gapCount: 0, totalMissingMs: 0, unlocatedMissingMs: 0 } });
+
+      services.manager.recordSystemSleep(startedAt, clock.now());
+      expect(await history()).toMatchObject({ systemSleepInterrupted: true, gapCount: 1, missingMs: 60_000, gapSummary: { gapCount: 1, totalMissingMs: 60_000 } });
+      expect(await details()).toMatchObject({ gaps: [{ kind: 'system_sleep' }], summary: { gapCount: 1, totalMissingMs: 60_000 } });
+    } finally { await app.close(); }
+  });
+
   it('does not mislabel a long network gap outside the observed sleep interval', async () => {
     const { services, app, clock, rec } = setup();
     const startedAt = clock.now(); clock.advance(20 * 60_000);

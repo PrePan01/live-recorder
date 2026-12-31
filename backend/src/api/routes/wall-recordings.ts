@@ -43,4 +43,8 @@ export function registerWallRecordingRoutes(app: FastifyInstance, recorder: Wall
     await recorder.remove(req.params.id);
     return reply.code(204).send();
   });
+  app.post<{ Params: { id: string } }>(`${URL}/:id/remove-history`,async(req,reply)=>{
+    await recorder.remove(req.params.id,true);
+    return reply.code(204).send();
+  });
 }

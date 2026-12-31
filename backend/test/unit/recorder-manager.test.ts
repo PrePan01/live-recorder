@@ -1002,7 +1002,7 @@ describe("RecorderManager", () => {
     await services.manager.stopRecording(room.id);
   });
 
-  it("records the silent tail when stopping a stalled recording (断网后停止也能看出丢了多久)", async () => {
+  it("keeps silent tail evidence without reporting an interruption on stop", async () => {
     const clock = new FakeClock();
     const dir = await mkdtemp(path.join(tmpdir(), "lr-stall-stop-"));
     const services = buildServices({ dbPath: ":memory:", clock });
@@ -1024,19 +1024,30 @@ describe("RecorderManager", () => {
     const rec = services.recordings.list({ roomId: room.id }).items[0]!;
     await waitFor(() => services.recordings.get(rec.id)!.state === "recording");
 
-    // 静默 10 秒后手动停止：这段必须记进缺失时长，历史里才会出现"中途缺失 N 秒"。
+    // 静默后直接停止，期间没有恢复录制。
     await settle(clock, 10_000);
+    const emit = vi.spyOn(services.events, "emit");
     await services.manager.stopRecording(room.id);
+    expect(emit).toHaveBeenCalledWith({
+      type: "recording:updated",
+      data: expect.objectContaining({
+        id: rec.id,
+        gapCount: 0,
+        missingMs: 0,
+        gapSummary: { gapCount: 0, totalMissingMs: 0, estimated: false },
+      }),
+    });
+    emit.mockRestore();
 
     const after = services.recordings.get(rec.id)!;
     expect(after.endReason).toBe("stopped");
-    expect(after.missingMs).toBeGreaterThanOrEqual(5_000);
+    expect(after.missingMs).toBe(0);
     const gaps = services.recordings.listGaps(rec.id);
     expect(gaps).toHaveLength(1);
     expect(gaps[0]!.kind).toBe("recording_tail");
-    expect(gaps[0]!.missingMs).toBe(after.missingMs);
+    expect(gaps[0]!.missingMs).toBeGreaterThanOrEqual(5_000);
     expect(gaps[0]!.endedAt).toBe(after.endedAt);
-    expect(after.gapCount).toBe(1);
+    expect(after.gapCount).toBe(0);
   });
 
   it("does not invent a gap on a normal manual stop right after data", async () => {
@@ -2111,8 +2122,12 @@ describe("shared preview watchdog lifecycle", () => {
     clock.advance(5000);
     await services.manager.stopRecording(room.id);
     const gaps = services.recordings.listGaps(rec.id);
-    expect(gaps).toHaveLength(1);
-    expect(JSON.parse(gaps[0]!.evidence!).mediaPositionMs).toBe(3723);
+    expect(gaps).toHaveLength(2);
+    const jump = gaps.find(g => g.kind === "flv_timestamp_jump")!;
+    expect(jump.missingMs).toBe(0);
+    expect(JSON.parse(jump.evidence!).jumpMs).toBe(3723);
+    const tail = gaps.find(g => g.kind === "recording_tail")!;
+    expect(JSON.parse(tail.evidence!).mediaPositionMs).toBe(3723);
     await services.manager.stopPreviewStream(room.id);
   });
 

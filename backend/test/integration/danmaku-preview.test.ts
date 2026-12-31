@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { DEFAULT_SETTINGS } from '../../src/config/defaults.js';
 import { buildServices } from '../../src/core/services.js';
 import { buildApp } from '../../src/api/server.js';
 import { DanmakuManager } from '../../src/danmaku/manager.js';
@@ -35,6 +36,8 @@ it('serves incremental room preview independently of recording, validates reques
     expect(calls).toBe(1);
     const silent = await app.inject({ method: 'GET', url: `${url}?messages=0`, headers });
     expect(silent.json()).toMatchObject({ messages: [], cursor: data!.cursor });
+    const temporary = await app.inject({ method: 'GET', url: `${url}/list?cursor=latest`, headers });
+    expect(temporary.json().messages).toMatchObject([{ text: '没有录制也能看弹幕', beforeRecording: true }]);
     const next = await app.inject({ method: 'GET', url: `${url}?cursor=${data!.cursor}`, headers });
     expect(next.json().messages).toEqual([]);
     const again = await app.inject({ method: 'POST', url, headers });
@@ -48,6 +51,7 @@ it('serves incremental room preview independently of recording, validates reques
     expect((await app.inject({ method: 'GET', url, headers })).statusCode).toBe(404);
     expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(200);
 
+    services.settings.save({ ...structuredClone(DEFAULT_SETTINGS), danmaku: { enabled: true } });
     services.rooms.update(room.id, { danmakuEnabled: true });
     expect((await app.inject({ method: 'POST', url: `${url}?messages=0`, headers })).statusCode).toBe(200);
     await vi.waitFor(async () => {

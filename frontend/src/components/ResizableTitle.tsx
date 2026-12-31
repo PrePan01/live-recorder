@@ -33,7 +33,7 @@ export default function ResizableTitle({
   const onMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
     startX.current = e.clientX;
-    startW.current = width;
+    startW.current = e.currentTarget.parentElement?.getBoundingClientRect().width ?? width;
     const onMove = (ev: MouseEvent) => {
       const next = Math.max(
         minWidth,

@@ -65,6 +65,7 @@ export default function RoomFilters({
           }}
           options={[
             { value: "idle", label: "空闲" },
+            { value: "live", label: "直播中" },
             { value: "checking", label: "检测中" },
             { value: "recording", label: "录制中" },
             { value: "reconnecting", label: "重连中" },

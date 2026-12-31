@@ -118,7 +118,11 @@ export default function RoomPolicyFields({
         : String(value[key]);
   const booleanField = (
     key:
-      "enabled" | "autoRecord" | "danmakuEnabled" | "liveNotificationEnabled" | "uploadEnabled",
+      | "enabled"
+      | "autoRecord"
+      | "danmakuEnabled"
+      | "liveNotificationEnabled"
+      | "uploadEnabled",
     label: string,
     inherited?: boolean,
     suffix?: ReactNode,
@@ -209,11 +213,12 @@ export default function RoomPolicyFields({
           "自动录制",
           effective?.autoRecord.value ?? settings?.autoRecord,
         )}
-        {booleanField(
-          "danmakuEnabled",
-          "弹幕保存",
-          effective?.danmakuEnabled.value ?? settings?.danmaku?.enabled,
-        )}
+        {settings?.danmaku?.enabled === true &&
+          booleanField(
+            "danmakuEnabled",
+            "弹幕保存",
+            effective?.danmakuEnabled.value ?? true,
+          )}
         <Tooltip
           title={
             liveNotify.length

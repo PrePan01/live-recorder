@@ -71,7 +71,7 @@ export async function recoverStaleRecordings(
         endReason: "service_restart",
         failureReason: {
           code: "RECORDING_START_FAILED",
-          message: "录制因服务重启中断，已保存的内容可能不完整",
+          message: "录制因应用重启中断",
           roomId: rec.roomId,
           recordingId: rec.id,
           occurredAt: now,

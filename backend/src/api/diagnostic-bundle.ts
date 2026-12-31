@@ -15,6 +15,7 @@ export interface FrontendDiagnosticInput {
   source?: unknown;
   message?: unknown;
   stack?: unknown;
+  componentStack?: unknown;
   firstSeenAt?: unknown;
   lastSeenAt?: unknown;
   count?: unknown;
@@ -27,6 +28,7 @@ export interface FrontendDiagnosticInput {
 export interface DiagnosticBundleOptions {
   stateDir?: string;
   frontendDiagnostics?: unknown;
+  previewDiagnostics?: unknown;
   /** false 时不写入任何直播间快照；日志仍在本机按房间数据脱敏。 */
   includeRooms?: boolean;
 }
@@ -154,6 +156,9 @@ export function frontendDiagnosticSummary(
               ),
             }
           : {}),
+        ...(string(input.componentStack)
+          ? { componentStack: redactFrontendStack(string(input.componentStack)!, sensitiveValues) }
+          : {}),
         firstSeenAt:
           typeof input.firstSeenAt === "number" ? input.firstSeenAt : null,
         lastSeenAt:
@@ -179,6 +184,36 @@ export function frontendDiagnosticSummary(
         },
       },
     ];
+  });
+}
+
+const PREVIEW_STAGES = new Set([
+  "drag-start", "drag-move", "pointer-up", "pointer-cancel", "seek-request", "seek-first-frame",
+]);
+const PREVIEW_HANDLES = new Set(["playhead", "start", "end"]);
+
+function nonNegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function previewDiagnosticSummary(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(-100).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const { at, session, appVersion, stage, handle, second, target, generation } =
+      item as Record<string, unknown>;
+    if (!nonNegativeNumber(at) || !nonNegativeNumber(session) ||
+        typeof stage !== "string" || !PREVIEW_STAGES.has(stage)) return [];
+    return [{
+      at,
+      session,
+      appVersion: typeof appVersion === "string" && /^\d{1,6}(\.\d{1,6}){2}$/.test(appVersion) ? appVersion : "unknown",
+      stage,
+      ...(typeof handle === "string" && PREVIEW_HANDLES.has(handle) ? { handle } : {}),
+      ...(nonNegativeNumber(second) ? { second } : {}),
+      ...(target === "live" || nonNegativeNumber(target) ? { target } : {}),
+      ...(nonNegativeNumber(generation) && Number.isSafeInteger(generation) ? { generation } : {}),
+    }];
   });
 }
 
@@ -287,6 +322,9 @@ export async function createDiagnosticBundle(
     `本包不包含：密码、Cookie、令牌、邮箱地址、原始直播间链接、自定义直播间名称、标签、设置、录像、数据库数据和本地文件路径${includeRooms ? "" : "，以及任何直播间信息"}。`,
     "诊断包仅在本机生成，不会被应用自动上传；请仅在需要协助排查问题时主动分享。",
     "前端异常中 aggregationScope=app-version 表示按 context.appVersion 独立累计，堆栈与上下文对应最近一次发生；legacy 表示旧版历史累计，可能跨版本，其中版本与上下文仅代表旧版首次记录，无法精确拆分。runtime.json 中的版本是本次导出时的后端版本，不代表所有历史异常的版本。",
+    ...(Array.isArray(options.previewDiagnostics)
+      ? ["frontend-preview.json 按时间记录最近的预览时间轴操作，at 和 session 为 Unix 毫秒时间戳，generation 用于对应同一次回看请求和首帧。"]
+      : []),
     "",
   ].join("\n");
   const entries = [
@@ -303,6 +341,12 @@ export async function createDiagnosticBundle(
     entries.splice(3, 0, {
       name: "startup-performance.json",
       content: `${JSON.stringify(performanceDiagnosticSummary(services.manager.performance.recent()), null, 2)}\n`,
+    });
+  }
+  if (Array.isArray(options.previewDiagnostics)) {
+    entries.splice(3, 0, {
+      name: "frontend-preview.json",
+      content: `${JSON.stringify(previewDiagnosticSummary(options.previewDiagnostics), null, 2)}\n`,
     });
   }
   if (includeRooms)
