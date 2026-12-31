@@ -408,9 +408,6 @@ function RecordingCacheContent({
             <div className="lr-storage-empty">
               <InboxOutlined aria-hidden="true" />
               <strong>{totals.files} 个录像数据文件</strong>
-              <span className="lr-settings-note">
-                当前目录没有找到可管理的录像数据文件。
-              </span>
             </div>
           ) : (
             <>
