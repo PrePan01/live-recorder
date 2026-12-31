@@ -47,12 +47,15 @@ describe("failurePrimaryText", () => {
     ).toContain("存储设备读写失败");
   });
 
-  it("老数据无 details 保持原显示", () => {
+  it("新旧重启中断提示统一显示", () => {
     expect(
       failurePrimaryText(
         envelope("RECORDING_START_FAILED", "录制因服务重启中断，已保存的内容可能不完整"),
       ),
-    ).toBe("录制因服务重启中断，已保存的内容可能不完整");
+    ).toBe("录制因应用重启中断");
+    expect(
+      failurePrimaryText(envelope("RECORDING_START_FAILED", "录制因应用重启中断")),
+    ).toBe("录制因应用重启中断");
     expect(failurePrimaryText(null)).toContain("软件内部数据错误");
   });
 

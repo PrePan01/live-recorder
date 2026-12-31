@@ -1,5 +1,6 @@
 export const LOCAL_STORAGE_KEYS = {
   theme: "live-recorder-theme",
+  backupReceipt: "lr-backup-receipt:",
   appearance: "live-recorder-appearance",
   sidebarCollapsed: "lr-sidebar-collapsed",
   monitorView: "lr-monitor-view",
@@ -16,9 +17,11 @@ export const LOCAL_STORAGE_KEYS = {
   previewShortcuts: "lr-preview-shortcuts",
   recordingTrackCollapsed: "lr-recording-track-collapsed",
   errorDiagnostics: "lr-error-diagnostics",
+  previewDiagnostics: "lr-preview-diagnostics",
   reactMounted: "lr-react-mounted",
   danmaku: {
     visible: "lr-danmaku-player:visible",
+    heatmapVisible: "lr-danmaku-player:heatmapVisible",
     previewVisible: "lr-danmaku-player:previewVisible",
     opacity: "lr-danmaku-player:opacity",
     density: "lr-danmaku-player:density",

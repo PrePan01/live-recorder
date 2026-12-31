@@ -1,7 +1,8 @@
 import { LOCAL_STORAGE_KEYS } from "../../constant/storageKeys";
 import { useRef, useCallback, useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useNavigate } from "react-router-dom";
-import { Alert, App, Button, Empty, Table } from "antd";
+import { Alert, App, Button, Empty } from "antd";
 import { bridge } from "../../stores/bootStore";
 import { useRoomStore } from "../../stores/roomStore";
 import { useTagStore } from "../../stores/tagStore";
@@ -10,6 +11,7 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { useServiceStore } from "../../stores/serviceStore";
 import { isDirectoryUnavailable } from "../../utils/diskDisplay";
 import { checkEnabledRooms } from "../../api/rooms";
+import { useMonitorRoomState } from "./useMonitorRoomState";
 import { useRoomInsights } from "./useRoomInsights";
 import {
   fetchBilibiliCookieStatus,
@@ -27,13 +29,13 @@ import {
   sortMonitorRooms,
   type MonitorSort,
 } from "../../utils/room/monitorSort";
-import { RoomCard, SortableRoomCardItem } from "./components/RoomCard";
-import { buildMonitorListColumns } from "../../utils/room/monitorListColumns";
-import { MonitorToolbar } from "./components/MonitorToolbar";
 import {
-  RoomSortableProvider,
-  SortableRoomTableRow,
-} from "../../components/RoomSortable";
+  StaticRoomCardItem,
+  SortableRoomCardItem,
+} from "./components/RoomCard";
+import { MonitorTable } from "./components/MonitorTable";
+import { MonitorToolbar } from "./components/MonitorToolbar";
+import { RoomSortableProvider } from "../../components/RoomSortable";
 
 let startupLiveCheck: Promise<void> | null = null;
 
@@ -88,31 +90,37 @@ function isRecordingRoom(room: Room): boolean {
 export default function Monitor() {
   const { message } = App.useApp();
   const navigate = useNavigate();
+  const { rooms, loading, actingRoomId, actingAction, reorderBusy } =
+    useMonitorRoomState();
   const {
-    rooms,
-    loading,
-    actingRoomId,
-    actingAction,
     fetchRooms,
     checkRoomNow,
     startRoomRecording,
     stopRoomRecording,
     favoriteRoom,
     reorderRooms,
-    reorderBusy,
-  } = useRoomStore();
+  } = useRoomStore.getState();
   const openPreviewModal = usePreviewStore((s) => s.openModal);
-  const settings = useSettingsStore((s) => s.settings);
-  const loadSettings = useSettingsStore((s) => s.load);
-  const serviceStatus = useServiceStore((s) => s.status);
-  const fetchServiceStatus = useServiceStore((s) => s.fetchStatus);
-  const directoryUnavailable = isDirectoryUnavailable(
-    serviceStatus?.directoryAvailable,
+  const { settingsReady, hasCookie, autoRecord, quality } = useSettingsStore(
+    useShallow(({ settings }) => ({
+      settingsReady: settings !== null,
+      hasCookie: settings?.bilibiliCookie.hasCookie ?? false,
+      autoRecord: settings?.autoRecord ?? false,
+      quality: settings?.quality ?? null,
+    })),
   );
+  const loadSettings = useSettingsStore((s) => s.load);
+  const directoryAvailable = useServiceStore(
+    (s) => s.status?.directoryAvailable,
+  );
+  const fetchServiceStatus = useServiceStore((s) => s.fetchStatus);
+  const directoryUnavailable = isDirectoryUnavailable(directoryAvailable);
   const [bilibiliCookieStatus, setBilibiliCookieStatus] =
     useState<BilibiliCookieStatus | null>(null);
   const [view, setView] = useState<"卡片" | "列表">(() =>
-    localStorage.getItem(LOCAL_STORAGE_KEYS.monitorView) === "列表" ? "列表" : "卡片",
+    localStorage.getItem(LOCAL_STORAGE_KEYS.monitorView) === "列表"
+      ? "列表"
+      : "卡片",
   );
   const [savedFilters] = useState(readSavedMonitorFilters);
   const [filter, setFilter] = useState<MonitorStatusFilter>(
@@ -132,6 +140,7 @@ export default function Monitor() {
   const [keyword, setKeyword] = useState("");
   const [sort, setSort] = useState<MonitorSort>(savedFilters.sort ?? "manual");
   const manualSort = sort === "manual";
+  const CardItem = manualSort ? SortableRoomCardItem : StaticRoomCardItem;
   const CardLayout = manualSort ? RoomGrid : RoomMasonry;
   const tags = useTagStore((st) => st.tags);
   const loadTags = useTagStore((st) => st.load);
@@ -160,7 +169,12 @@ export default function Monitor() {
   }, [filter, platformFilter, tagIds, sort]);
   const [refreshing, setRefreshing] = useState(false);
   const [recentStop, setRecentStop] = useState<Record<string, number>>({});
-  const { insights, failed, refreshInsights } = useRoomInsights(rooms);
+  const {
+    store: insightStore,
+    order,
+    failed,
+    refreshInsights,
+  } = useRoomInsights(rooms, view === "卡片" || !manualSort, sort);
   const [floatingRoomId, setFloatingRoomId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -204,10 +218,6 @@ export default function Monitor() {
   );
 
   useEffect(() => {
-    void fetchRooms().catch(() => message.error("房间列表加载失败"));
-  }, [fetchRooms, message]);
-
-  useEffect(() => {
     void fetchServiceStatus();
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
@@ -229,19 +239,31 @@ export default function Monitor() {
       return startupLiveCheck;
     }
 
-    void triggerStartupLiveCheck()
-      .then(() => (disposed ? undefined : fetchRooms(true)))
-      .catch(() => {
-        if (!disposed) message.error("启动时开播检测失败，请稍后重试");
-      });
+    // check-enabled only enqueues checks. SSE delivers the results and
+    // reconciles its own snapshot on reconnect. Retry a failed initial read.
+    const snapshot = fetchRooms(true);
+    const check = triggerStartupLiveCheck();
+    void check.catch(() => {
+      if (!disposed) message.error("启动时开播检测失败，请稍后重试");
+    });
+    void snapshot.catch(async () => {
+      if (disposed) return;
+      message.error("房间列表加载失败");
+      try {
+        await check;
+        if (!disposed) await fetchRooms(true);
+      } catch {
+        // The initial read and check already report their errors.
+      }
+    });
     return () => {
       disposed = true;
     };
   }, [fetchRooms, message]);
 
   useEffect(() => {
-    if (!settings) void loadSettings();
-  }, [settings, loadSettings]);
+    if (!settingsReady) void loadSettings();
+  }, [settingsReady, loadSettings]);
 
   useEffect(() => {
     let disposed = false;
@@ -258,10 +280,7 @@ export default function Monitor() {
   }, []);
 
   const bilibiliAuthorized =
-    credentialStatus(
-      bilibiliCookieStatus,
-      settings?.bilibiliCookie.hasCookie ?? false,
-    ) === "authorized";
+    credentialStatus(bilibiliCookieStatus, hasCookie) === "authorized";
 
   const normalizedKeyword = keyword.trim().toLowerCase();
   const hasActiveFilters =
@@ -294,8 +313,8 @@ export default function Monitor() {
       if (filter === "收藏") return room.favorited;
       return true;
     });
-    return sortMonitorRooms(filteredRooms, insights, sort);
-  }, [matchingRooms, filter, insights, sort]);
+    return sortMonitorRooms(filteredRooms, order, sort);
+  }, [matchingRooms, filter, order, sort]);
 
   const commitRoomOrder = useCallback(
     async (roomIds: string[]) => {
@@ -336,8 +355,8 @@ export default function Monitor() {
   );
 
   const onCheckRoom = useCallback(
-    (room: Room) => {
-      void checkRoomNow(room.id).catch((e) =>
+    (id: string) => {
+      void checkRoomNow(id).catch((e) =>
         message.error(
           e instanceof ApiError
             ? describeError(e.code, e.message)
@@ -349,8 +368,8 @@ export default function Monitor() {
   );
 
   const onRecordRoom = useCallback(
-    (room: Room) => {
-      void startRoomRecording(room.id).catch((e) =>
+    (id: string) => {
+      void startRoomRecording(id).catch((e) =>
         message.error(
           e instanceof ApiError
             ? describeError(e.code, e.message)
@@ -362,8 +381,8 @@ export default function Monitor() {
   );
 
   const onFavoriteRoom = useCallback(
-    (room: Room, favorited: boolean) => {
-      void favoriteRoom(room.id, favorited).catch((e) =>
+    (id: string, favorited: boolean) => {
+      void favoriteRoom(id, favorited).catch((e) =>
         message.error(
           e instanceof ApiError
             ? describeError(e.code, e.message)
@@ -375,7 +394,7 @@ export default function Monitor() {
   );
 
   const onEnableFloating = useCallback(
-    (room: Room) => {
+    (id: string) => {
       if (!bridge.isDesktop) {
         message.info("全局录制按钮仅限桌面客户端");
         return;
@@ -385,7 +404,7 @@ export default function Monitor() {
         message.info("正在加载录制按钮设置，请稍后重试");
         return;
       }
-      if (floatingRoomId === room.id) {
+      if (floatingRoomId === id) {
         void bridge
           .hideFloatingRecorder(true)
           .then(() => setFloatingRoomId(null))
@@ -393,17 +412,14 @@ export default function Monitor() {
         return;
       }
       void bridge
-        .showFloatingRecorder(
-          room.id,
-          currentSettings.floatingRecorderSize ?? 36,
-        )
-        .then(() => setFloatingRoomId(room.id))
+        .showFloatingRecorder(id, currentSettings.floatingRecorderSize ?? 36)
+        .then(() => setFloatingRoomId(id))
         .catch(() => message.error("无法启用全局录制按钮"));
     },
     [floatingRoomId, message],
   );
 
-  const handleRefresh = async () => {
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       await checkEnabledRooms();
@@ -418,10 +434,10 @@ export default function Monitor() {
     } finally {
       setRefreshing(false);
     }
-  };
+  }, [fetchRooms, message, refreshInsights]);
 
   const onManageRoom = useCallback(
-    (room: Room) => navigate(`/rooms?focus=${encodeURIComponent(room.id)}`),
+    (id: string) => navigate(`/rooms?focus=${encodeURIComponent(id)}`),
     [navigate],
   );
 
@@ -447,7 +463,7 @@ export default function Monitor() {
         refreshing={refreshing}
         handleRefresh={handleRefresh}
       />
-      {!manualSort && failed.size > 0 ? (
+      {failed ? (
         <Alert
           type="warning"
           showIcon
@@ -485,78 +501,62 @@ export default function Monitor() {
           <Empty description="暂无内容" />
         )
       ) : view === "列表" ? (
-        <RoomSortableProvider
-          allRooms={rooms}
-          visibleRooms={monitorRooms}
-          mode="table"
-          disabled={reorderBusy || !manualSort}
-          onReorder={commitRoomOrder}
-        >
-          <Table
-            rowKey="id"
-            columns={buildMonitorListColumns({
-              onManageRoom,
-              favoriteRoom,
-              checkRoomNow,
-              startRoomRecording,
-              handleWatch,
-              onStopRoom,
-              actingRoomId,
-              actingAction,
-              recentStop,
-              message,
-            })}
-            components={{ body: { row: SortableRoomTableRow } }}
-            dataSource={monitorRooms}
-            loading={loading}
-            sticky={{ offsetScroll: 8 }}
-            scroll={{ x: 1100 }}
-            pagination={false}
-            size="middle"
-          />
-        </RoomSortableProvider>
+        <MonitorTable
+          rooms={rooms}
+          monitorRooms={monitorRooms}
+          manualSort={manualSort}
+          loading={loading}
+          reorderBusy={reorderBusy}
+          commitRoomOrder={commitRoomOrder}
+          onManageRoom={onManageRoom}
+          favoriteRoom={favoriteRoom}
+          checkRoomNow={checkRoomNow}
+          startRoomRecording={startRoomRecording}
+          handleWatch={handleWatch}
+          onStopRoom={onStopRoom}
+          actingRoomId={actingRoomId}
+          actingAction={actingAction}
+          recentStop={recentStop}
+          message={message}
+        />
       ) : (
         <RoomSortableProvider
           allRooms={rooms}
           visibleRooms={monitorRooms}
           mode="card"
-          disabled={reorderBusy || !manualSort}
+          disabled={reorderBusy}
+          sortable={manualSort}
           onReorder={commitRoomOrder}
         >
           <CardLayout>
             {monitorRooms.slice(0, shown).map((room) => (
-              <SortableRoomCardItem key={room.id} roomId={room.id}>
-                <RoomCard
-                  room={room}
-                  selectedTagIds={tagIds}
-                  onToggleTagFilter={toggleTagFilter}
-                  onManageRoom={onManageRoom}
-                  acting={actingRoomId === room.id}
-                  actingAction={
-                    actingRoomId === room.id
-                      ? (actingAction ?? undefined)
-                      : undefined
-                  }
-                  onWatch={handleWatch}
-                  onCheck={onCheckRoom}
-                  onStop={onStopRoom}
-                  recentlyStopped={recentStop[room.id] !== undefined}
-                  autoRecordEnabled={
-                    room.autoRecord ?? settings?.autoRecord ?? false
-                  }
-                  insight={insights[room.id]}
-                  insightsLoading={!insights[room.id] && !failed.has(room.id)}
-                  insightsFailed={failed.has(room.id)}
-                  defaultQuality={settings?.quality ?? null}
-                  bilibiliAuthorized={bilibiliAuthorized}
-                  floatingEnabled={floatingRoomId === room.id}
-                  floatingReady={settings !== null}
-                  onRecord={onRecordRoom}
-                  onFavorite={onFavoriteRoom}
-                  onEnableFloating={onEnableFloating}
-                  layout="card"
-                />
-              </SortableRoomCardItem>
+              <CardItem
+                key={room.id}
+                room={room}
+                selectedTagIds={tagIds}
+                onToggleTagFilter={toggleTagFilter}
+                onManageRoom={onManageRoom}
+                acting={actingRoomId === room.id}
+                actingAction={
+                  actingRoomId === room.id
+                    ? (actingAction ?? undefined)
+                    : undefined
+                }
+                onWatch={handleWatch}
+                onCheck={onCheckRoom}
+                onStop={onStopRoom}
+                recentlyStopped={recentStop[room.id] !== undefined}
+                autoRecordEnabled={room.autoRecord ?? autoRecord}
+                insightStore={insightStore}
+                defaultQuality={quality}
+                bilibiliAuthorized={bilibiliAuthorized}
+                floatingEnabled={floatingRoomId === room.id}
+                floatingReady={settingsReady}
+                onRecord={onRecordRoom}
+                onFavorite={onFavoriteRoom}
+                onEnableFloating={onEnableFloating}
+                layout="card"
+              />
             ))}
           </CardLayout>
         </RoomSortableProvider>

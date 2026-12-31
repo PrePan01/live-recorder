@@ -16,6 +16,19 @@ describe('弹幕显示偏好持久化', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it('热力图默认关闭，独立于滚动弹幕并记住上次选择', async () => {
+    const { useDanmakuPrefsStore } = await import('./danmakuPrefsStore');
+    expect(useDanmakuPrefsStore.getState().heatmapVisible).toBe(false);
+    useDanmakuPrefsStore.getState().setHeatmapVisible(true);
+    useDanmakuPrefsStore.getState().setVisible(false);
+    useDanmakuPrefsStore.getState().setPreviewVisible(false);
+    vi.resetModules();
+    const restored = (await import('./danmakuPrefsStore')).useDanmakuPrefsStore;
+    expect(restored.getState()).toMatchObject({ heatmapVisible: true, visible: false, previewVisible: false });
+    restored.getState().setHeatmapVisible(false);
+    expect(saved.get('lr-danmaku-player:heatmapVisible')).toBe('false');
+  });
+
   it('修改立即保存，重启后恢复开关、透明度和密度', async () => {
     const { useDanmakuPrefsStore } = await import('./danmakuPrefsStore');
     const prefs = useDanmakuPrefsStore.getState();
@@ -32,11 +45,12 @@ describe('弹幕显示偏好持久化', () => {
   });
 
   it('兼容旧偏好键，非法值恢复默认设置', async () => {
+    saved.set('lr-danmaku-player:heatmapVisible', '1');
     saved.set('lr-danmaku-player:visible', 'false');
     saved.set('lr-danmaku-player:opacity', '"bad"');
     saved.set('lr-danmaku-player:density', '100');
     const { useDanmakuPrefsStore } = await import('./danmakuPrefsStore');
-    expect(useDanmakuPrefsStore.getState()).toMatchObject({ visible: false, opacity: 0.9, density: 40 });
+    expect(useDanmakuPrefsStore.getState()).toMatchObject({ heatmapVisible: false, visible: false, opacity: 0.9, density: 40 });
   });
 
   it('预览显示开关与文件回放独立保存和恢复', async () => {

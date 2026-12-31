@@ -26,9 +26,9 @@ describe('Notifier', () => {
     await notifier.notify('live_started', 'room1', { title: '主播A' });
     expect(mailer.sent).toHaveLength(1);
 
-    await notifier.notify('live_started', 'room2', { title: '主播B', streamTitle: '今晚的直播', autoRecordingStarted: true });
+    await notifier.notify('live_started', 'room2', { title: '主播B', platform: 'douyin', streamTitle: '今晚的直播', autoRecordingStarted: true, roomUrl: 'https://live.douyin.com/123456' });
     expect(mailer.sent).toHaveLength(2);
-    expect(mailer.sent[1]!.subject).toBe('[直播录制助手] 开播提醒：主播B 已开播 — 今晚的直播，自动录制已开始');
+    expect(mailer.sent[1]!.subject).toBe('[直播录制助手] 开播提醒：【抖音】主播B 已开播 — 今晚的直播，自动录制已开始 https://live.douyin.com/123456');
 
     await notifier.notify('recording_failed', 'room1', { title: '主播A' });
     expect(mailer.sent).toHaveLength(3);
@@ -63,7 +63,7 @@ describe('Notifier', () => {
     expect(alerts.some((a) => a.source === 'smtp' && a.message.includes('SMTP 通知发送失败'))).toBe(true);
   });
 
-  it.each<NotifyEvent>(['recording_started', 'recording_ended', 'recording_failed', 'recording_remux_failed', 'disk_space_low', 'upload_failed'])('uses global channels for %s regardless of room reminder and legacy channel switches', async (event) => {
+  it.each<NotifyEvent>(['recording_started', 'recording_ended', 'recording_failed', 'recording_remux_failed', 'disk_space_low', 'upload_failed', 'pipeline_completed', 'pipeline_failed'])('uses global channels for %s regardless of room reminder and legacy channel switches', async (event) => {
     const { services } = newServices();
     const preferences = structuredClone(DEFAULT_NOTIFICATION_PREFERENCE);
     for (const key of Object.keys(preferences.desktop) as Array<keyof typeof preferences.desktop>) {
@@ -80,8 +80,12 @@ describe('Notifier', () => {
       mailer.sent.length = 0;
       notices.length = 0;
       services.rooms.update(room.id, { liveNotificationEnabled: channels.desktop, liveEmailNotificationEnabled: channels.email });
-      await services.notifier.notify(event, room.id);
-      await services.notifier.notify(event, room.id);
+      const context = { platform: room.platform, title: room.displayName };
+      await services.notifier.notify(event, room.id, context);
+      await services.notifier.notify(event, room.id, context);
+      expect(notices[0]).toContain('【B站】');
+      expect(mailer.sent[0]!.subject).toContain('【B站】');
+      expect(mailer.sent[0]!.text).toBe(mailer.sent[0]!.subject);
       expect(notices).toHaveLength(1);
       expect(mailer.sent).toHaveLength(1);
     }

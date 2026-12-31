@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { LOCAL_STORAGE_KEYS } from "../../../constant/storageKeys";
 import { PLATFORM_OPTIONS } from "../../../constant/platformDisplayConstants";
 import { Button, Input, Popover, Select, Tooltip, Typography } from "antd";
@@ -37,7 +38,7 @@ export interface MonitorToolbarProps {
   handleRefresh: () => Promise<void>;
 }
 
-export function MonitorToolbar({
+export const MonitorToolbar = memo(function MonitorToolbar({
   sort,
   setSort,
   filter,
@@ -199,4 +200,4 @@ export function MonitorToolbar({
       </div>
     </div>
   );
-}
+});

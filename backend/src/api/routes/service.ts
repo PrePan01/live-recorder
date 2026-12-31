@@ -37,6 +37,7 @@ export function registerServiceRoutes(app: FastifyInstance, services: Services, 
   // 高频轻量采样，不触发磁盘检测或数据库查询。
   app.get('/api/v1/service/download-speed', async (_req, reply) => reply.send({
     bytesPerSecond: services.manager.recordingDownloadBytesPerSecond(),
+    recordingSizes: services.manager.activeRecordingSizes(),
   }));
   // The native shell polls independently of WebView visibility. A new recording
   // or a failed upload remains observable even if it ended between two polls.
@@ -89,7 +90,7 @@ export function registerServiceRoutes(app: FastifyInstance, services: Services, 
     return reply.send({
       serviceStatus: {
         state: 'running',
-        version: '1.7.4',
+        version: '1.8.0',
         uptimeSeconds: Math.round((services.clock.now() - services.startedAt) / 1000),
         setupCompleted: Boolean(directory?.length),
         directoryAvailable,

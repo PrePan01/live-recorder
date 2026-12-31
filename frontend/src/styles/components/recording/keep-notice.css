@@ -1,0 +1,96 @@
+.lr-keep-notice-stack {
+  position: fixed;
+  right: min(24px, 4vw);
+  bottom: min(24px, 4vh);
+  z-index: 1200;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(432px, 92vw);
+  max-height: 92vh;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.lr-keep-notice {
+  overflow-wrap: anywhere;
+}
+
+.lr-keep-notice-title {
+  padding: 10px 16px;
+}
+
+.lr-keep-notice-body {
+  padding: 12px 16px 16px;
+}
+
+.lr-keep-notice-body > p:first-child {
+  margin: 0 0 6px;
+}
+
+.lr-keep-notice-body .ant-input:not(textarea),
+.lr-keep-notice-body .ant-btn {
+  height: 32px;
+  min-height: 32px;
+}
+
+.lr-keep-notice-body .ant-btn {
+  padding-inline: 12px;
+}
+
+.lr-keep-row {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.lr-keep-row-content {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lr-keep-row + .lr-keep-row .lr-keep-notice {
+  margin-top: 12px;
+}
+
+/* 先腾出空间再显示内容，退出时先隐藏内容再收起空位。 */
+.lr-keep-motion-appear,
+.lr-keep-motion-enter {
+  grid-template-rows: 0fr;
+}
+
+.lr-keep-motion-appear .lr-keep-row-content,
+.lr-keep-motion-enter .lr-keep-row-content {
+  opacity: 0;
+  transform: translateX(16px);
+}
+
+.lr-keep-motion-appear-active,
+.lr-keep-motion-enter-active {
+  animation: lr-keep-open 220ms ease-out both;
+}
+
+@keyframes lr-keep-open {
+  from {
+    grid-template-rows: 0fr;
+  }
+  45%, to {
+    grid-template-rows: 1fr;
+  }
+}
+
+.lr-keep-motion-appear-active .lr-keep-row-content,
+.lr-keep-motion-enter-active .lr-keep-row-content {
+  opacity: 1;
+  transform: none;
+  transition: opacity 120ms 100ms ease-out, transform 120ms 100ms ease-out;
+}
+
+.lr-keep-motion-leave-active .lr-keep-row-content {
+  opacity: 0;
+  transform: translateX(16px);
+  transition: opacity 100ms ease-in, transform 100ms ease-in;
+}
+
+.lr-keep-motion-leave-active {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 120ms 100ms ease-out;
+}

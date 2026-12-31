@@ -16,6 +16,7 @@ import { useDanmakuStore } from "./danmakuStore";
 import { useStreamHealthStore } from "./streamHealthStore";
 import { useClipQueueStore } from "./clipQueueStore";
 import { applyWallTask } from "./wallRecordingStore";
+import { refreshStorageFromEvent } from "./storageStore";
 
 export function applyServerEvent(e: ServerEvent) {
   switch (e.type) {
@@ -34,7 +35,7 @@ export function applyServerEvent(e: ServerEvent) {
       ) {
         break;
       }
-      useRoomStore.getState().upsertRoom(e.room);
+      useRoomStore.getState().upsertRoom(e.room, "sse");
       break;
     case "recording:updated":
       if (
@@ -101,6 +102,9 @@ export function applyServerEvent(e: ServerEvent) {
       break;
     case "clip-queue:updated":
       useClipQueueStore.getState().touch();
+      break;
+    case "storage:updated":
+      refreshStorageFromEvent();
       break;
   }
 }

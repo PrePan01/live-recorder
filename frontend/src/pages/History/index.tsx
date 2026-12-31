@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { retryableLazy } from "../../routes/retryableLazy";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { App, Switch, Typography } from "antd";
 import { useLocation } from "react-router-dom";
 import MemphisRadioGroup from "../../components/MemphisRadioGroup";
@@ -10,8 +11,8 @@ import { useRoomStore } from "../../stores/roomStore";
 import type { RecordingFilters } from "../../types/recording";
 import type { RecordingGrouping } from "./components/RoomRecordingHistory";
 
-const RoomRecordingHistory = lazy(getRouteLoader("/history"));
-const WallRecordingHistory = lazy(() => import("./components/WallRecordingHistory"));
+const RoomRecordingHistory = retryableLazy(getRouteLoader("/history"));
+const WallRecordingHistory = retryableLazy(() => import("./components/WallRecordingHistory"));
 
 export default function History() {
   const { message } = App.useApp();
@@ -24,6 +25,8 @@ export default function History() {
   const [filters, setFilters] = useState<RecordingFilters>({ roomId: roomIdFromLink });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(() => useRecordingStore.getState().pageSize);
+
+  const query = useMemo(() => ({ ...filters, page, pageSize }), [filters, page, pageSize]);
 
   // Deep links can replace the room filter without remounting the page.
   if (linkedRoomId !== roomIdFromLink) {
@@ -59,12 +62,12 @@ export default function History() {
     if (category !== "rooms" || grouping !== "none") return;
     const controller = new AbortController();
     void useRecordingStore.getState()
-      .fetchHistory({ ...filters, page, pageSize }, { signal: controller.signal, replaceQuery: true })
+      .fetchHistory(query, { signal: controller.signal, replaceQuery: true })
       .catch(() => {
         if (!controller.signal.aborted) message.error("历史列表加载失败，请稍后重试");
       });
     return () => controller.abort();
-  }, [category, grouping, filters, page, pageSize, message]);
+  }, [category, grouping, query, message]);
 
   return (
     <div className="lr-page lr-history-page">
@@ -120,6 +123,7 @@ export default function History() {
               grouping={grouping}
               hidden={category !== "rooms"}
               filters={filters}
+              requested={query}
               onFilterChange={changeFilters}
               onPageChange={changePage}
             />

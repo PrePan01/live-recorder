@@ -1,5 +1,7 @@
+import { CSSMotionList } from "@rc-component/motion";
 import { exportClipRange } from "../api/clipQueue";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { App } from "antd";
 import {
   useRecordingStore,
@@ -21,18 +23,13 @@ export default function RecordingCompleteNotice() {
   const { notification } = App.useApp();
   const seenRef = useRef<Set<string>>(new Set());
   const completed = useRecordingStore((s) => s.completionNotice);
-  const pendingConfirm = useRecordingStore((s) => s.pendingConfirm);
+  const pendingConfirmQueue = useRecordingStore((s) => s.pendingConfirmQueue);
   const pendingClip = useRecordingStore((s) => s.pendingClipExport);
   const clearPendingClip = useRecordingStore((s) => s.clearPendingClipExport);
   const beginClipExport = useRecordingStore((s) => s.beginClipExport);
   const clipDoneQueue = useRecordingStore((s) => s.clipDoneQueue);
   const clearClipDoneQueue = useRecordingStore((s) => s.clearClipDoneQueue);
   const roomName = useRoomName();
-
-  useEffect(() => {
-    if (pendingConfirm)
-      notification.destroy(`rec-complete-${pendingConfirm.id}`);
-  }, [pendingConfirm, notification]);
 
   useEffect(() => {
     if (completed?.filePath && !seenRef.current.has(completed.id)) {
@@ -113,19 +110,42 @@ export default function RecordingCompleteNotice() {
     clearClipDoneQueue();
   }, [clipDoneQueue, notification, clearClipDoneQueue]);
 
-  // #220/#221：录制完成进入「待确认保留」态 → 弹确认框（保留/不保留）。
-  const confirmName = pendingConfirm
-    ? (roomName[pendingConfirm.roomId] ?? pendingConfirm.roomId)
-    : "";
-
   return (
     <>
-      {pendingConfirm ? (
-        <RecordingKeepPrompt key={pendingConfirm.id} recording={pendingConfirm} name={confirmName} />
-      ) : null}
+      {createPortal(
+        <CSSMotionList
+          className="lr-keep-notice-stack"
+          keys={pendingConfirmQueue.map((recording) => ({ key: recording.id, recording }))}
+          motionName={window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? undefined
+            : "lr-keep-motion"}
+          motionDeadline={400}
+        >
+          {({ recording, visible, className }, ref) => (
+            <div
+              ref={ref}
+              className={`lr-keep-row ${className ?? ""}`}
+              inert={!visible}
+              aria-hidden={!visible}
+            >
+              <div className="lr-keep-row-content">
+                <RecordingKeepPrompt
+                  recording={recording}
+                  name={roomName[recording.roomId] ?? recording.roomId}
+                  autoKeep={visible === true}
+                />
+              </div>
+            </div>
+          )}
+        </CSSMotionList>,
+        document.body,
+      )}
       {pendingClip ? (
         <ClipExportConfirmModal
-          key={pendingClip.queueRequestId ?? `${pendingClip.recordingId}:${pendingClip.startSecond}:${pendingClip.endSecond}`}
+          key={
+            pendingClip.queueRequestId ??
+            `${pendingClip.recordingId}:${pendingClip.startSecond}:${pendingClip.endSecond}`
+          }
           prompt={pendingClip}
           name={roomName[pendingClip.roomId] ?? pendingClip.roomId}
           onStarted={beginClipExport}
@@ -137,22 +157,35 @@ export default function RecordingCompleteNotice() {
 }
 
 /** 每份录像独立维护输入和提交状态；响应晚于 SSE 时也只消费自己的队列项。 */
-function RecordingKeepPrompt({ recording, name }: { recording: Recording; name: string }) {
-  const { message } = App.useApp();
+function RecordingKeepPrompt({
+  recording,
+  name,
+  autoKeep,
+}: {
+  recording: Recording;
+  name: string;
+  autoKeep: boolean;
+}) {
+  const { message, notification } = App.useApp();
+  useEffect(() => {
+    notification.destroy(`rec-complete-${recording.id}`);
+  }, [notification, recording.id]);
   const [confirming, setConfirming] = useState(false);
   const submitting = useRef(false);
   const [fileName, setFileName] = useState(() =>
     (recording.filePath?.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, ""),
   );
   const doKeep = async (keep: boolean) => {
-    if (submitting.current) return;
+    // 退场时节点仍挂载，已被 SSE 移出队列的录像不能再次提交。
+    if (submitting.current || !useRecordingStore.getState().pendingConfirmQueue
+      .some((item) => item.id === recording.id)) return;
     submitting.current = true;
     setConfirming(true);
     try {
       await confirmRecordingKeep(recording.id, keep, fileName);
       useRecordingStore.getState().clearPendingConfirm(recording.id);
     } catch {
-      message.error("决策提交失败，请重试");
+      message.error("出现错误，请重试");
     } finally {
       submitting.current = false;
       setConfirming(false);
@@ -161,6 +194,8 @@ function RecordingKeepPrompt({ recording, name }: { recording: Recording; name: 
   return (
     <RecordingKeepConfirmModal
       open
+      presentation="notification"
+      autoKeep={autoKeep}
       name={name}
       endReasonText={describeEndReason(recording.endReason)}
       interruptedEnd={isInterruptedEnd(recording.endReason)}
@@ -170,7 +205,8 @@ function RecordingKeepPrompt({ recording, name }: { recording: Recording; name: 
       onKeep={() => void doKeep(true)}
       onDiscard={() => void doKeep(false)}
       onCancel={() => {
-        if (!submitting.current) useRecordingStore.getState().clearPendingConfirm(recording.id);
+        if (!submitting.current)
+          useRecordingStore.getState().clearPendingConfirm(recording.id);
       }}
     />
   );
@@ -199,12 +235,19 @@ function ClipExportConfirmModal({
     setConfirming(true);
     try {
       if (prompt.queueRequestId) {
-        await exportClipRange(prompt.recordingId, prompt.startSecond, prompt.endSecond,
-          fileName.trim() || prompt.defaultName, prompt.queueRequestId);
+        await exportClipRange(
+          prompt.recordingId,
+          prompt.startSecond,
+          prompt.endSecond,
+          fileName.trim() || prompt.defaultName,
+          prompt.queueRequestId,
+        );
         message.success("已提交选区导出");
       } else {
         const res = await exportRecordingClip(
-          prompt.recordingId, prompt.startSecond, prompt.endSecond,
+          prompt.recordingId,
+          prompt.startSecond,
+          prompt.endSecond,
           fileName.trim() || prompt.defaultName,
         );
         onStarted(prompt.recordingId, res.clip.id);

@@ -151,10 +151,10 @@ describe("弹幕采集管理器", () => {
 });
 
 describe("弹幕开关语义", () => {
-  it("房间覆盖优先于全局；缺省继承全局（默认关）", () => {
+  it("总开关默认关，开启后允许房间单独关闭", () => {
     expect(danmakuEnabledFor({}, {})).toBe(false);
     expect(danmakuEnabledFor({}, { danmaku: { enabled: true } })).toBe(true);
-    expect(danmakuEnabledFor({ danmakuEnabled: true }, {})).toBe(true);
+    expect(danmakuEnabledFor({ danmakuEnabled: true }, {})).toBe(false);
     expect(danmakuEnabledFor({ danmakuEnabled: false }, { danmaku: { enabled: true } })).toBe(false);
     expect(danmakuEnabledFor({ danmakuEnabled: null }, { danmaku: { enabled: true } })).toBe(true);
   });

@@ -1,4 +1,7 @@
 import type { Room, RoomUpdateInput } from "../../../types/room";
+import type { Settings } from "../../../types/settings";
+
+type PolicySettings = Partial<Pick<Settings, "autoUpload" | "danmaku">> | null;
 
 export type RoomPolicy = Pick<
   RoomUpdateInput,
@@ -25,18 +28,18 @@ export function roomPolicy(room?: Partial<Room>): RoomPolicy {
 /** 默认策略=全部跟随全局，取自 roomPolicy() 无参形态，恢复默认与显隐判定共用此基准。 */
 export const DEFAULT_ROOM_POLICY: RoomPolicy = roomPolicy();
 
-/** 隐藏的偏好不参与保存或重置。开启写回继承值，兼容会将 true 视为强制上传的旧版。 */
-export function roomPolicyPatch(policy: RoomPolicy, showUpload: boolean): RoomPolicy {
+/** 隐藏的偏好不参与保存或重置。开启上传写回继承值，兼容旧版。 */
+export function roomPolicyPatch(policy: RoomPolicy, settings: PolicySettings): RoomPolicy {
   const patch = { ...policy };
-  if (!showUpload) delete patch.uploadEnabled;
+  if (settings?.danmaku?.enabled !== true) delete patch.danmakuEnabled;
+  if (settings?.autoUpload !== true) delete patch.uploadEnabled;
   else if (patch.uploadEnabled === true) patch.uploadEnabled = null;
   return patch;
 }
 
 /** 任一可见策略项偏离默认即视为有覆盖；缺省字段按默认计。 */
-export function isDefaultPolicy(policy: RoomPolicy, showUpload = true): boolean {
-  const normalized = roomPolicy(policy);
-  if (!showUpload) normalized.uploadEnabled = null;
+export function isDefaultPolicy(policy: RoomPolicy, settings: PolicySettings): boolean {
+  const normalized = roomPolicy(roomPolicyPatch(policy, settings));
   return (Object.keys(DEFAULT_ROOM_POLICY) as (keyof RoomPolicy)[]).every(
     (key) => normalized[key] === DEFAULT_ROOM_POLICY[key],
   );

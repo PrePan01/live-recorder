@@ -8,12 +8,13 @@
   const MAX_RESPONSE_BYTES = 1024 * 1024;
 
   state.snapshot = () => {
-    const hasBackup = text => text.includes('backup_push_id') && /\\"backup\\"/.test(text);
+    const hasRecoverySource = text => (text.includes('backup_push_id') && /\\"backup\\"/.test(text)) ||
+      (text.includes('main_push_id') && /\\"hls\\"/.test(text) && /\\"flv\\"/.test(text));
     const captured = state.response;
     if (captured) {
       const playback = Array.from(document.scripts)
           .map(script => script.text)
-          .filter(text => text.includes('self.__pace_f.push') && hasBackup(text))
+          .filter(text => text.includes('self.__pace_f.push') && hasRecoverySource(text))
           .map(text => '<script>' + text + '</script>').join('');
       if (!playback) return captured;
       const combined = JSON.stringify({ ...JSON.parse(captured), roomPageHtml: playback });
@@ -29,7 +30,7 @@
     let size = encoder.encode(html).length;
     if (!html || size > MAX_RESPONSE_BYTES) return null;
     for (const text of flight) {
-      if (text.includes('roomStore') || !hasBackup(text)) continue;
+      if (text.includes('roomStore') || !hasRecoverySource(text)) continue;
       const entry = wrap(text);
       const bytes = encoder.encode(entry).length;
       if (size + bytes > MAX_RESPONSE_BYTES) continue;
@@ -52,11 +53,19 @@
     const entry = data.data?.data?.[0];
     if (data.status_code === 0 && entry?.status === 2 &&
         !Object.keys(entry.stream_url?.flv_pull_url ?? {}).length) return;
+    // An offline response can identify the anchor even with no room entry.
+    const user = data.data?.user;
+    const profile = user && (!entry || entry.status === 4) ? {
+      user: {
+        nickname: user.nickname, avatar_larger: user.avatar_larger, avatar_large: user.avatar_large,
+        avatar_medium: user.avatar_medium, avatar_thumb: user.avatar_thumb,
+      },
+    } : {};
     const text = JSON.stringify({
       status_code: data.status_code,
       data: data.status_code === 0
-        ? { data: entry ? [entry] : [] }
-        : { message: String(data.data?.message ?? data.data?.prompts ?? '').slice(0, 512) },
+        ? { data: entry ? [entry] : [], ...profile }
+        : { ...profile, message: String(data.data?.message ?? data.data?.prompts ?? '').slice(0, 512) },
     });
     if (new TextEncoder().encode(text).length <= MAX_RESPONSE_BYTES) state.response = text;
   }

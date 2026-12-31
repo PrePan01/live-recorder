@@ -6,6 +6,7 @@ export type QmsgSender = (
   signal: AbortSignal,
 ) => Promise<void>;
 export type QmsgResult = "submitted" | "skipped";
+const MAX_MESSAGE_LENGTH = 1800;
 
 export function qmsgText(text: string): string {
   return Array.from(
@@ -18,11 +19,12 @@ export function qmsgText(text: string): string {
       )
       .replace(/\d{2,}/g, "（数字已省略）"),
   )
-    .slice(0, 1800)
+    .slice(0, MAX_MESSAGE_LENGTH)
     .join("");
 }
 
 export const sendQmsg: QmsgSender = async (key, text, signal) => {
+  const message = qmsgText(text);
   try {
     const response = await fetch(
       `https://qmsg.zendee.cn/v3/send/${encodeURIComponent(key)}`,
@@ -31,7 +33,7 @@ export const sendQmsg: QmsgSender = async (key, text, signal) => {
         redirect: "error",
         signal,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ msg: qmsgText(text) }),
+        body: new URLSearchParams({ msg: message }),
       },
     );
     const body = (await response.json()) as { success?: boolean };

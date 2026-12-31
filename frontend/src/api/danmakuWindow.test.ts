@@ -17,3 +17,9 @@ it('stops pagination when playback changes or a server repeats a cursor', async 
   await expect(fetchDanmakuWindow('rec', 0, 1000, new AbortController().signal)).rejects.toThrow('cursor');
   expect(fetchDanmaku).toHaveBeenCalledTimes(2);
 });
+
+it('keeps temporary seek requests scoped to the current preview', async () => {
+  vi.mocked(fetchDanmaku).mockResolvedValue({ messages: [], gaps: [], next: null });
+  await fetchDanmakuWindow('rec', 0, 5000, new AbortController().signal, 'lease');
+  expect(fetchDanmaku).toHaveBeenCalledWith('rec', expect.objectContaining({ previewToken: 'lease' }));
+});

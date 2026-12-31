@@ -12,6 +12,7 @@ import { describeError } from "../../utils/error/errorMap";
 import { observePreviewProgress } from "../../utils/player/observePreviewProgress";
 import { isPlausibleSeekOffset } from "../../utils/timeline/recordingTimeline";
 import { retrySeekRequest } from "../../utils/player/retrySeekRequest";
+import { recordPreviewDiagnostic, type PreviewTimelineGesture } from "../../utils/error/previewDiagnostics";
 
 export function usePreviewSeek(
   roomId: string,
@@ -20,6 +21,11 @@ export function usePreviewSeek(
   previewVideo: HTMLVideoElement | null,
 ) {
   const { message } = App.useApp();
+  const [diagnosticSession] = useState(Date.now);
+  const handleTimelineGesture = useCallback(
+    (gesture: PreviewTimelineGesture) => recordPreviewDiagnostic(diagnosticSession, gesture),
+    [diagnosticSession],
+  );
   const [seekPlayback, setSeekPlayback] = useState<NonNullable<
     VideoPlayerProps["seek"]
   > | null>(null);
@@ -131,6 +137,7 @@ export function usePreviewSeek(
       seekRequestRef.current = controller;
       if (target === "live") {
         seekGenRef.current += 1;
+        recordPreviewDiagnostic(diagnosticSession, { stage: "seek-request", generation: seekGenRef.current, target });
         if (requestedPlaybackRef.current) {
           setDisplayPreview((current) => ({
             ...current,
@@ -152,6 +159,7 @@ export function usePreviewSeek(
       }
       if (!activeRecordingId) return;
       const generation = ++seekGenRef.current;
+      recordPreviewDiagnostic(diagnosticSession, { stage: "seek-request", generation, target });
       setDisplayPreview((current) => ({
         ...current,
         second:
@@ -216,7 +224,7 @@ export function usePreviewSeek(
           );
         });
     },
-    [activeRecordingId, message, trackElapsedSeconds],
+    [activeRecordingId, diagnosticSession, message, trackElapsedSeconds],
   );
   const handleSeekTail = useCallback(() => {
     seekRequestRef.current?.abort();
@@ -296,6 +304,7 @@ export function usePreviewSeek(
       const playback = requestedPlaybackRef.current;
       if (playback?.generation === generation) {
         const actualSecond = playback.startSecond + elapsed;
+        recordPreviewDiagnostic(diagnosticSession, { stage: "seek-first-frame", generation, second: actualSecond });
         setDisplayPreview({ mode: "history", second: actualSecond });
         setSeekActualStart({ generation, second: actualSecond });
       }
@@ -310,7 +319,7 @@ export function usePreviewSeek(
       }
       seekMarkRef.current = null;
     },
-    [],
+    [diagnosticSession],
   );
 
   return {
@@ -323,6 +332,7 @@ export function usePreviewSeek(
     requestedPlaybackRef,
     lastSeekCommitRef,
     handleSeekIntent,
+    handleTimelineGesture,
     handleSeekCommit,
     handleSeekTail,
     handleSeekError,

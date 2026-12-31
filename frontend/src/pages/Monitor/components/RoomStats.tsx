@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import dayjs from "dayjs";
 import StatCard from "./StatCard";
 import {
-  useDisplayClock,
+  useDisplayText,
   useElementVisible,
 } from "../../../hooks/useDisplayClock";
 
-function agoValue(iso: string | null, now: number): string {
-  if (!iso) return "尚未检测";
-  const diff = Math.max(dayjs(now).diff(dayjs(iso), "second"), 0);
+function agoValue(checkedAt: number | null, now: number): string {
+  if (checkedAt === null) return "尚未检测";
+  const diff = Math.max(Math.trunc((now - checkedAt) / 1000), 0);
   if (diff < 10) return "刚刚";
   if (diff < 60) return `${diff} 秒前`;
   if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
@@ -16,16 +16,16 @@ function agoValue(iso: string | null, now: number): string {
   return `${Math.floor(diff / 86400)} 天前`;
 }
 
-function durationValue(startedAt: string | null, now: number): string {
-  if (!startedAt) return "—";
-  const sec = Math.max(dayjs(now).diff(dayjs(startedAt), "second"), 0);
+function durationValue(startedAt: number | null, now: number): string {
+  if (startedAt === null) return "—";
+  const sec = Math.max(Math.trunc((now - startedAt) / 1000), 0);
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
   return h > 0 ? `${h}h${m}m` : m > 0 ? `${m}m${s}s` : `${s}s`;
 }
 
-function RollingDigit({ value }: { value: string }) {
+const RollingDigit = memo(function RollingDigit({ value }: { value: string }) {
   const [rolling, setRolling] = useState<{
     current: string;
     previous: string | null;
@@ -34,17 +34,16 @@ function RollingDigit({ value }: { value: string }) {
     previous: null,
   });
 
+  if (rolling.current !== value) {
+    setRolling({ current: value, previous: rolling.current });
+  }
   useEffect(() => {
-    setRolling((state) =>
-      state.current === value
-        ? state
-        : { current: value, previous: state.current },
-    );
+    if (rolling.previous === null) return;
     const timer = window.setTimeout(() => {
-      setRolling((state) => ({ current: state.current, previous: null }));
+      setRolling({ current: rolling.current, previous: null });
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [value]);
+  }, [rolling]);
 
   return (
     <span className="lr-stat__rolling-digit">
@@ -58,7 +57,7 @@ function RollingDigit({ value }: { value: string }) {
       </span>
     </span>
   );
-}
+});
 
 function RollingNumber({ value }: { value: string }) {
   return (
@@ -70,7 +69,11 @@ function RollingNumber({ value }: { value: string }) {
   );
 }
 
-function RollingDuration({ value }: { value: string }) {
+const RollingDuration = memo(function RollingDuration({
+  value,
+}: {
+  value: string;
+}) {
   const parts = value.match(/\d+|[^\d]+/g) ?? [value];
   return (
     <div className="lr-stat__value lr-stat__value--recording lr-stat__value--rolling">
@@ -83,9 +86,9 @@ function RollingDuration({ value }: { value: string }) {
       )}
     </div>
   );
-}
+});
 
-export default function RoomStats({
+const RoomStats = memo(function RoomStats({
   lastCheckedAt,
   startedAt,
   state,
@@ -102,7 +105,14 @@ export default function RoomStats({
     | "disabled";
 }) {
   const [ref, visible] = useElementVisible<HTMLDivElement>();
-  const now = useDisplayClock(visible);
+  const checked = useMemo(
+    () => (lastCheckedAt ? dayjs(lastCheckedAt).valueOf() : null),
+    [lastCheckedAt],
+  );
+  const started = useMemo(
+    () => (startedAt ? dayjs(startedAt).valueOf() : null),
+    [startedAt],
+  );
 
   const recording = state === "recording" || state === "reconnecting";
   const tone =
@@ -113,14 +123,16 @@ export default function RoomStats({
         : state === "checking"
           ? "checking"
           : "default";
-  const duration = durationValue(startedAt, now);
+  const ago = useDisplayText(visible && checked !== null, (now) =>
+    agoValue(checked, now),
+  );
+  const duration = useDisplayText(
+    visible && recording && started !== null,
+    (now) => durationValue(started, now),
+  );
   return (
     <div ref={ref} className="lr-room-stats">
-      <StatCard
-        label="最近检测"
-        value={agoValue(lastCheckedAt, now)}
-        tone={tone}
-      />
+      <StatCard label="最近检测" value={ago} tone={tone} />
       {recording ? (
         <div className="lr-stat lr-stat--duration lr-stat--duration-visible">
           <div className="lr-stat__label lr-stat__recording-label">
@@ -132,4 +144,6 @@ export default function RoomStats({
       ) : null}
     </div>
   );
-}
+});
+
+export default RoomStats;

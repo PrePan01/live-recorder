@@ -8,29 +8,30 @@ import ResizableTitle from '../components/ResizableTitle';
  * 把 resizedColumns 传给 Table columns，components 传给 Table components。
  * 注意：所有列均渲染可拖拽手柄。
  */
-export function useResizableColumns<T>(columns: ColumnsType<T>) {
+export function useResizableColumns<T>(columns: ColumnsType<T>, layoutKey = "") {
   const [widths, setWidths] = useState<Record<string, number>>({});
 
   const resizedColumns = useMemo(
     () =>
       columns.map((col) => {
         const colType = col as { key?: React.Key; dataIndex?: unknown; width?: number; title?: React.ReactNode; fixed?: unknown };
-        const key = String(colType.key ?? (typeof colType.dataIndex === 'string' ? colType.dataIndex : '') ?? '');
+        const key = layoutKey + ":" + String(colType.key ?? (typeof colType.dataIndex === 'string' ? colType.dataIndex : '') ?? '');
         // 所有列均支持拖拽：无显式 width 的列给默认 140。fixed 列保持固定（不拖拽，避免与滚动冲突）。
         if (colType.fixed !== undefined) return col;
         const base = Number(colType.width) || 140;
-        const current = widths[key] ?? base;
+        const minWidth = ("minWidth" in col ? col.minWidth : undefined) ?? Math.min(base, 60);
+        const current = Math.max(minWidth, widths[key] ?? base);
         return {
           ...col,
-          width: current,
+          width: widths[key] === undefined && typeof col.width === 'string' ? col.width : current,
           onHeaderCell: () => ({
             width: current,
-            minWidth: Math.min(base, 60),
+            minWidth,
             onResize: (w: number) => setWidths((prev) => ({ ...prev, [key]: w })),
           }),
         };
       }),
-    [columns, widths],
+    [columns, widths, layoutKey],
   );
 
   const components = useMemo(

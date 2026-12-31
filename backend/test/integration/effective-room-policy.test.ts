@@ -55,6 +55,22 @@ describe('effective room policy synchronization', () => {
     } });
   });
 
+  it('suspends and restores room danmaku preferences without rewriting them', async () => {
+    const { services, create, save, updated, events } = setup();
+    const rooms = [true, false, null].map((danmakuEnabled, i) => create(100 + i, { danmakuEnabled }));
+    for (const enabled of [true, false, true]) {
+      events.length = 0;
+      expect((await save({ danmaku: { enabled } })).statusCode).toBe(200);
+      const current = rooms.map(room => services.manager.enrichRoom(services.rooms.get(room.id)!));
+      expect(current.map(room => room.danmakuEnabled)).toEqual([true, false, null]);
+      expect(current.map(room => room.effective!.danmakuEnabled.value)).toEqual([enabled, false, enabled]);
+      expect(updated()).toHaveLength(2);
+      expect(updated().find(room => room.id === rooms[0]!.id)).toMatchObject({
+        danmakuEnabled: true, effective: { danmakuEnabled: { value: enabled, source: enabled ? 'room' : 'global' } },
+      });
+    }
+  });
+
   it('does not scan or push rooms for unrelated or unchanged settings and rejects invalid saves', async () => {
     const { services, create, save, updated } = setup();
     create(100);

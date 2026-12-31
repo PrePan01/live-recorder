@@ -335,6 +335,11 @@ export class XiaohongshuAdapter implements PlatformAdapter {
     const sorted = [...streams].sort((a, b) => rank[b.actualQuality] - rank[a.actualQuality]);
     const picked = sorted.find(stream => rank[stream.actualQuality] <= rank[quality]) ?? sorted.at(-1);
     if (!picked) throw new AppError('PLATFORM_CHANGED', '小红书尚未提供可录制的 H.264 直播流', { retryable: true });
+    if (picked.format === 'flv' && picked.streamSessionId) {
+      const playlists = streams.filter(stream => stream.format === 'hls' && stream.actualQuality === picked.actualQuality)
+        .map(stream => stream.url);
+      if (playlists.length) return { ...picked, recoveryPlaylistMode: "sequential", recoveryPlaylists: [...new Set(playlists)].slice(0, 2) };
+    }
     return picked;
   }
   async checkLiveStatus(raw: string, cookie?: string): Promise<LiveStatusResult> {

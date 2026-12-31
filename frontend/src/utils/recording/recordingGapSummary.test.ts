@@ -17,9 +17,9 @@ describe("recordingGapSummary", () => {
       .toEqual({ missingSeconds: 153, unlistedSeconds: 59 });
   });
 
-  it("accounts for the recorded silent tail without an extra discrepancy", () => {
-    expect(recordingGapSummary(153_000, [gap(94_000), { ...gap(59_000), kind: "recording_tail" }]))
-      .toEqual({ missingSeconds: 153, unlistedSeconds: 0 });
+  it("shows no unlisted time when the API excludes the silent tail from both totals and details", () => {
+    expect(recordingGapSummary(94_000, [gap(31_000), gap(32_000), gap(31_000)]))
+      .toEqual({ missingSeconds: 94, unlistedSeconds: 0 });
   });
 
   it("retains totals for old recordings with no gap events", () => {

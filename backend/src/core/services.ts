@@ -1,3 +1,4 @@
+import { RecordingFiles } from "../storage/recording-files.js";
 import { DouyuAdapter } from "../platform/douyu/adapter.js";
 import { HuyaAdapter } from "../platform/huya/adapter.js";
 import { CHINESE_LIVE_COOKIE_KEYS, isChineseLivePlatform } from "../security/keys.js";
@@ -21,6 +22,7 @@ import { ClipQueueManager } from "./clip-queue.js";
 import { ClipQueueRepo } from "../db/repositories/clip-queue.repo.js";
 import type { RecordingEngine } from "../recorder/engine.js";
 import type { DiskGuard } from "../storage/disk-guard.js";
+import { StorageCleanup } from "../storage/cleanup/storage-cleanup.js";
 import type { Mailer } from "../mail/mailer.js";
 import type { SecretStore } from "../security/secret-store.js";
 import type { Clock } from "./clock.js";
@@ -84,6 +86,7 @@ export interface Services {
   db: DB;
   rooms: RoomRepository;
   recordings: RecordingRepository;
+  recordingFiles: RecordingFiles;
   recordingMarkers: RecordingMarkerRepository;
   liveEvents: LiveEventRepository;
   predictionCalibration: PredictionCalibrationRepository;
@@ -111,6 +114,7 @@ export interface Services {
   exporter: ExportManager;
   /** 跳播服务（正在录的这条：索引状态/预热/起流）。 */
   seek: SeekService;
+  storageCleanup: StorageCleanup;
   adapterFor(platform: Platform): PlatformAdapter;
   engineFor(platform?: Platform): RecordingEngine;
   recordingBufferDirectory: string;
@@ -236,6 +240,7 @@ export function buildServices(opts: BuildOptions = {}): Services {
 
   const tags = new TagRepository(db);
 
+  const recordingFiles = new RecordingFiles(db);
   const services: Services = {
     mode,
     qmsg: undefined as unknown as QmsgQueue,
@@ -248,7 +253,8 @@ export function buildServices(opts: BuildOptions = {}): Services {
     db,
     tags,
     rooms: new RoomRepository(db, tags, () => clock.now()),
-    recordings: new RecordingRepository(db),
+    recordingFiles,
+    recordings: new RecordingRepository(db, row => { void recordingFiles.capture(row); }),
     recordingMarkers: new RecordingMarkerRepository(db),
     liveEvents: new LiveEventRepository(db),
     predictionCalibration: new PredictionCalibrationRepository(db),
@@ -313,6 +319,7 @@ export function buildServices(opts: BuildOptions = {}): Services {
     uploader: undefined as unknown as UploadManager,
     exporter: undefined as unknown as ExportManager,
     seek: undefined as unknown as SeekService,
+    storageCleanup: undefined as unknown as StorageCleanup,
   };
   services.mailer = useKeychain
     ? new SmtpMailer(() => services.secretStore.get(MAIL_PASSWORD_KEY))
@@ -343,8 +350,10 @@ export function buildServices(opts: BuildOptions = {}): Services {
   services.uploader = new UploadManager(services);
   services.exporter = new ExportManager(services);
   services.seek = new SeekService(services);
+  services.storageCleanup = new StorageCleanup(services);
   services.verificationQueue = new VerificationQueue(services);
   services.clipQueueManager.reconcileOnBoot();
+  recordingFiles.isActive = (id,file) => services.manager.ownsActiveFile(id,file);
   return services;
 }
 

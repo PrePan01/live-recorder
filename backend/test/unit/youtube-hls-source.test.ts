@@ -42,14 +42,18 @@ describe('YouTube parallel HLS source', () => {
     }
   });
 
-  it('retries an on-demand segment on a temporary upstream outage', async () => {
+  it.each(['503', 'empty', 'no-body', 'read-error'])('retries an on-demand segment before publishing bytes: %s', async mode => {
     let attempts = 0;
     const fetcher: typeof fetch = async input => {
       const url = String(input);
       if (url.endsWith('.m3u8')) return new Response(playlist());
       if (!url.endsWith('/video/c.ts')) return new Response('other media');
       attempts++;
-      return attempts === 1 ? new Response(null, { status: 503 }) : new Response('recovered segment');
+      if (attempts > 1) return new Response('recovered segment');
+      if (mode === 'empty') return new Response('');
+      if (mode === 'no-body') return new Response(null);
+      if (mode === 'read-error') return new Response(new ReadableStream({ start(c) { c.error(new Error('reset')); } }));
+      return new Response(null, { status: 503 });
     };
     const source = await YoutubeHlsSource.open(tracks, new AbortController().signal, () => {}, fetcher);
     try {

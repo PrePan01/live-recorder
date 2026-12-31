@@ -729,7 +729,7 @@
 
 /* Broadcast desk: channel identification, parameter readouts, then function keys. */
 .lr-broadcast-channel {
-  grid-template-columns: clamp(250px, 24%, 280px) minmax(0, 1fr) 44px;
+  grid-template-columns: clamp(274px, 26%, 304px) minmax(0, 1fr) 44px;
   border-width: 2px;
 }
 .lr-broadcast-channel .lr-room-policy-identity {
@@ -851,6 +851,12 @@
   grid-area: 1 / 2;
   align-self: center;
   justify-self: end;
+}
+@media (hover: hover) {
+  .lr-broadcast-channel:not(:hover) .lr-room-policy-reset:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 @container (max-width: 680px) {
   .lr-broadcast-channel .lr-room-policy-settings > .lr-room-policy-reset {
@@ -1090,7 +1096,7 @@
 }
 @media (max-width: 1199px) {
   .lr-broadcast-channel {
-    grid-template-columns: 250px minmax(0, 1fr) 44px;
+    grid-template-columns: 266px minmax(0, 1fr) 44px;
   }
 }
 @media (max-width: 719px) {

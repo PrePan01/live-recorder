@@ -10,16 +10,40 @@ it("preserves Douyin roomStore when optional webpage backup data exceeds the nat
   const flight = (data: unknown) => `self.__pace_f.push([1,${JSON.stringify(JSON.stringify(data))}])`;
   const main = flight({ roomStore: { padding: "主".repeat(330_000) } });
   const large = flight({ backup_push_id: 1, backup: { padding: "备".repeat(25_000) } });
+  const paired = flight({ common: { main_push_id: 1 }, data: { origin: { main: { flv: "a", hls: "b" } } } });
   const small = flight({ backup_push_id: 2, backup: { flv: "https://backup.douyincdn.com/live.flv" } });
   const window = {} as { __lrDouyinPage: { snapshot(): string } };
   runInNewContext(source, {
     window,
     location: { origin: "https://live.douyin.com", pathname: "/123456" },
-    document: { readyState: "complete", scripts: [large, main, small].map(text => ({ text })), addEventListener() {} },
+    document: { readyState: "complete", scripts: [large, main, small, paired].map(text => ({ text })), addEventListener() {} },
     XMLHttpRequest: class { send() {} },
     TextEncoder,
   });
-  expect(window.__lrDouyinPage.snapshot()).toBe(`<script>${main}</script><script>${small}</script>`);
+  expect(window.__lrDouyinPage.snapshot()).toBe(`<script>${main}</script><script>${small}</script><script>${paired}</script>`);
+});
+
+it("passes the offline anchor through the desktop snapshot without unrelated user fields", () => {
+  const source = readFileSync(new URL(
+    "../../../frontend/src-tauri/src/platform/douyin/douyin_room.js", import.meta.url,
+  ), "utf8");
+  const window = {} as { __lrDouyinPage: { snapshot(): string } };
+  const user = { nickname: "主播", avatar_large: { url_list: ["https://p9.douyinpic.com/avatar.jpeg"] } };
+  class Request {
+    status = 200;
+    responseURL = "https://live.douyin.com/webcast/room/web/enter/?web_rid=123456";
+    responseType = "json";
+    response = { status_code: 0, data: { data: [], user: { ...user, extra: "unused" } } };
+    addEventListener(_type: string, listener: () => void) { listener(); }
+    send() {}
+  }
+  runInNewContext(source, {
+    window, URL, TextEncoder, XMLHttpRequest: Request,
+    location: { origin: "https://live.douyin.com", pathname: "/123456" },
+    document: { scripts: [], addEventListener() {} },
+  });
+  new Request().send();
+  expect(JSON.parse(window.__lrDouyinPage.snapshot())).toEqual({ status_code: 0, data: { data: [], user } });
 });
 
 function mockFetcher(resolver: (url: string) => unknown): typeof fetch {
@@ -61,6 +85,20 @@ function livePayload(overrides: Record<string, unknown> = {}): unknown {
 }
 
 describe("DouyinAdapter", () => {
+  it.each([
+    ["https://pull-hls.douyincdn.com/live/stream_hd.m3u8?sig=1", true],
+    ["https://pull-hls-f1.douyinliving.com/live/stream_hd/playlist.m3u8?sig=2", true],
+    ["https://pull-hls.douyincdn.com/live/stream_ld.m3u8", false],
+    ["https://pull-hls.douyincdn.com.invalid/live/stream_hd.m3u8", false],
+    ["https://user@pull-hls.douyincdn.com/live/stream_hd.m3u8", false],
+  ] as const)("pairs an explicit HLS map only with the selected stream: %s", async (url, valid) => {
+    const adapter = new DouyinAdapter(mockFetcher(() => livePayload({ stream_url: {
+      flv_pull_url: { FULL_HD1: "https://pull-flv.douyincdn.com/live/stream_hd.flv" },
+      hls_pull_url_map: { FULL_HD1: url },
+    } })));
+    const stream = await adapter.getStreamUrl("https://live.douyin.com/123456", "original", "sessionid=test");
+    expect(stream.recoveryPlaylists).toEqual(valid ? [url] : undefined);
+  });
   it.each(["compatible", "different codec", "different main", "no backup"] as const)(
     "collects only an explicit same-quality FLV backup from separate webpage data: %s",
     async scenario => {
@@ -74,6 +112,7 @@ describe("DouyinAdapter", () => {
         data: { origin: {
           main: {
             flv: scenario === "different main" ? primary.replace("/live.flv", "/other.flv") : primary.replace("legacy=1", "sdk=1"),
+            hls: "https://pull-hls-f11.douyinliving.com/stage/live.m3u8?sig=one",
             sdk_params: JSON.stringify(params),
           },
           ...(scenario === "no backup" ? {} : { backup: {
@@ -97,6 +136,8 @@ describe("DouyinAdapter", () => {
       expect(live.stream.url).toBe(primary);
       const expected = scenario === "compatible" ? [backup] : undefined;
       expect(live.stream.alternateUrls).toEqual(expected);
+      expect(live.stream.recoveryPlaylists).toEqual(scenario === "different main" ? undefined :
+        ["https://pull-hls-f11.douyinliving.com/stage/live.m3u8?sig=one"]);
       const detection = await adapter.checkLiveStatus(room, cookie);
       expect(adapter.getStreamUrlFromStatus(room, "original", cookie, detection)?.alternateUrls).toEqual(expected);
     },
@@ -240,6 +281,57 @@ describe("DouyinAdapter", () => {
     expect(result.streamTitle).toBe("抖音直播间");
     expect(result.titleSource).toBe("adapter");
     expect(pageCookie).toBe("sessionid=x");
+  });
+
+  it.each([
+    { status_code: 0, data: { data: [] } },
+    { status_code: 30003, data: { message: "room has finished" } },
+    livePayload({ status: 4 }),
+  ])("recovers an offline avatar once from the room page (%#)", async payload => {
+    const room = "https://live.douyin.com/123456";
+    const avatar = "https://p9.douyinpic.com/avatar.jpeg";
+    const fetcher = vi.fn(async (url: unknown) => String(url) === room
+      ? new Response(`<div data-anchor-info="{&quot;avatar&quot;:&quot;${avatar}&quot;}"></div>`)
+      : Response.json(payload));
+    const adapter = new DouyinAdapter(fetcher);
+    for (let i = 0; i < 2; i++)
+      expect(await adapter.checkLiveStatus(room, "sessionid=x")).toMatchObject({ status: "offline", avatarUrl: avatar });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps offline anchor data outside the room list without fetching HTML", async () => {
+    const avatar = "https://p9.douyinpic.com/avatar.jpeg";
+    const fetcher = vi.fn(mockFetcher(() => ({ status_code: 0, data: {
+      data: [], user: { nickname: "主播", avatar_thumb: { url_list: [avatar] } },
+    } })));
+    const adapter = new DouyinAdapter(fetcher);
+    expect(await adapter.checkLiveStatus("https://live.douyin.com/123456", "sessionid=x"))
+      .toMatchObject({ status: "offline", displayName: "主播", avatarUrl: avatar });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("selects the matching offline roomStore anchor even without a room entry", async () => {
+    const room = "https://live.douyin.com/123456";
+    const state = ["123456", "999999"].map(web_rid => ({ state: { roomStore: { roomInfo: {
+      web_rid, anchor: { nickname: "主播", avatar_medium: { url_list: [`https://p9.douyinpic.com/${web_rid}.jpeg`] } },
+    } } } }));
+    const html = `<script>self.__pace_f.push([1,${JSON.stringify("0:" + JSON.stringify(state))}])</script>`;
+    const adapter = new DouyinAdapter(async url => String(url) === room
+      ? new Response(html) : Response.json({ status_code: 0, data: {} }));
+    expect(await adapter.checkLiveStatus(room, "sessionid=x")).toMatchObject({
+      status: "offline", displayName: "主播", avatarUrl: "https://p9.douyinpic.com/123456.jpeg",
+    });
+  });
+
+  it("limits failed offline lookups and ignores unrelated avatars", async () => {
+    const room = "https://live.douyin.com/123456";
+    const fetcher = vi.fn(async (url: unknown) => String(url) === room
+      ? new Response('<script>{"avatar_large":{"url_list":["https://example.com/other"]}}</script>')
+      : Response.json({ status_code: 0, data: {} }));
+    const adapter = new DouyinAdapter(fetcher);
+    for (let i = 0; i < 2; i++)
+      expect(await adapter.checkLiveStatus(room, "sessionid=x")).toEqual({ status: "offline" });
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it("reports offline for an explicit offline status", async () => {
@@ -531,7 +623,7 @@ describe("DouyinAdapter", () => {
           .resolves.toMatchObject({ status: "live", stream: { url: flv, format: "flv", streamSessionId: id } });
         expect(fetcher).toHaveBeenCalledTimes(6);
       } else if (scenario === "offline") {
-        expect(result).toEqual({ status: "offline" });
+        expect(result).toMatchObject({ status: "offline", displayName: "主播", avatarUrl: "https://image.example.com/avatar" });
         expect(fetcher).toHaveBeenCalledTimes(3);
       } else {
         expect(result).toMatchObject({
@@ -646,7 +738,9 @@ describe("DouyinAdapter", () => {
           expect(fetcher).toHaveBeenCalledTimes(1);
         } else {
           expect(result).not.toHaveProperty("reusedDetection");
-          expect(fetcher).toHaveBeenCalledTimes(scenario === "later offline check" ? 3 : 2);
+          const pageCalls = fetcher.mock.calls.filter(([url]) => String(url) === room);
+          expect(pageCalls).toHaveLength(scenario === "later offline check" ? 1 : 0);
+          expect(fetcher.mock.calls.length - pageCalls.length).toBe(scenario === "later offline check" ? 3 : 2);
         }
       } finally {
         vi.useRealTimers();
@@ -948,7 +1042,8 @@ describe("DouyinAdapter", () => {
       payload = { status_code: 4003034, data: { message: "不在主播设置的可见范围内" } };
       await adapter.checkLiveStatus("https://live.douyin.com/123456", "sessionid=x");
       expect(warn).toHaveBeenCalledTimes(2);
-      expect(fetcher).toHaveBeenCalledTimes(24);
+      expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/webcast/room/web/enter"))).toHaveLength(24);
+      expect(fetcher.mock.calls.filter(([url]) => String(url) === "https://live.douyin.com/123456")).toHaveLength(1);
     } finally { warn.mockRestore(); log.mockRestore(); }
   });
 

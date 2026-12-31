@@ -4,6 +4,7 @@ import {
   createDiagnosticBundle,
   frontendDiagnosticSummary,
   performanceDiagnosticSummary,
+  previewDiagnosticSummary,
   redactDiagnosticText,
   roomDiagnosticSnapshots,
 } from "../../src/api/diagnostic-bundle.js";
@@ -55,6 +56,7 @@ describe("diagnostic bundle privacy boundary", () => {
   it("retains app stack locations without origins, queries or external URLs", () => {
     const exported = JSON.stringify(frontendDiagnosticSummary([{
       source: 'window.unhandledrejection',
+      componentStack: 'at PreviewModal (http://localhost:5173/src/components/PreviewModal.tsx:24:15)',
       stack: [
         'refresh@http://localhost:5173/src/stores/tasksStore.ts?t=123:102:7',
         'forceStoreRerender@http://127.0.0.1:5173/node_modules/.vite/deps/react-dom_client.js?v=abc:42:5',
@@ -69,9 +71,25 @@ describe("diagnostic bundle privacy boundary", () => {
     expect(exported).toContain('app:/node_modules/.vite/deps/react-dom_client.js:42:5');
     expect(exported).toContain('app:/assets/index-Ab_12.js:9:10');
     expect(exported).toContain('app:/assets/main-Test.js:11:12');
+    expect(exported).toContain('app:/src/components/PreviewModal.tsx:24:15');
     for (const value of ['localhost', '127.0.0.1', '?t=', '?v=', 'example.test', 'alice', 'token=abc', 'privateValue']) {
       expect(exported).not.toContain(value);
     }
+  });
+
+  it("keeps the newest preview events and exports only their diagnostic fields", () => {
+    const older = Array.from({ length: 100 }, (_, at) => ({ at, session: 15, stage: "drag-start", handle: "playhead" }));
+    const output = previewDiagnosticSummary([...older,
+      { at: 100, session: 15, appVersion: "1.7.4", stage: "pointer-up", second: 38.25, target: 38.25, roomId: "private" },
+      { at: 101, session: 15, appVersion: "1.7.4", stage: "seek-first-frame", generation: 3, second: 38.3 },
+      { at: 102, session: 15, stage: "private" },
+    ]);
+    expect(output).toHaveLength(99);
+    expect(output[0]).toMatchObject({ at: 3 });
+    expect(output.slice(-2)).toEqual([
+      { at: 100, session: 15, appVersion: "1.7.4", stage: "pointer-up", second: 38.25, target: 38.25 },
+      { at: 101, session: 15, appVersion: "1.7.4", stage: "seek-first-frame", generation: 3, second: 38.3 },
+    ]);
   });
 
   it("keeps only public room identifiers and support-safe fields", () => {
@@ -130,6 +148,7 @@ describe("diagnostic bundle privacy boundary", () => {
     const archive = await createDiagnosticBundle(services, {
       stateDir: "/private/tmp/live-recorder-no-diagnostic-logs",
       frontendDiagnostics: [{ source: "test", message: "Cookie: secret" }],
+      previewDiagnostics: [],
     });
     const directory = archive.toString("latin1");
     for (const entry of [
@@ -137,6 +156,7 @@ describe("diagnostic bundle privacy boundary", () => {
       "runtime.json",
       "rooms.json",
       "frontend-errors.json",
+      "frontend-preview.json",
       "startup-performance.json",
       "backend.log",
       "backend.previous.log",

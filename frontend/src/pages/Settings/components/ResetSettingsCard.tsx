@@ -49,7 +49,10 @@ export default function ResetSettingsCard({
     if (resetting || exporting) return;
     setResetting(true);
     try {
-      if (!await beforeReset()) { setResetting(false); return; }
+      if (!(await beforeReset())) {
+        setResetting(false);
+        return;
+      }
       const result = await resetApplication(keepRecordings);
       clearRecordingResumePositions();
       if (result.retainedFiles.length > 0) {
@@ -82,10 +85,7 @@ export default function ResetSettingsCard({
 
   return (
     <>
-      <Card
-        title="重置应用"
-        className="lr-settings-reset-card"
-      >
+      <Card title="重置应用" className="lr-settings-reset-card">
         <Space orientation="vertical">
           <Typography.Text type="secondary">
             清空应用数据与凭证，恢复至初始设置。此操作无法撤销。
@@ -136,7 +136,7 @@ export default function ResetSettingsCard({
             </Button>
           </Space>
           <Typography.Text type="secondary">
-            导出包含当前配置、房间、告警、录制历史数据与开播预测记录，不包含录像文件或密码/Cookie/令牌。凭证恢复后需重新填写。
+            完整备份包含配置、房间、录制计划、告警、录制历史和开播预测，不含录像文件和登录凭证。
           </Typography.Text>
           <Checkbox
             checked={keepRecordings}
@@ -146,12 +146,7 @@ export default function ResetSettingsCard({
             <Typography.Text type="danger">是否保留录像文件</Typography.Text>
           </Checkbox>
           <Typography.Text type={keepRecordings ? "secondary" : "danger"}>
-            {keepRecordings
-              ? "保留本地录像文件，但应用内的录制历史仍会清空。"
-              : "不保留：同时删除应用记录关联的本地录像及后处理文件，不删除远端上传文件或独立导出的备份。"}
-          </Typography.Text>
-          <Typography.Text type="secondary">
-            请先结束录制、转码、上传和导出任务，再确认重置。
+            {keepRecordings ? "" : "将会删除应用记录关联的本地录像文件"}
           </Typography.Text>
         </Space>
       </Modal>

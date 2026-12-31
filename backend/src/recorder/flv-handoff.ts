@@ -2,10 +2,23 @@ import { createHash, type Hash } from "node:crypto";
 import { isFlvSequenceHeader, isFlvVideoKeyframe } from "./flv-tags.js";
 import { sameAudioConfig, sameVideoConfig, videoParameterSets } from "./flv-config.js";
 import { AppError } from "../types/error.js";
-import type { ErrorObject } from "../types/index.js";
+import type { StreamInput } from "./engine.js";
+import type { ErrorObject, Room } from "../types/index.js";
 
 const MAX_PREFIX_BYTES = 4 * 1024 * 1024;
-const RECENT_KEYFRAMES = 4;
+// A delayed CDN may replay many GOPs. Keep only small hashes, never frame buffers.
+const HISTORY_MS = 90_000;
+const MAX_KEYFRAMES = 180;
+
+// Legacy Douyin/Bilibili sources may omit a broadcast ID. Other adapters
+// opt in only when the recording can be tied to one specific live session.
+export function supportsFlvJoin(platform: Room["platform"], input: StreamInput): boolean {
+  return input.format === "flv" && (platform === "bilibili" || platform === "douyin" || !!input.streamSessionId);
+}
+
+export function createJoinState(platform: Room["platform"], input: StreamInput): FlvJoinState {
+  return { keyframes: [], ...(platform === "bilibili" || input.recoveryPlaylists?.length ? { audioHistory: [] } : {}) };
+}
 
 export function canTryAlternate(error: ErrorObject): boolean {
   if (!error.retryable) return false;
@@ -29,7 +42,15 @@ export interface FlvJoinState {
   avcSets?: Buffer;
   audio?: Buffer;
   keyframes: Array<{ hash: string; timestamp: number }>;
-  videoTail?: { hash: Hash; packets: number; timestamp: number; frameMs?: number; maxPts: number };
+  videoTail?: {
+    hash: Hash;
+    packets: number;
+    timestamp: number;
+    maxPts: number;
+    frameMs?: number;
+    lastDelta?: number;
+    priorDelta?: number;
+  };
   audioTimestamp?: number;
   lastAudio?: Buffer;
   audioHistory?: Array<{ fingerprint: string; timestamp: number }>;
@@ -165,14 +186,25 @@ export function rememberFlvTag(state: FlvJoinState, tag: Buffer, offset: number,
   }
   if (isFlvVideoKeyframe(tag, offset)) {
     state.keyframes.push({ hash: keyframeHash(tag, offset, state), timestamp });
-    if (state.keyframes.length > RECENT_KEYFRAMES) state.keyframes.shift();
-    state.videoTail = { hash: createHash("sha256"), packets: 0, timestamp, maxPts: timestamp };
+    while (state.keyframes.length > MAX_KEYFRAMES || state.keyframes[0]!.timestamp < timestamp - HISTORY_MS)
+      state.keyframes.shift();
+    // A new GOP resets the packet proof, not the cadence. A codec change
+    // already clears videoTail above. Never sample across a reconnect.
+    state.videoTail = { ...state.videoTail, hash: createHash("sha256"), packets: 0, timestamp, maxPts: timestamp };
   }
   if (state.videoTail && isVideoPacket(tag, offset)) {
     hashVideoPacket(state.videoTail.hash, tag, offset, state);
     state.videoTail.maxPts = Math.max(state.videoTail.maxPts, timestamp + compositionTime(tag, offset));
     const delta = timestamp - state.videoTail.timestamp;
-    if (delta > 0 && delta <= 250) state.videoTail.frameMs = delta;
+    if (delta > 0 && delta <= 250) {
+      // Median of three rejects a single delayed frame without a per-frame array.
+      const tail = state.videoTail;
+      const a = tail.lastDelta, b = tail.priorDelta;
+      tail.frameMs = a !== undefined && b !== undefined
+        ? Math.max(Math.min(a, b), Math.min(delta, Math.max(a, b))) : delta;
+      if (a !== undefined) tail.priorDelta = a;
+      tail.lastDelta = delta;
+    }
     state.videoTail.packets++;
     state.videoTail.timestamp = timestamp;
   }
@@ -187,6 +219,8 @@ export interface FlvAlignment {
   offsetMs: number;
   videoThroughMs: number;
   audioThroughMs?: number;
+  /** Independent translation when matching AAC packets prove a different clock. */
+  audioOffsetMs?: number;
   /** Verified intermediate tags with timestamps already mapped to the recording. */
   bridge?: Buffer[];
 }
@@ -218,6 +252,9 @@ export async function inspectFlv(
   let sawKeyframe = false;
   let audioOffsetMs: number | undefined;
   const boundaryAudio: Buffer[] = [];
+  const overlapAudio: Buffer[] = [];
+  let matchedAudio: number | undefined;
+  let newAudio = 0;
   const cancel = () => { void reader.cancel().catch(() => undefined); };
   signal.addEventListener("abort", cancel, { once: true });
 
@@ -236,6 +273,7 @@ export async function inspectFlv(
   function select(tag: Buffer): void {
     if (ready) {
       keep(tag);
+      if (tag[0] === 8 && tag[12] === 1) newAudio++;
       const old = previous?.state;
       if (collectBoundary && !alignment && tag[0] === 8 && tag[12] === 1 && old?.audio &&
           state.audio && sameAudioConfig(old.audio, state.audio)) {
@@ -257,6 +295,13 @@ export async function inspectFlv(
     const timestamp = flvTagTimestamp(tag, 0);
     const old = previous?.state;
     const tail = old?.videoTail;
+    // Test independently timestamped audio before trimming any replayed packets.
+    // Compare only three consecutive units per anchor, not every frame in a long replay.
+    if (old?.audioHistory && old.audio && state.audio && tag[0] === 8 && tag[12] === 1 &&
+        matchedAudio === undefined && offsetMs !== undefined && !alignment && overlapAudio.length < 3 && sameAudioConfig(old.audio, state.audio)) {
+      overlapAudio.push(Buffer.from(tag));
+      if (overlapAudio.length === 3) matchedAudio = audioOffset(old, overlapAudio);
+    }
     if (keyframe && proof) {
       proof = undefined;
       pending = [];
@@ -269,6 +314,7 @@ export async function inspectFlv(
         const anchor = matches[0]!;
         const delta = anchor.timestamp - timestamp;
         if (offsetMs !== delta) {
+          matchedAudio = undefined;
           // The CDN can deliver a new audio packet just ahead of the repeated
           // video keyframe. Keep it only if the anchor places it after our tail.
           pending = offsetMs === undefined ? pending.filter(packet =>
@@ -276,16 +322,31 @@ export async function inspectFlv(
           pendingBytes = pending.reduce((sum, packet) => sum + packet.length, 0);
         }
         offsetMs = delta;
+        // A cut immediately after an IDR may have fewer than three AAC units
+        // in its GOP. Preserve the prior proof while the video clock is stable.
+        overlapAudio.length = 0;
         proof = tail?.packets && anchor === old.keyframes.at(-1) && tail.timestamp <= previous.endTimestampMs
           ? { hash: createHash("sha256"), packets: 0 } : undefined;
       }
     }
     if (alignment) {
       if (tag[0] === 9 && !isVideoPacket(tag, 0)) return;
+      // A matching prefix cannot make a later P/B frame independently decodable.
+      // If references are missing, probe up to the next IDR. Repair the whole
+      // interval from HLS or fall back at that IDR, never publish the broken GOP.
+      if (isVideoPacket(tag, 0) && !keyframe &&
+          (!tail?.frameMs || timestamp + alignment.offsetMs - tail.timestamp > tail.frameMs + 2)) {
+        alignment = undefined;
+        pending = [];
+        pendingBytes = 0;
+        return;
+      }
       const cutoff = tag[0] === 9 ? alignment.videoThroughMs : alignment.audioThroughMs;
-      if (cutoff === undefined || timestamp + alignment.offsetMs > cutoff) {
+      const translation = tag[0] === 8 ? alignment.audioOffsetMs ?? alignment.offsetMs : alignment.offsetMs;
+      if (cutoff === undefined || timestamp + translation > cutoff) {
         keep(tag);
         ready = isVideoPacket(tag, 0);
+        if (ready) newAudio = pending.filter(t => t[0] === 8 && t[12] === 1).length;
       }
       return;
     }
@@ -295,6 +356,7 @@ export async function inspectFlv(
         if (++proof.packets === tail.packets) {
           if (timestamp + offsetMs === tail.timestamp && proof.hash.digest("base64") === tail.hash.copy().digest("base64")) {
             alignment = { offsetMs, videoThroughMs: tail.timestamp,
+              ...(matchedAudio !== undefined ? { audioOffsetMs: matchedAudio } : {}),
               ...(old?.audioTimestamp !== undefined ? { audioThroughMs: old.audioTimestamp } : {}) };
           }
           proof = undefined;
@@ -303,7 +365,7 @@ export async function inspectFlv(
             pendingBytes = 0;
           }
         }
-      } else if (tag[0] === 8 && (old?.audioTimestamp === undefined || timestamp + offsetMs > old.audioTimestamp)) {
+      } else if (tag[0] === 8 && (old?.audioTimestamp === undefined || timestamp + (matchedAudio ?? offsetMs) > old.audioTimestamp)) {
         keep(tag);
       }
       return;
@@ -312,18 +374,18 @@ export async function inspectFlv(
       pending = [];
       pendingBytes = 0;
       keep(tag);
+      newAudio = 0;
       ready = true;
     } else if (previous && tag[0] === 8 &&
-        (offsetMs === undefined || old?.audioTimestamp === undefined || timestamp + offsetMs > old.audioTimestamp)) {
+        (offsetMs === undefined || old?.audioTimestamp === undefined || timestamp + (matchedAudio ?? offsetMs) > old.audioTimestamp)) {
       keep(tag);
     }
   }
 
   try {
     // A TS bridge needs an audio anchor on the live side as well as its IDR.
-    const needsBoundary = () => collectBoundary && ready && !alignment && state.audio &&
-      pending.length < 12 && pendingBytes < MAX_PREFIX_BYTES / 2 &&
-      boundaryAudio.length < 3;
+    const needsBoundary = () => collectBoundary && ready && state.audio && newAudio < 3 &&
+      pending.length < 64 && pendingBytes < MAX_PREFIX_BYTES / 2;
     while (!ready || needsBoundary()) {
       signal.throwIfAborted();
       const { value, done } = await reader.read();
@@ -354,7 +416,8 @@ export async function inspectFlv(
           if (configured && oldData && !compare(oldData, newData)) {
             proof = alignment = undefined;
             offsetMs = audioOffsetMs = undefined;
-            boundaryAudio.length = 0;
+            boundaryAudio.length = overlapAudio.length = newAudio = 0;
+            matchedAudio = undefined;
             pending = [];
             pendingBytes = 0;
           }
@@ -389,6 +452,10 @@ export async function inspectFlv(
     signal.removeEventListener("abort", cancel);
   }
 
+  if (alignment?.audioThroughMs !== undefined) {
+    const cutoff = alignment.audioThroughMs - (alignment.audioOffsetMs ?? alignment.offsetMs);
+    pending = pending.filter(t => t[0] !== 8 || flvTagTimestamp(t, 0) > cutoff);
+  }
   const chunks = [header, ...(!alignment && metadata ? [metadata] : []), ...configs.values(), ...pending];
   if (prefix.length) chunks.push(prefix);
   let next = 0;
@@ -411,7 +478,8 @@ export async function inspectFlv(
   const keyframe = !alignment && pending.find(packet => isFlvVideoKeyframe(packet));
   const firstVideo = pending.find(packet => isVideoPacket(packet, 0));
   const firstAudio = pending.find(packet => packet[0] === 8 && packet[12] === 1);
-  return { state, replay, alignment, audioOffsetMs, firstVideo, firstAudio, firstCompositionMs: keyframe ? compositionTime(keyframe, 0) : 0 };
+  const audioBoundary = pending.filter(t => t[0] === 8 && t[12] === 1).slice(0, 3);
+  return { state, replay, alignment, audioOffsetMs, firstVideo, firstAudio, audioBoundary, videoOffsetMs: offsetMs, firstCompositionMs: keyframe ? compositionTime(keyframe, 0) : 0 };
 }
 
 function probeError(trigger: "probe_buffer_limit" | "no_join_point" | "no_keyframe"): AppError {

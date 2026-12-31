@@ -4,6 +4,7 @@ import type { PassThrough } from 'node:stream';
 import { AppError } from '../types/error.js';
 import { BufferedRecordingWriter, type BufferedWriterOptions } from './buffered-writer.js';
 import type { RecordingEngine, RecordingEvent, RecordingResumeOptions, StreamInput } from './engine.js';
+import { recordingFileCreated } from './engine.js';
 import { MatroskaLiveParser } from './matroska-live.js';
 import { readYoutubeParts, saveYoutubeParts, youtubeSize } from './youtube-media.js';
 
@@ -47,7 +48,7 @@ export class YoutubeNativeRecordingEngine implements RecordingEngine {
     let initialized = false, lastManifest = Date.now();
     try {
       this.startupObserver?.('reused_native_source');
-      yield { type: 'file_created', filePath: outputPath };
+      yield recordingFileCreated(outputPath, file, resume?.previousBytes);
       if (this.stream.destroyed && !this.stopped) throw new Error('Native source ended before attachment');
       for await (const bytes of this.stream) {
         if (this.stopped) break;

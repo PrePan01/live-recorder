@@ -15,12 +15,25 @@ export function youtubeBinary(): string {
   const development = fileURLToPath(
     new URL(`../../../../frontend/src-tauri/.bundle/${name}`, import.meta.url),
   );
-  const bundledDirectory = path.join(path.dirname(process.execPath), 'youtube-runtime', 'yt-dlp_macos');
-  const developmentDirectory = fileURLToPath(new URL('../../../../frontend/src-tauri/.bundle/youtube-runtime/yt-dlp_macos', import.meta.url));
+  const bundledDirectory = path.join(
+    path.dirname(process.execPath),
+    "youtube-runtime",
+    "yt-dlp_macos",
+  );
+  const developmentDirectory = fileURLToPath(
+    new URL(
+      "../../../../frontend/src-tauri/.bundle/youtube-runtime/yt-dlp_macos",
+      import.meta.url,
+    ),
+  );
   return (
     process.env.LR_YTDLP_PATH ||
-    (process.platform === 'darwin' && existsSync(bundledDirectory) ? bundledDirectory : undefined) ||
-    (process.platform === 'darwin' && existsSync(developmentDirectory) ? developmentDirectory : undefined) ||
+    (process.platform === "darwin" && existsSync(bundledDirectory)
+      ? bundledDirectory
+      : undefined) ||
+    (process.platform === "darwin" && existsSync(developmentDirectory)
+      ? developmentDirectory
+      : undefined) ||
     (existsSync(bundled)
       ? bundled
       : existsSync(development)
@@ -46,7 +59,10 @@ export function normalizeYoutubeCookies(raw: string): string {
       return true;
     const fields = line.replace(/^#HttpOnly_/, "").split("\t");
     if (fields.length !== 7 || fields.some((value) => value.includes("\0")))
-      throw new AppError("CONFIG_INVALID", "YouTube 登录凭据格式无效，请重新授权");
+      throw new AppError(
+        "CONFIG_INVALID",
+        "YouTube 登录凭据格式无效，请重新授权",
+      );
     const domain = fields[0]!.replace(/^\./, "").toLowerCase();
     return (
       domain === "youtube.com" ||
@@ -61,7 +77,10 @@ export function normalizeYoutubeCookies(raw: string): string {
         line.trim() && (!line.startsWith("#") || line.startsWith("#HttpOnly_")),
     )
   )
-    throw new AppError("CONFIG_INVALID", "未获取到 YouTube 登录凭据，请重新授权");
+    throw new AppError(
+      "CONFIG_INVALID",
+      "未获取到 YouTube 登录凭据，请重新授权",
+    );
   return kept.join("\n") + "\n";
 }
 
@@ -79,7 +98,9 @@ export async function youtubeArguments(
     `node:${process.execPath}`,
   ];
   if (proxy) args.push("--proxy", proxy);
-  const reusable = snapshot && snapshot.expiresAt > Date.now() &&
+  const reusable =
+    snapshot &&
+    snapshot.expiresAt > Date.now() &&
     Buffer.byteLength(snapshot.json) <= 8 * 1024 * 1024;
   if (!cookie && !reusable) return { args, dispose: async () => {} };
   const directory = await mkdtemp(path.join(tmpdir(), "lr-youtube-"));
@@ -134,7 +155,11 @@ export function terminateYoutube(child: ChildProcess, force = false): void {
   // Keep its process group cancellable until `close`, without signalling a
   // potentially reused process ID after all owned handles have closed.
   if (!child.pid || closedYoutubeChildren.has(child)) return;
-  if (process.platform === "win32" && (child.exitCode !== null || child.signalCode !== null)) return;
+  if (
+    process.platform === "win32" &&
+    (child.exitCode !== null || child.signalCode !== null)
+  )
+    return;
   if (process.platform === "win32" && child.pid) {
     const killer = spawn(
       "taskkill",
@@ -151,7 +176,11 @@ export function terminateYoutube(child: ChildProcess, force = false): void {
   }
 }
 
-export function youtubeError(stderr: string, missing = false, stage: "extract" | "media" = "extract"): AppError {
+export function youtubeError(
+  stderr: string,
+  missing = false,
+  stage: "extract" | "media" = "extract",
+): AppError {
   // 失败分类诊断只留词面尾部，不碰凭证值；桶名随报文一起定位归因。
   if (stderr && stderr !== "timeout" && stderr !== "invalid json")
     console.log(`[youtube] error-classify stderr=${stderr.slice(-300)}`);
@@ -183,12 +212,10 @@ export function youtubeError(stderr: string, missing = false, stage: "extract" |
     );
   // 频道存在但没有直播入口=永久内容事实：与「未找到」区分开给更准的指引，
   // 同走链接码让检测/接口层的永久失败浮出机制生效（不被状态检测吸收为 offline）。
-  if (
-    /does not have a streams tab|此频道没有直播|没有直播标签/i.test(stderr)
-  )
+  if (/does not have a streams tab|此频道没有直播|没有直播标签/i.test(stderr))
     return new AppError(
       "ROOM_LINK_INVALID",
-      "该频道没有直播内容，无法作为直播间添加（重试不会恢复）",
+      "该频道没有直播内容，无法作为直播间添加",
       { retryable: false },
     );
   // 解析失败≠网络失败：链接不存在/内容不可用重试不会恢复，必须给独立文案并置不可重试，
@@ -204,14 +231,28 @@ export function youtubeError(stderr: string, missing = false, stage: "extract" |
   )
     return new AppError(
       "ROOM_LINK_INVALID",
-      "未找到该频道或直播，请检查链接是否正确（重试不会恢复）",
+      "未找到该频道或直播，请检查链接是否正确",
       { retryable: false },
     );
-  if (/timed? ?out|timeout|网络超时|connection (?:reset|refused|aborted)|host not found|name resolution|nodename nor servname|network is unreachable|proxyerror|unable to connect/i.test(stderr))
-    return new AppError("NETWORK_UNAVAILABLE", "YouTube 连接失败，请检查系统网络后重试", { retryable: true });
+  if (
+    /timed? ?out|timeout|网络超时|connection (?:reset|refused|aborted)|host not found|name resolution|nodename nor servname|network is unreachable|proxyerror|unable to connect/i.test(
+      stderr,
+    )
+  )
+    return new AppError(
+      "NETWORK_UNAVAILABLE",
+      "YouTube 连接失败，请检查系统网络后重试",
+      { retryable: true },
+    );
   return stage === "extract"
-    ? new AppError("PLATFORM_CHANGED", "YouTube 播放器信息解析失败，请稍后重试", { retryable: true })
-    : new AppError("NETWORK_UNAVAILABLE", "YouTube 媒体流读取失败", { retryable: true });
+    ? new AppError(
+        "PLATFORM_CHANGED",
+        "YouTube 播放器信息解析失败，请稍后重试",
+        { retryable: true },
+      )
+    : new AppError("NETWORK_UNAVAILABLE", "YouTube 媒体流读取失败", {
+        retryable: true,
+      });
 }
 
 export interface YoutubeInfo {
@@ -263,7 +304,9 @@ export async function extractYoutube(
   const hit = cache.get(key);
   if (hit && hit.until > Date.now()) {
     // inflight=同参调用在飞（去重），hit=已解析结果复用。
-    console.log(`[youtube] extract mode=${mode} cache=${hit.until === Infinity ? "inflight" : "hit"} ms=${Date.now() - startedMs}`);
+    console.log(
+      `[youtube] extract mode=${mode} cache=${hit.until === Infinity ? "inflight" : "hit"} ms=${Date.now() - startedMs}`,
+    );
     return hit.value;
   }
   if (waiting.length >= 16)
@@ -339,10 +382,14 @@ export async function extractYoutube(
       const entry = cache.get(key);
       const ttl = flat ? STATUS_CACHE_MS : INFO_CACHE_MS;
       if (entry?.value === value) entry.until = Date.now() + ttl;
-      console.log(`[youtube] extract mode=${mode} cache=miss ms=${Date.now() - startedMs} ttl=${ttl}`);
+      console.log(
+        `[youtube] extract mode=${mode} cache=miss ms=${Date.now() - startedMs} ttl=${ttl}`,
+      );
     },
     () => {
-      console.log(`[youtube] extract mode=${mode} cache=miss failed ms=${Date.now() - startedMs}`);
+      console.log(
+        `[youtube] extract mode=${mode} cache=miss failed ms=${Date.now() - startedMs}`,
+      );
     },
   );
   value.catch(() => {

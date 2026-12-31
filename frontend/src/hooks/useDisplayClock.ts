@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { scheduleStoreSubscription } from '../stores/createStore';
 
 // A single UI clock replaces one interval per room card. It is paused whenever
@@ -30,6 +30,7 @@ if (typeof document !== 'undefined') {
 }
 
 function subscribe(listener: () => void): () => void {
+  if (!listeners.size) value = Date.now();
   listeners.add(listener);
   updateTimer();
   return () => {
@@ -47,16 +48,36 @@ export function useDisplayClock(active: boolean): number {
   return useSyncExternalStore(active ? scheduledSubscribe : noopSubscribe, () => value, () => value);
 }
 
-/** IntersectionObserver gates text-only time updates to cards on screen. */
+/** React compares the rendered text, so minute/hour labels skip unchanged ticks. */
+export function useDisplayText(active: boolean, format: (now: number) => string): string {
+  // The shared clock may have been idle since the previous page. Avoid
+  // animating from that stale time on the very first paint.
+  const [mountedAt] = useState(Date.now);
+  const read = () => format(active && !listeners.size ? mountedAt : value);
+  return useSyncExternalStore(active ? scheduledSubscribe : noopSubscribe, read, read);
+}
+
+const visibilityListeners = new Map<Element, (visible: boolean) => void>();
+let observer: IntersectionObserver | undefined;
+
+/** One observer tracks all mounted stats. React 19 runs the ref cleanup on detach. */
 export function useElementVisible<T extends Element>(): [(node: T | null) => void, boolean] {
-  const [node, setNode] = useState<T | null>(null);
   const [visible, setVisible] = useState(true);
-  const ref = useCallback((next: T | null) => setNode(next), []);
-  useEffect(() => {
+  const ref = useCallback((node: T | null) => {
     if (!node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting ?? false));
+    observer ??= new IntersectionObserver(entries => {
+      for (const entry of entries) visibilityListeners.get(entry.target)?.(entry.isIntersecting);
+    });
+    visibilityListeners.set(node, setVisible);
     observer.observe(node);
-    return () => observer.disconnect();
-  }, [node]);
+    return () => {
+      observer?.unobserve(node);
+      visibilityListeners.delete(node);
+      if (!visibilityListeners.size) {
+        observer?.disconnect();
+        observer = undefined;
+      }
+    };
+  }, []);
   return [ref, visible];
 }

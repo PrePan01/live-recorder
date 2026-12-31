@@ -48,7 +48,7 @@ describe('删除联动取消在途任务（#111 ①）', () => {
     services.recordings.update(rec.id, { state: 'completed', filePath: '/tmp/x.flv' });
     services.pipeline.repo.createRun({ recordingId: rec.id, configSnapshot: {} });
     // 走 manager 的丢弃链（与 DELETE 同一挂钩）
-    services.manager.discardAfterConfirmation(rec.id);
+    await services.manager.discardAfterConfirmation(rec.id);
     // 立即真正结束并删除：run 行随录制删除级联清除，不留孤儿。
     expect(services.pipeline.repo.runForRecording(rec.id)).toBeNull();
   });

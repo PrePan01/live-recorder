@@ -82,3 +82,5 @@ jobs:
           cache-on-failure: true
       - name: Verify native service lifecycle
         run: cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml --lib
+      - name: Verify native trash helper
+        run: cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml --bin lr-trash-helper

@@ -116,3 +116,78 @@ it("isolates batch failures above the endpoint limit", async () => {
   expect(latest().failed.size).toBe(100);
   queue.close();
 });
+
+it("keeps manual lists idle and reconciles deadlines and changes when needed again", async () => {
+  const { queue, post, latest } = fixture();
+  queue.setPaused(true);
+  queue.sync(["a", "b", "c"].map(room));
+  queue.mark(null);
+  await tick(2000);
+  expect(post).not.toHaveBeenCalled();
+  post.mockResolvedValueOnce({
+    data: { insights: { a: { refreshAt: Date.now() + 1000 }, b: {}, c: {} } },
+  });
+  queue.setPaused(false);
+  await tick();
+  const c = latest().insights.c;
+  queue.mark(["b"]);
+  queue.setPaused(true);
+  await tick(5000);
+  expect(post).toHaveBeenCalledTimes(1);
+  queue.setPaused(false);
+  await tick(300);
+  expect(post.mock.calls[1][1]).toEqual({ roomIds: ["b", "a"] });
+  expect(latest().insights.c).toBe(c);
+  queue.close();
+});
+
+it("pauses between batches without losing later rooms or a concurrent change", async () => {
+  const { queue, post } = fixture();
+  const rooms = Array.from({ length: 101 }, (_, i) => room(String(i)));
+  let release!: () => void;
+  post.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve({
+            data: {
+              insights: Object.fromEntries(rooms.map(({ id }) => [id, {}])),
+            },
+          });
+      }),
+  );
+  queue.sync(rooms);
+  await tick();
+  queue.setPaused(true);
+  queue.mark(["1"]);
+  release();
+  await tick(1000);
+  expect(post).toHaveBeenCalledTimes(1);
+  queue.setPaused(false);
+  await tick();
+  expect(post.mock.calls[1][1]).toEqual({ roomIds: ["1", "100"] });
+  queue.close();
+});
+
+it("reschedules an expiry-only response without publishing or losing the next refresh", async () => {
+  const publish = vi.fn<Parameters<typeof createInsightQueue>[0]>();
+  const queue = createInsightQueue(publish);
+  const post = vi.spyOn(http, "post").mockImplementation(async () => ({
+    data: {
+      insights: { a: { totalRecordings: 2, refreshAt: Date.now() + 1000 } },
+    },
+  }));
+  queue.sync([room("a")]);
+  await tick();
+  await tick(1250);
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenCalledTimes(1);
+  post.mockResolvedValueOnce({
+    data: { insights: { a: { totalRecordings: 3 } } },
+  });
+  await tick(1250);
+  expect(post).toHaveBeenCalledTimes(3);
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(publish.mock.calls[1][0].insights.a.totalRecordings).toBe(3);
+  queue.close();
+});

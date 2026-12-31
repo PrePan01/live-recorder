@@ -94,7 +94,7 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
   h.cursor = 0; h.effects = [];
   const tree = elements(DanmakuPlayerModal({ ...props, ...overrides }));
   const header = elements(tree[0].props.title as ReactNode);
-  const exportButton = tree.find(el => el.type === 'settings')?.props.actions;
+  const exportButton = header.find(el => el.type === 'settings')?.props.actions;
   const exportControls = isValidElement<Parameters<typeof DanmakuExportButton>[0]>(exportButton)
     && exportButton.type === DanmakuExportButton
     ? elements(DanmakuExportButton(exportButton.props))
@@ -117,6 +117,7 @@ function render(overrides: Partial<Parameters<typeof DanmakuPlayerModal>[0]> = {
       enabled: boolean; takeScreenshot: () => Promise<void>;
     },
     track: tree.find(el => el.type === 'track')!.props as unknown as {
+      heatmapId?: string;
       elapsedSeconds: number; previewSecond: number; previewLoading: boolean; quickAddDisabled: boolean;
       onSeekCommit: (second: number) => void; getMarkerPosition: () => Promise<number>;
       rangeSelection: [number, number] | null; busy: boolean;
@@ -626,4 +627,9 @@ describe('YouTube history playback source transitions', () => {
     expect(newVideo.pause).toHaveBeenCalledOnce();
     expect(render().track.previewSecond).toBe(65);
   });
+});
+
+it('uses saved history for heat even after the current room policy changes', () => {
+  expect(render({ hasDanmaku: true, savesDanmaku: false }).track.heatmapId).toBe(props.recordingId);
+  expect(render({ hasDanmaku: false, savesDanmaku: true }).track.heatmapId).toBeUndefined();
 });

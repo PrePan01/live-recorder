@@ -243,14 +243,18 @@ it.each([
   }
 }, 20_000);
 
-it.each(['bilibili', 'douyin'] as const)('keeps one recording and history entry when a cached %s line changes AVC and AAC settings', async platform => {
+it.each(['bilibili', 'douyin', 'huya', 'douyu', 'xiaohongshu'] as const)('keeps one recording and history entry when a cached %s line changes AVC and AAC settings', async platform => {
   const directory = await mkdtemp(path.join(tmpdir(), 'lr-recording-resume-'));
   const services = buildServices({ dbPath: ':memory:', mode: 'fake' });
   try {
     const primary = await readFile(flvFixture(directory, 'source.flv', '160x90', 44100));
     const backup = await readFile(flvFixture(directory, 'changed.flv', '192x108', 48000));
     services.settings.save({ ...structuredClone(DEFAULT_SETTINGS), recordingDirectory: directory });
-    const url = platform === 'bilibili' ? 'https://live.bilibili.com/123' : 'https://live.douyin.com/123';
+    const url = {
+      bilibili: 'https://live.bilibili.com/123', douyin: 'https://live.douyin.com/123',
+      huya: 'https://www.huya.com/123', douyu: 'https://www.douyu.com/123',
+      xiaohongshu: 'https://www.xiaohongshu.com/livestream/123',
+    }[platform];
     const room = services.rooms.create({ platform, url, displayName: 'handoff' });
     const adapter = services.adapterFor(platform);
     const resolve = vi.spyOn(adapter, 'getStreamUrl').mockResolvedValue({

@@ -11,7 +11,6 @@
 .lr-live-prediction-tag.ant-tag {
   margin-inline-end: 0;
   border-color: transparent;
-  border-radius: 4px;
   background: color-mix(in srgb, var(--lr-yellow) 48%, var(--lr-surface));
   color: #000;
 }

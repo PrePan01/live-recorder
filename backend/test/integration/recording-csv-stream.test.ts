@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/api/server.js';
 import { buildServices } from '../../src/core/services.js';
@@ -21,6 +24,23 @@ describe('full CSV recording export', () => {
     expect(data).toHaveLength(105);
     const timestamps = data.map((line) => line.split(',')[5]!);
     expect(timestamps).toEqual([...timestamps].sort().reverse());
-    await app.close();
+    const directory = await mkdtemp(join(tmpdir(), 'history-csv-'));
+    const save = (fileName: string) => app.inject({
+      method: 'POST',
+      url: '/api/v1/recordings/export',
+      headers: { host: '127.0.0.1:43120' },
+      payload: { directory, fileName },
+    });
+    try {
+      expect((await save('录制历史.csv')).statusCode).toBe(200);
+      const target = join(directory, '录制历史.csv');
+      expect(await readFile(target, 'utf8')).toBe(response.body);
+      expect((await save('录制历史')).statusCode).toBe(422);
+      expect((await save('../invalid')).statusCode).toBe(422);
+      expect(await readFile(target, 'utf8')).toBe(response.body);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+      await app.close();
+    }
   });
 });

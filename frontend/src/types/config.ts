@@ -1,8 +1,25 @@
+import type { LOCAL_STORAGE_KEYS } from "../constant/storageKeys";
+import type { WallGrid } from "../stores/wallStore";
+import type { VideoAudioSettings } from "../components/video/types";
 import type { Settings } from "./settings";
 import type { Room } from "./room";
 import type { Alert } from "./alert";
 import type { Tag } from "./tag";
 import type { ShortcutOverrides } from "../utils/previewShortcuts";
+
+export type BackupMode = "full" | "config";
+
+export interface ClientPreferences {
+  wall?: { grid: WallGrid; roomIds: (string | null)[]; roomAudio: Record<string, VideoAudioSettings> };
+  danmaku?: Partial<Record<keyof typeof LOCAL_STORAGE_KEYS.danmaku, number | boolean>>;
+  recordingAudio?: VideoAudioSettings;
+  previewAudio?: VideoAudioSettings;
+  previewPortraitHeight?: number;
+  previewLandscapeWidth?: number;
+  sidebarCollapsed?: boolean;
+  monitorView?: string;
+  monitorFilters?: { tagIds?: string[]; filter?: string; platformFilter?: string; sort?: string };
+}
 
 export interface DirectoryEntry {
   name: string;
@@ -83,6 +100,7 @@ export interface RecordingArchive {
 }
 
 export interface ClientAppearanceConfig {
+  showGlobalSearch?: boolean;
   showStatusBarAlerts?: boolean;
   showLiveRoomCover?: boolean;
 }
@@ -90,6 +108,7 @@ export interface ClientAppearanceConfig {
 export interface ExportConfig {
   version: 1;
   exportedAt: string;
+  preferences?: ClientPreferences;
   appearance?: ClientAppearanceConfig;
   previewShortcuts?: ShortcutOverrides;
   settings: Settings;
@@ -109,6 +128,7 @@ export interface ExportConfigFileResult {
 
 export interface ImportConfigInput {
   version?: number;
+  preferences?: ClientPreferences;
   appearance?: ClientAppearanceConfig;
   previewShortcuts?: ShortcutOverrides;
   settings?: Partial<Settings>;
@@ -131,6 +151,21 @@ export interface ImportConfigInput {
 }
 
 export interface ImportResult {
+  importId?: string;
+  repeated?: boolean;
+  warnings?: string[];
+  preferencesFailed?: boolean;
+  rollbackIncomplete?: boolean;
+  preservedPlans?: number;
+  unmatchedProtections?: number;
+  mail?: "preserved" | "disabled";
+  appearance?: ClientAppearanceConfig;
+  previewShortcuts?: ShortcutOverrides;
+  preferences?: ClientPreferences;
+  roomIds?: Record<string, string>;
+  tagIds?: Record<string, string>;
+  storage?: "preserved" | "disabled";
+  openlist?: "preserved" | "disabled";
   ok: boolean;
   appliedSettings: boolean;
   importedRooms: number;

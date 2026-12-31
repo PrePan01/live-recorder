@@ -8,7 +8,8 @@ import {
   type RoomPolicySettings,
 } from "../config/room-policy.js";
 import { HighlightBuffer } from "../recorder/highlight-buffer.js";
-import type { StreamInput } from "../recorder/engine.js";
+import type { StreamUrlResult } from "../platform/adapter.js";
+import type { RecordingEngine, StreamInput } from "../recorder/engine.js";
 import {
   recordingFilePath,
   reserveRecordingPath,
@@ -46,6 +47,15 @@ import type {
 import { fileCreateError, writeFailure } from "./recording-failure.js";
 import type { Services } from "./services.js";
 
+interface RecordingStartOptions {
+  manual?: boolean;
+  scheduled?: boolean;
+  liveStartedAt?: string | null;
+  douyinAuthorizationRevision?: number;
+  reuseDetection?: boolean;
+  origin?: import("../types/index.js").RecordingOrigin;
+}
+
 export class RecorderManager {
   private readonly sessionController: RecordingSessions;
   private readonly previewController: PreviewController;
@@ -80,6 +90,7 @@ export class RecorderManager {
   }
   /** 正在退出：只等写流落盘，不再收尾/通知/跑后处理（状态交给下次启动的恢复流程）。 */
   private shuttingDown = false;
+  private readonly preparingStreams = new Set<RecordingEngine>();
   wallRecorder: import("../recorder/wall-recording.js").WallRecorder | null = null;
 
   private updateReservedUntil = 0;
@@ -133,9 +144,11 @@ export class RecorderManager {
     await this.services.clipQueueManager?.shutdown();
     this.shuttingDown = true;
     const pending: Promise<void>[] = [this.services.danmaku.shutdown()];
+    for (const engine of this.preparingStreams) pending.push(engine.stop());
     for (const abort of this.clipExportAborts.values()) abort.abort();
     pending.push(...this.clipExportJobs.values());
     for (const session of [...this.active.values()]) {
+      this.sessionController.clearDelayedStop(session);
       session.wakeReconnect?.();
       pending.push(
         session.engine?.stop().catch(() => undefined) ?? Promise.resolve(),
@@ -336,6 +349,13 @@ export class RecorderManager {
       roomRecordingDirectory: currentRoom.recordingDirectory ?? null,
     };
   }
+  ownsActiveFile(id: string, file: string | null): boolean {
+    for (const session of this.active.values()) {
+      if (session.recordingId === id || (file && session.filePath && path.resolve(session.filePath).toLowerCase() === path.resolve(file).toLowerCase())) return true;
+    }
+    return false;
+  }
+
   isRoomActive(roomId: string): boolean {
     return this.sessionController.isRoomActive(roomId);
   }
@@ -404,6 +424,15 @@ export class RecorderManager {
     });
     return { stopped, failed };
   }
+  /** 只读写入计数器。共享预览录制直接在写入完成时更新 session.size。 */
+  activeRecordingSizes(): Record<string, number> {
+    const sizes: Record<string, number> = {};
+    for (const session of this.active.values()) {
+      sizes[session.recordingId] = session.readFileSize?.() ?? session.size;
+    }
+    return sizes;
+  }
+
   recordingDownloadBytesPerSecond(): number {
     const now = this.services.clock.now();
     let speed = 0;
@@ -457,11 +486,16 @@ export class RecorderManager {
     const liveRoomUrl = this.services
       .adapterFor(room.platform)
       .getRoomPageUrl?.(room.url);
+    const activeRecording = this.activeRecordingFor(room.id);
+    if (activeRecording) {
+      const status = this.services.danmaku.statusFor(activeRecording.recordingId);
+      if (status) activeRecording.danmakuStatus = status;
+    }
     return {
       ...room,
       ...(liveRoomUrl ? { liveRoomUrl } : {}),
       liveStatusObservedAt: this.services.rooms.liveStatusObservedAt(room),
-      activeRecording: this.activeRecordingFor(room.id),
+      activeRecording,
       // 生效值+来源随房间出口回传：与执行侧同一函数同一规则（resolveRoomPolicy）。
       effective: resolveRoomPolicy(room, settings),
       enabledPlans: {
@@ -745,6 +779,7 @@ export class RecorderManager {
       });
       this.raiseAlert("error", "disk", err);
       await this.notifier.notify("disk_space_low", room.id, {
+        platform: room.platform,
         title: room.displayName,
       });
     }
@@ -795,6 +830,7 @@ export class RecorderManager {
         );
         this.raiseAlert("error", "disk", err);
         await this.notifier.notify("disk_space_low", room.id, {
+          platform: room.platform,
           title: room.displayName,
         });
       }
@@ -807,13 +843,7 @@ export class RecorderManager {
   async maybeStartRecording(
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
-    opts: {
-      manual?: boolean;
-      scheduled?: boolean;
-      liveStartedAt?: string | null;
-      douyinAuthorizationRevision?: number;
-      origin?: import("../types/index.js").RecordingOrigin;
-    } = {},
+    opts: RecordingStartOptions = {},
   ): Promise<boolean> {
     const startupTrace = this.beginStartupTrace("recording_start", room);
     if (this.services.resetting) {
@@ -871,22 +901,51 @@ export class RecorderManager {
     return this.services.recordings.activeCount() + starting;
   }
 
+  private assertManualSourceCurrent(revision: number | undefined): void {
+    if (this.shuttingDown || this.services.douyinAuthorization.revision !== revision)
+      throw new AppError("RECORDING_NOT_AVAILABLE", "录制环境已变化，请重新开始录制", { retryable: true });
+  }
+
+  private async refreshManualSource(room: Room, quality: RecordingStartupSettings["quality"],
+    cookie: string | undefined, revision: number | undefined) {
+    this.assertManualSourceCurrent(revision);
+    const adapter = this.services.adapterFor(room.platform);
+    const status = await (adapter.checkLiveStatusForStartup?.(room.url, cookie)
+      ?? adapter.checkLiveStatus(room.url, cookie));
+    this.assertManualSourceCurrent(revision);
+    if (status.error) throw AppError.fromObject(status.error);
+    if (status.status !== "live")
+      throw new AppError("RECORDING_NOT_AVAILABLE", "直播间未开播，无法手动录制", { retryable: false });
+    const stream = adapter.getStreamUrlFromStatus?.(room.url, quality, cookie, status);
+    if (!stream) throw new AppError("STREAM_URL_EXPIRED", "直播地址已失效，请重新开始录制", { retryable: true });
+    return { status, stream };
+  }
+
+  private async prepareDetectedStream(stream: StreamUrlResult, trace: PerformanceTrace) {
+    const engine = this.services.engineFor("douyin");
+    if (!engine.prepareFlv) return;
+    this.preparingStreams.add(engine);
+    try {
+      await engine.prepareFlv(stream);
+      trace.mark("stream_url_reused");
+      return engine;
+    } catch (error) {
+      if (this.shuttingDown || (error instanceof AppError && error.details?.httpStatus === 429)) throw error;
+      trace.mark("cached_stream_failed");
+    } finally {
+      this.preparingStreams.delete(engine);
+    }
+  }
+
   private async maybeStartRecordingInternal(
     room: Room,
     status: { streamSessionId?: string; streamTitle?: string },
-    opts: {
-      manual?: boolean;
-      scheduled?: boolean;
-      liveStartedAt?: string | null;
-      douyinAuthorizationRevision?: number;
-      origin?: import("../types/index.js").RecordingOrigin;
-    } = {},
+    opts: RecordingStartOptions = {},
     startupTrace: PerformanceTrace,
   ): Promise<boolean> {
     this.detachHighlightBufferForRecording(room.id);
     startupTrace.mark("highlight_buffer_stopped");
     const settings = this.settingsForRecording(room);
-    let sessionId = status.streamSessionId ?? null;
     if (
       !opts.manual &&
       !opts.scheduled &&
@@ -949,8 +1008,10 @@ export class RecorderManager {
         : null;
     if (room.platform === "youtube" && !nativeEngine)
       await this.stopPreviewStream(room.id, true);
-    let nativeEngineStarted = false;
-    let stream: import("../platform/adapter.js").StreamUrlResult;
+    let engineTransferred = false;
+    let cachedEngine: RecordingEngine | undefined;
+    let cachedCookie: string | undefined;
+    let stream: StreamUrlResult;
     if (nativeEngine && nativePreview?.input) {
       stream = {
         ...nativePreview.input,
@@ -968,9 +1029,17 @@ export class RecorderManager {
         opts.douyinAuthorizationRevision === this.services.douyinAuthorization.revision
         ? adapter.getStreamUrlFromStatus?.(room.url, settings.quality, cookie, status)
         : undefined;
-      stream = detectedStream ?? await adapter.getStreamUrl(room.url, settings.quality, cookie);
+      if (room.platform === "douyin" && opts.manual && opts.reuseDetection) {
+        if (detectedStream && cookie) {
+          stream = detectedStream;
+          cachedCookie = cookie;
+        } else {
+          ({ status, stream } = await this.refreshManualSource(room, settings.quality, cookie, opts.douyinAuthorizationRevision));
+        }
+      } else {
+        stream = detectedStream ?? await adapter.getStreamUrl(room.url, settings.quality, cookie);
+      }
     }
-    sessionId = stream.streamSessionId ?? sessionId;
     startupTrace.mark("stream_url_ready");
     // The stream lookup is asynchronous. A scheduler/manual request may have
     // claimed this room while it was in flight; never create a second session
@@ -1003,6 +1072,17 @@ export class RecorderManager {
         startupTrace.finish("skipped");
         return false;
       }
+      if (cachedCookie) {
+        this.assertManualSourceCurrent(opts.douyinAuthorizationRevision);
+        cachedEngine = await this.prepareDetectedStream(stream, startupTrace);
+        this.assertManualSourceCurrent(opts.douyinAuthorizationRevision);
+        if (!cachedEngine) {
+          // Refresh before committing a file, title, quality or broadcast ID.
+          ({ status, stream } = await this.refreshManualSource(room, settings.quality, cachedCookie, opts.douyinAuthorizationRevision));
+          startupTrace.mark("stream_url_refreshed");
+        }
+      }
+      const sessionId = stream.streamSessionId ?? status.streamSessionId ?? null;
       const filePath = await this.createRecordingFile(
         room,
         settings,
@@ -1040,6 +1120,7 @@ export class RecorderManager {
         recording.startedAt,
         filePath,
       );
+      this.services.recordingFiles.begin(recording.id, filePath, done);
       session.done = done;
       session.resolveDone = resolveDone;
       session.startupTrace = startupTrace;
@@ -1052,6 +1133,7 @@ export class RecorderManager {
       this.services.events.emit({ type: "recording:updated", data: recording });
       this.emitServiceStatus();
       await this.notifier.notify("recording_started", room.id, {
+        platform: room.platform,
         title: room.displayName,
       });
 
@@ -1062,15 +1144,16 @@ export class RecorderManager {
         filePath,
         session,
         0,
-        nativeEngine ?? undefined,
+        cachedEngine ?? nativeEngine ?? undefined,
       );
-      nativeEngineStarted = true;
+      engineTransferred = true;
       session.pullDone = run;
       void run.catch(() => undefined);
       return true;
     } finally {
       this.previewTransitions.delete(room.id);
-      if (nativeEngine && !nativeEngineStarted) await nativeEngine.stop();
+      if (nativeEngine && !engineTransferred) await nativeEngine.stop();
+      if (!engineTransferred) cachedEngine?.discardPreparedFlv?.();
     }
   }
   private runSession(
@@ -1131,6 +1214,7 @@ export class RecorderManager {
     );
     if (!entry) return;
     const [roomId, session] = entry;
+    this.sessionController.clearDelayedStop(session);
     session.stopRequested = true;
     session.wakeReconnect?.();
     session.requestedEndReason = "stopped";
@@ -1160,12 +1244,55 @@ export class RecorderManager {
     }
   }
 
+  cancelAllDelayedStops(): void {
+    for (const [roomId, session] of this.active) {
+      if (!session.delayedStop) continue;
+      this.sessionController.clearDelayedStop(session);
+      this.emitRoomUpdate(roomId);
+    }
+  }
+
+  setDelayedStop(roomId: string, recordingId: string, minutes: number | null): string | null {
+    const session = this.active.get(roomId);
+    if (!session || session.recordingId !== recordingId ||
+        session.stopRequested || session.finishing || this.shuttingDown) {
+      throw new AppError("PREVIEW_NOT_RECORDING", "该次录制已结束或正在停止", { roomId });
+    }
+    if (this.settings().delayedStopEnabled !== true) {
+      throw new AppError("CONFIG_INVALID", "请先在录制设置中启用延迟停止录像", { roomId });
+    }
+    if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 5999)) {
+      throw new AppError("CONFIG_INVALID", "延迟时间应为 1 至 5999 分钟的整数", { roomId });
+    }
+
+    this.sessionController.clearDelayedStop(session);
+    if (minutes !== null) {
+      const delay = minutes * 60_000;
+      const clock = this.services.clock;
+      const at = new Date(clock.now() + delay).toISOString();
+      const timer = clock.setTimeout(() => {
+        if (session.delayedStop?.timer !== timer || this.active.get(roomId) !== session ||
+            session.stopRequested || this.shuttingDown) return;
+        void this.stopRecording(roomId).catch(() => {
+          this.emitRoomUpdate(roomId);
+          this.raiseAlert("error", "recorder", new AppError(
+            "SERVICE_UNAVAILABLE", "延迟停止录制失败，请检查录制状态", { roomId, recordingId },
+          ));
+        });
+      }, delay);
+      session.delayedStop = { at, timer };
+    }
+    this.emitRoomUpdate(roomId);
+    return session.delayedStop?.at ?? null;
+  }
+
   async stopRecording(
     roomId: string,
     endReason: RecordingEndReason = "stopped",
   ): Promise<void> {
     const session = this.active.get(roomId);
     if (!session) return;
+    this.sessionController.clearDelayedStop(session);
     session.stopRequested = true;
     session.wakeReconnect?.();
     session.requestedEndReason = endReason;
@@ -1296,7 +1423,7 @@ export class RecorderManager {
   resumeAfterConfirmation(recordingId: string): void {
     return this.completionController.resumeAfterConfirmation(recordingId);
   }
-  discardAfterConfirmation(recordingId: string): void {
+  discardAfterConfirmation(recordingId: string): Promise<void> {
     return this.completionController.discardAfterConfirmation(recordingId);
   }
   resumePendingConfirmations(): void {

@@ -1126,6 +1126,172 @@ ALTER TABLE rooms ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0;
       ensureColumn(db, 'pipeline_artifacts', 'source_identity', 'source_identity TEXT');
     }
   } },
+  { version: 65, sql: `
+    CREATE TABLE IF NOT EXISTS recording_volumes (
+      recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+      root TEXT NOT NULL, volume_id TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wall_recording_volumes (
+      recording_id TEXT PRIMARY KEY REFERENCES wall_recordings(id) ON DELETE CASCADE,
+      root TEXT NOT NULL, volume_id TEXT NOT NULL
+    );
+  ` },
+  { version: 66, up: db => {
+    for (const table of ['recording_volumes', 'wall_recording_volumes']) {
+      ensureColumn(db, table, 'fingerprint', 'fingerprint TEXT');
+    }
+    for (const [table, column] of [['recordings','file_path'], ['wall_recordings','filePath']] as const) {
+      if (db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name=?").get(table, column)) {
+        db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_owner ON ${table}(${column} COLLATE NOCASE)`);
+      }
+    }
+  } },
+  { version: 67, sql: `
+    CREATE TABLE IF NOT EXISTS storage_limits (
+      scope TEXT PRIMARY KEY,
+      limit_bytes INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS recording_video_files (
+      recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+      path TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'primary',
+      fingerprint TEXT,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      volume_root TEXT NOT NULL DEFAULT '',
+      volume_id TEXT,
+      state TEXT NOT NULL DEFAULT 'present',
+      moved_at TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (recording_id, path)
+    );
+    CREATE INDEX IF NOT EXISTS idx_recording_video_files_path ON recording_video_files(path COLLATE NOCASE);
+    CREATE TABLE IF NOT EXISTS recording_trash (
+      recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+      status TEXT NOT NULL,
+      hit_scope TEXT,
+      moved_files TEXT NOT NULL DEFAULT '[]',
+      trashed_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS storage_protected (
+      recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS storage_cleanup_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      paused INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS storage_trash_batches (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      remaining_ms INTEGER NOT NULL,
+      last_seen_at INTEGER,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reason TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS storage_trash_batch_items (
+      batch_id TEXT NOT NULL REFERENCES storage_trash_batches(id) ON DELETE CASCADE,
+      recording_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      room_id TEXT NOT NULL,
+      room_name TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL DEFAULT '',
+      primary_path TEXT NOT NULL DEFAULT '',
+      primary_created_at TEXT,
+      hit_scope TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      files TEXT NOT NULL DEFAULT '[]',
+      PRIMARY KEY (batch_id, recording_id)
+    );
+    CREATE TABLE IF NOT EXISTS storage_trash_ops (
+      id TEXT PRIMARY KEY,
+      batch_id TEXT,
+      recording_id TEXT NOT NULL,
+      path TEXT NOT NULL,
+      fingerprint TEXT,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS storage_cleanup_results (
+      id TEXT PRIMARY KEY,
+      batch_id TEXT,
+      recording_id TEXT,
+      room_id TEXT,
+      status TEXT NOT NULL,
+      moved_files INTEGER NOT NULL DEFAULT 0,
+      total_files INTEGER NOT NULL DEFAULT 0,
+      moved_bytes INTEGER NOT NULL DEFAULT 0,
+      reason TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_storage_cleanup_results_created ON storage_cleanup_results(created_at DESC);
+  ` },
+  { version: 68, up: db => {
+    ensureColumn(db, "storage_cleanup_results", "recording_title", "recording_title TEXT");
+    ensureColumn(db, "storage_cleanup_results", "room_name", "room_name TEXT");
+    ensureColumn(db, "storage_cleanup_results", "file_names", "file_names TEXT");
+  } },
+  { version: 69, up: db => {
+    ensureColumn(db, "storage_cleanup_state", "enabled", "enabled INTEGER NOT NULL DEFAULT 0");
+  } },
+  { version: 70, up: db => {
+    // 策略版本：任何上限/开关/暂停变更都会使旧批次与旧确认令牌失效。
+    ensureColumn(db, "storage_cleanup_state", "policy_version", "policy_version INTEGER NOT NULL DEFAULT 0");
+    // 旧批次与历史行保持 NULL（未绑定），兼容历史版本且不做额外校验。
+    ensureColumn(db, "storage_trash_batches", "policy_version", "policy_version INTEGER");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS storage_confirmations (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL,
+        limit_bytes INTEGER NOT NULL,
+        policy_version INTEGER NOT NULL,
+        candidates TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+  } },
+  { version: 71, up: db => {
+    ensureColumn(db, 'storage_trash_batches', 'revision', 'revision INTEGER NOT NULL DEFAULT 0');
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_storage_batch_state ON storage_trash_batches(status, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_storage_batch_order ON storage_trash_batch_items(batch_id, position);
+      CREATE INDEX IF NOT EXISTS idx_storage_op_batch ON storage_trash_ops(batch_id, status);
+      CREATE INDEX IF NOT EXISTS idx_storage_op_recording ON storage_trash_ops(recording_id, status);
+      CREATE INDEX IF NOT EXISTS idx_storage_op_status ON storage_trash_ops(status, recording_id);
+      CREATE INDEX IF NOT EXISTS idx_video_restore ON recording_video_files(state);
+      CREATE INDEX IF NOT EXISTS idx_storage_recording_owner ON recordings(file_path COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_storage_wall_owner ON wall_recordings(filePath COLLATE NOCASE);
+      CREATE TABLE IF NOT EXISTS storage_batch_archive (
+        id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, archived_at TEXT NOT NULL, payload BLOB NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_storage_archive_batch ON storage_batch_archive(batch_id);
+      CREATE INDEX IF NOT EXISTS idx_storage_results_batch ON storage_cleanup_results(batch_id);
+      CREATE TABLE IF NOT EXISTS storage_occupancy_revision (
+        id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL
+      );
+    `);
+    for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+      const ref = op === 'DELETE' ? 'OLD' : 'NEW';
+      db.exec(`CREATE TRIGGER IF NOT EXISTS storage_items_${op} AFTER ${op} ON storage_trash_batch_items
+        BEGIN UPDATE storage_trash_batches SET revision=revision+1
+        WHERE id=${ref}.batch_id${op === 'UPDATE' ? ' OR id=OLD.batch_id' : ''}; END;`);
+      for (const table of ['recording_video_files', 'recording_trash', 'recordings']) {
+        const columns = table === 'recordings' && op === 'UPDATE'
+          ? ' OF file_path, room_id, state, ended_at, file_size_bytes' : '';
+        db.exec(`CREATE TRIGGER IF NOT EXISTS storage_revision_${table}_${op}
+          AFTER ${op}${columns} ON ${table}
+          BEGIN INSERT INTO storage_occupancy_revision VALUES(1,1)
+            ON CONFLICT(id) DO UPDATE SET revision=revision+1; END;`);
+      }
+    }
+  } },
 ];
 
 /** 条件补列：列在则跳过（幂等），ALTER 前唯一判据 pragma_table_info。 */

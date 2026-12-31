@@ -82,6 +82,21 @@ describe('error diagnostics', () => {
     expect(diagnostics.reportError('window.error', 'same failure').diagnostic.stack).toBeUndefined();
   });
 
+  it('keeps the original preview exception and React component frames across a reload', async () => {
+    const error = new DOMException('Cannot attach media', 'InvalidStateError');
+    Object.defineProperty(error, 'stack', {
+      value: 'attachMedia@tauri://localhost/assets/Player.js:42:7',
+    });
+    diagnostics.reportError('react.preview', error, '\n  at PreviewModal (tauri://localhost/assets/Preview.js:10:2)');
+    await reload();
+    expect(diagnostics.recentErrorDiagnostics()[0]).toMatchObject({
+      source: 'react.preview',
+      message: 'Cannot attach media',
+      stack: error.stack,
+      componentStack: expect.stringContaining('PreviewModal'),
+    });
+  });
+
   it('retains the thirty-second notice limit independently for each source and version', () => {
     expect(diagnostics.reportError('window.error', 'failure').shouldNotify).toBe(true);
     vi.advanceTimersByTime(29_999);

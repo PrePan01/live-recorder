@@ -35,17 +35,29 @@ it.each([false, true])('stops all current recordings and preserves a preview-onl
     await services.manager.ensurePreviewStream(rooms[2]!.id);
     for (const room of rooms.slice(0, 2)) await services.manager.maybeStartRecording(room, {}, { manual: true });
     expect(services.manager.activeRoomIds()).toHaveLength(2);
+    const sizes = async () => (await app.inject({
+      url: '/api/v1/service/download-speed', headers: request.headers,
+    })).json().recordingSizes;
+    const expected: Record<string, number> = {};
     // 开录返回后文件写入异步进行；等真实首帧落盘再验证正常停止后的记录。
     for (const room of rooms.slice(0, 2)) {
       const deadline = Date.now() + 2000;
       while (true) {
         const recording = services.recordings.list({ roomId: room.id }).items[0]!;
-        if (recording.filePath && (await stat(recording.filePath)).size > 13) break;
+        if (recording.filePath) {
+          const bytes = (await stat(recording.filePath)).size;
+          if (bytes > 13) {
+            expected[recording.id] = bytes;
+            break;
+          }
+        }
         if (Date.now() > deadline) throw new Error('recording did not receive its first frame');
         await new Promise(resolve => setTimeout(resolve, 5));
       }
     }
+    await vi.waitFor(async () => expect(await sizes()).toEqual(expected));
     const response = await app.inject(request);
+    expect(await sizes()).toEqual({});
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ stopped: rooms.slice(0, 2).map(room => room.id), failed: [] });
     expect(services.manager.activeRoomIds()).toEqual([]);

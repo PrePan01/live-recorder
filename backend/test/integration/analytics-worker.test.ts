@@ -70,13 +70,13 @@ it("runs all analytics routes on a file-backed worker with the same snapshots as
       }),
     );
     for (const groupBy of ["room", "session"] as const) {
-      expect(
-        await get(
-          "recordings/groups?groupBy=" + groupBy + "&pageSize=1&page=20",
-        ),
-      ).toEqual(
+      const groups = await get(
+        "recordings/groups?groupBy=" + groupBy + "&pageSize=1&page=20",
+      );
+      expect(groups).toEqual(
         services.recordings.listGroups(groupBy, { pageSize: 1, page: 20 }),
       );
+      expect(groups).toMatchObject({ items: [{ platform: room.platform }] });
     }
     add("three");
     services.events.emit({

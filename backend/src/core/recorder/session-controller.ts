@@ -3,7 +3,7 @@ import { mkdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { type RoomPolicySettings } from "../../config/room-policy.js";
 import type { MediaRecovery, StreamInput } from "../../recorder/engine.js";
-import { mediaHost } from "../../recorder/flv-handoff.js";
+import { createJoinState, mediaHost, supportsFlvJoin } from "../../recorder/flv-handoff.js";
 import { finalizeYoutube, youtubeSize } from "../../recorder/youtube-media.js";
 import { AppError } from "../../types/error.js";
 import type {
@@ -12,6 +12,7 @@ import type {
   RecordingEndReason,
   Room,
 } from "../../types/index.js";
+import { recordTimelineGap } from "./timeline-gap.js";
 import { DownloadSpeed } from "../download-speed.js";
 import type { Notifier } from "../notifier.js";
 import type { HealthProbe } from "../quality-health.js";
@@ -170,9 +171,8 @@ export class RecordingSessions {
         startedAt: new Date(start).toISOString(),
         endedAt: new Date(now).toISOString(),
         missingMs: gapMs,
-        kind: sleep
-          ? "system_sleep"
-          : isStallCause(session.gapCause) ? "source_stall" : "stream_disconnect",
+        kind: sleep ? "system_sleep" : recovery?.timeline?.kind ??
+          (isStallCause(session.gapCause) ? "source_stall" : "stream_disconnect"),
         evidence: JSON.stringify({
           gapStartAt: start,
           networkMs, recovery,
@@ -297,11 +297,28 @@ export class RecordingSessions {
     return Math.max(0, (session.mediaPositionMs ?? 0) / 1000);
   }
 
+  clearDelayedStop(session: ActiveSession): void {
+    if (!session.delayedStop) return;
+    this.services.clock.clearTimeout(session.delayedStop.timer);
+    delete session.delayedStop;
+  }
+
+  private beginFinishing(roomId: string, recordingId: string): void {
+    const session = this.active.get(roomId);
+    if (session?.recordingId !== recordingId) return;
+    session.finishing = true;
+    this.clearDelayedStop(session);
+  }
+
   /** 当前录制会话信息（未录制返回 null），供监控总览显示录制时长。 */
   activeRecordingFor(roomId: string): Room["activeRecording"] {
     const session = this.active.get(roomId);
     return session
-      ? { recordingId: session.recordingId, startedAt: session.startedAt }
+      ? {
+          recordingId: session.recordingId,
+          startedAt: session.startedAt,
+          ...(session.delayedStop && { scheduledStopAt: session.delayedStop.at }),
+        }
       : null;
   }
 
@@ -409,13 +426,13 @@ export class RecordingSessions {
       // 第 2 段起接着写同一个文件：追加写入 + 时间戳顺延到上一段结尾之后。
       const resume = {
         append: session.segments > 0,
+        previousBytes: session.size,
         recordingId,
         timestampOffsetMs: session.timestampOffsetMs,
         ...(session.hlsCursor ? { hlsCursor: session.hlsCursor } : {}),
-        ...(settings.retry.maxAttempts !== 0 && !existingEngine && stream.format === "flv" &&
-            (room.platform === "bilibili" || room.platform === "douyin") ? {
+        ...(settings.retry.maxAttempts !== 0 && (!existingEngine || existingEngine.prepareFlv) && supportsFlvJoin(room.platform, stream) ? {
           flvJoin: {
-            state: (session.flvJoinState ??= { keyframes: [] }),
+            state: (session.flvJoinState ??= createJoinState(room.platform, stream)),
             sameBroadcast: Boolean(stream.streamSessionId && stream.streamSessionId === previousBroadcast),
             ...(!stream.streamSessionId && !previousBroadcast && previousSource?.url
               ? { sameUrlWithoutId: previousSource.url } : {}),
@@ -491,6 +508,8 @@ export class RecordingSessions {
             break;
           }
           case "file_created": {
+            if (event.readFileSize) session.readFileSize = event.readFileSize;
+            else delete session.readFileSize;
             session.previewOffsetMs = null;
             startedConfirmed = true;
             this.services.recordings.update(recordingId, {
@@ -538,6 +557,11 @@ export class RecordingSessions {
               this.services.mode === "fake" ||
               stream.format === "hls"
             ) {
+              if (event.timeline) {
+                if (session.gapStartAt !== null && recovery?.missingMs !== 0) {
+                  recovery = { method: "unverified", missingMs: null, ...recovery, timeline: event.timeline };
+                } else recordTimelineGap(this.services, session, now, event.timeline);
+              }
               this.settleRecordingGap(session, now, recovery);
               recovery = undefined;
             }
@@ -646,6 +670,7 @@ export class RecordingSessions {
         "recorder",
       );
     } finally {
+      existingEngine?.discardPreparedFlv?.();
       this.services.clock.clearTimeout(pendingTimeout);
     }
   }
@@ -684,6 +709,7 @@ export class RecordingSessions {
         data: this.services.recordings.get(recordingId)!,
       });
       await this.notifier.notify("recording_failed", room.id, {
+        platform: room.platform,
         title: room.displayName,
       });
       return;
@@ -709,6 +735,7 @@ export class RecordingSessions {
       failure?: ErrorObject | null;
     } = {},
   ): Promise<void> {
+    this.beginFinishing(room.id, recordingId);
     await this.services.danmaku.stopForRecording(
       recordingId,
       this.active.get(room.id)?.mediaPositionMs,
@@ -768,7 +795,7 @@ export class RecordingSessions {
     const session = this.active.get(room.id);
     const endedAtMs = this.services.clock.now();
     const tailMs = tailSilenceMs(session, endedAtMs);
-    // 末尾未恢复的缺失也要存证，否则主表累计值会大于历史页中断明细之和。
+    // 保留尾段证据，系统唤醒通知晚到时可据此确认休眠中断。
     if (session && tailMs > 0) {
       this.services.recordings.insertGap({
         recordingId,
@@ -801,8 +828,7 @@ export class RecordingSessions {
       endReason:
         options.endReason ??
         (endReason === "stream_lost" ? "interrupted" : "natural"),
-      // 收尾时若已经静默很久（断网后连接没断、或重连期间），把这段也算进缺失：
-      // 否则用户点了停止只会看到一条"手动停止"，完全不知道最后一段没录进去。
+      // 保持新旧记录的原始累计方式一致，读取时按事件类型扣除末尾静默。
       missingMs: Math.round((session?.missingMs ?? 0) + tailMs),
       failureReason: options.failure ?? null,
     });
@@ -845,6 +871,7 @@ export class RecordingSessions {
       // 中断收尾由 finishInterrupted 发"录制失败"通知；这里不能再发一次"录制已结束"，否则用户收到两条互相打架的提醒。
       if (!options.failure)
         await this.notifier.notify("recording_ended", room.id, {
+          platform: room.platform,
           title: room.displayName,
         });
       // 异步校验文件完整性，不阻塞录制完成响应（#220 询问保留时进入待确认态挂起管线/上传）。
@@ -863,6 +890,7 @@ export class RecordingSessions {
     source: string,
     preservePreview = false,
   ): Promise<void> {
+    this.beginFinishing(room.id, recordingId);
     if (this.host.shuttingDown) {
       this.active.get(room.id)?.resolveDone?.();
       this.active.delete(room.id);
@@ -895,6 +923,7 @@ export class RecordingSessions {
     session?.resolveDone?.();
     this.host.raiseAlert("error", source, failure);
     await this.notifier.notify("recording_failed", room.id, {
+      platform: room.platform,
       title: room.displayName,
     });
   }

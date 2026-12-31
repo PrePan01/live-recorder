@@ -1,15 +1,12 @@
 // 管理精彩时刻缓存、回溯导出，以及导出期间的取消和保留决定。
-import { access, unlink } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import path from "node:path";
-import { renameRecordingWithBuffer } from "../../recorder/buffered-writer.js";
+import { renameHistoryFile } from "../../storage/history-actions.js";
 import { HighlightBuffer } from "../../recorder/highlight-buffer.js";
-import { finalizeYoutube } from "../../recorder/youtube-media.js";
 import { recordingFilePath } from "../../storage/file-organizer.js";
 import {
-  moveMarkerSidecar,
   promoteMarkerSidecar,
 } from "../../storage/recording-markers.js";
-import { moveSeekIndexSidecar } from "../../storage/seek-index.js";
 import { AppError } from "../../types/error.js";
 import type { AppSettings } from "../../types/index.js";
 import { failureText } from "../recording-failure.js";
@@ -33,7 +30,7 @@ interface HighlightControllerHost {
    */
   resumeAfterConfirmation(recordingId: string): void;
   /** 不保留决策：删除文件 + 删除录制记录，并清除超时定时器。 */
-  discardAfterConfirmation(recordingId: string): void;
+  discardAfterConfirmation(recordingId: string): Promise<void>;
   clearConfirmTimer(recordingId: string): void;
 }
 
@@ -394,7 +391,10 @@ export class HighlightController {
           await this.renameConfirmedHighlight(recording.id, decision.fileName);
           this.host.resumeAfterConfirmation(recording.id);
         } else {
-          this.host.discardAfterConfirmation(recording.id);
+          // The export succeeded. Failure to verify deletion must never enter failed-export cleanup.
+          await this.host.discardAfterConfirmation(recording.id).catch(() => {
+            this.services.events.emit({ type: "recording:updated", data: completed });
+          });
         }
         this.finishHighlightExportJob(recording.id, job);
       } catch (error) {
@@ -517,7 +517,7 @@ export class HighlightController {
       const decision =
         pending?.decision?.keep ?? rec?.highlightConfirmationDecision;
       // 不完整的 FLV 不能作为已保存录像留下；用户明确选择不保留时也应兑现决定。
-      await unlink(filePath).catch(() => undefined);
+      if(job) await unlink(filePath).catch(() => undefined);
       if (decision === false) {
         this.services.recordings.remove(recordingId);
         this.services.events.emit({
@@ -565,37 +565,8 @@ export class HighlightController {
     const ext = path.extname(rec.filePath);
     const nextPath = path.join(path.dirname(rec.filePath), `${safeBase}${ext}`);
     try {
-      const targetTaken = await access(nextPath)
-        .then(() => true)
-        .catch(() => false);
-      if (targetTaken) {
-        this.services.recordings.update(recordingId, {
-          streamTitle: base.trim(),
-        });
-        return;
-      }
-      if (rec.platform === "youtube")
-        await finalizeYoutube(
-          rec.filePath,
-          this.services.recordingBufferDirectory,
-        );
-      await renameRecordingWithBuffer(
-        this.services.recordingBufferDirectory,
-        rec.filePath,
-        nextPath,
-      );
-      await this.services.danmaku.moveSidecar(
-        recordingId,
-        rec.filePath,
-        nextPath,
-      );
-      await moveMarkerSidecar(rec.filePath, nextPath);
-      await moveSeekIndexSidecar(rec.filePath, nextPath);
-      await promoteMarkerSidecar(nextPath);
-      this.services.recordings.update(recordingId, {
-        streamTitle: base.trim(),
-        filePath: nextPath,
-      });
+      await renameHistoryFile(this.services, rec, nextPath, base.trim());
+      if(this.services.recordings.get(recordingId)?.filePath===nextPath) await promoteMarkerSidecar(nextPath);
     } catch {
       // 改名失败不应阻断用户已确认的保留和后处理。
       this.services.recordings.update(recordingId, {

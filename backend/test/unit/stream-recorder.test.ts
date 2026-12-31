@@ -10,6 +10,14 @@ import {
 } from "../../src/recorder/stream-recorder.js";
 import { buildMinimalFlv } from "../../src/platform/fake-adapter.js";
 
+function tsFixture(marker = 1) {
+  const ts = Buffer.alloc(188 * 4);
+  for (let i = 0; i < 4; i++) ts.set([0x47, i ? 1 : 0x41, 1, 0x10 + i], i * 188);
+  ts.set([0, 0, 1, 0xe0, 0, 0], 4);
+  ts[ts.length - 1] = marker;
+  return ts;
+}
+
 function chunksBody(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream({
     async start(controller) {
@@ -52,7 +60,7 @@ describe("StreamRecordingEngine (HTTP)", () => {
 
   it("samples HLS playlist and segment downloads without recounting staged data", async () => {
     const playlist = "#EXTM3U\n#EXTINF:1,\nsegment.ts\n#EXT-X-ENDLIST\n";
-    const segment = Buffer.alloc(188, 0x47);
+    const segment = tsFixture();
     const fetcher = (async (url: string | URL | Request) => new Response(
       String(url).endsWith("segment.ts") ? segment : playlist,
     )) as typeof fetch;
@@ -580,6 +588,71 @@ describe("StreamRecordingEngine (HTTP)", () => {
 });
 
 describe("StreamRecordingEngine (HLS)", () => {
+  it("retries HTTP 200 error pages before committing a TS segment", async () => {
+    const responses = ["<html>error</html>", "Access denied"];
+    let requests = 0;
+    const engine = new StreamRecordingEngine(async url => String(url).endsWith(".m3u8")
+      ? new Response("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:17\n#EXTINF:2,\nsegment\n#EXT-X-ENDLIST")
+      : new Response(responses[requests++] ?? tsFixture()));
+    const events = [];
+    for await (const event of engine.start({ url: "https://x/live.m3u8", format: "hls" })) events.push(event);
+    expect(requests).toBe(3);
+    expect(events).toMatchObject([{ type: "data", chunk: tsFixture() }, { type: "completed", hlsCursor: { sequence: 17 } }]);
+  });
+
+  it("cancels a non-media body immediately even if the server never closes it", async () => {
+    let cancelled = 0;
+    const engine = new StreamRecordingEngine(async url => {
+      if (String(url).endsWith(".m3u8")) return new Response("#EXTM3U\n#EXTINF:2,\na.ts\n#EXT-X-ENDLIST");
+      if (cancelled) return new Response(tsFixture());
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(Buffer.from("<")); },
+        cancel() { cancelled++; },
+      }));
+    });
+    const events = [];
+    for await (const event of engine.start({ url: "https://x/live.m3u8", format: "hls" })) events.push(event);
+    expect(cancelled).toBe(1);
+    expect(events).toMatchObject([{ type: "data", chunk: tsFixture() }, { type: "completed" }]);
+  });
+
+  it("preserves the file and cursor when every segment retry returns JSON", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "lr-hls-invalid-"));
+    try {
+      const file = path.join(dir, "record.ts");
+      await writeFile(file, tsFixture());
+      const hlsCursor = { sequence: 16, discontinuitySequence: 0 };
+      const engine = new StreamRecordingEngine(async url => String(url).endsWith(".m3u8")
+        ? new Response("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:17\n#EXTINF:2,\na.ts\n#EXT-X-ENDLIST")
+        : new Response('{"error":403}', { headers: { "content-type": "video/mp2t" } }));
+      const events = [];
+      for await (const event of engine.start({ url: "https://x/live.m3u8", format: "hls" }, file,
+        { append: true, timestampOffsetMs: 0, hlsCursor })) events.push(event);
+      expect(events).toMatchObject([{ type: "file_created" }, { type: "error", hlsCursor, error: { retryable: true } }]);
+      expect(await readFile(file)).toEqual(tsFixture());
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("retries empty playlists and truncated MPEG-TS before publishing any bytes", async () => {
+    const ts = tsFixture();
+    let playlists = 0, segments = 0;
+    const engine = new StreamRecordingEngine(async url => {
+      if (String(url).endsWith(".m3u8")) return new Response(++playlists === 1 ? "" :
+        "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:2,\nseg.ts\n#EXT-X-ENDLIST\n");
+      const data = ++segments === 1 ? ts.subarray(0, -1) : ts;
+      return new Response(chunksBody([data.subarray(0, 100), data.subarray(100)]));
+    });
+    const received: Buffer[] = [];
+    for await (const event of engine.start({ url: "https://x/live.m3u8", format: "hls" })) {
+      if (event.type === "data") received.push(event.chunk);
+      expect(event.type).not.toBe("error");
+    }
+    expect([playlists, segments]).toEqual([2, 2]);
+    expect(Buffer.concat(received)).toEqual(ts);
+  });
+
   it("recovers a timed-out segment request and an interrupted body without losing or duplicating media", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "lr-hls-retry-"));
     try {
@@ -589,7 +662,7 @@ describe("StreamRecordingEngine (HLS)", () => {
         if (String(url).endsWith(".m3u8")) {
           return new Response("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:2,\na.ts\n#EXTINF:2,\nb.ts\n#EXT-X-ENDLIST\n");
         }
-        if (String(url).endsWith("b.ts")) return new Response("second");
+        if (String(url).endsWith("b.ts")) return new Response(tsFixture(2));
         requests++;
         if (requests === 1) {
           throw new DOMException("transient transport timeout", "TimeoutError");
@@ -604,7 +677,7 @@ describe("StreamRecordingEngine (HLS)", () => {
             },
           }));
         }
-        return new Response("first");
+        return new Response(tsFixture());
       };
       const engine = new StreamRecordingEngine(fetcher, 1_000);
       const events = [];
@@ -612,14 +685,15 @@ describe("StreamRecordingEngine (HLS)", () => {
       expect(requests).toBe(3);
       expect(events.some((event) => event.type === "error")).toBe(false);
       expect(events.at(-1)).toMatchObject({ type: "completed", hlsCursor: { sequence: 11 } });
-      expect(await readFile(output, "utf8")).toBe("firstsecond");
+      expect(await readFile(output)).toEqual(Buffer.concat([tsFixture(), tsFixture(2)]));
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   });
 
   it("keeps a segment that is still delivering bytes beyond the retry window", async () => {
-    const parts = ["first", "second", "third"];
+    const ts = tsFixture();
+    const parts = [ts.subarray(0, 100), ts.subarray(100, 400), ts.subarray(400)];
     let i = 0;
     const fetcher: typeof fetch = async (url) => {
       if (String(url).endsWith(".m3u8")) {
@@ -642,15 +716,15 @@ describe("StreamRecordingEngine (HLS)", () => {
       expect(event.type).not.toBe("error");
       if (event.type === "data") chunks.push(event.chunk);
     }
-    expect(Buffer.concat(chunks).toString()).toBe(parts.join(""));
+    expect(Buffer.concat(chunks)).toEqual(ts);
   });
 
   it("downloads playlist segments and concatenates them", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "lr-hls-"));
     const out = path.join(dir, "e.ts");
     const segs: Record<string, Uint8Array> = {
-      "https://x.com/seg0.ts": new Uint8Array([0x47, 0x01, 0x02]),
-      "https://x.com/seg1.ts": new Uint8Array([0x47, 0x03, 0x04]),
+      "https://x.com/seg0.ts": tsFixture(),
+      "https://x.com/seg1.ts": tsFixture(2),
     };
     const stub: typeof fetch = async (input) => {
       const url = String(input);
@@ -670,10 +744,10 @@ describe("StreamRecordingEngine (HLS)", () => {
     )) {
       if (ev.type === "data") bytes += ev.chunk.length;
     }
-    expect(bytes).toBe(6);
+    const expected = Buffer.concat([tsFixture(), tsFixture(2)]);
+    expect(bytes).toBe(expected.length);
     const onDisk = await readFile(out);
-    expect(onDisk.length).toBe(6);
-    expect(onDisk.subarray(0, 1)[0]).toBe(0x47);
+    expect(onDisk).toEqual(expected);
   });
 });
 describe("#226 HLS 轮询间隔自适应", () => {
@@ -840,9 +914,14 @@ describe('recording and preview timelines', () => {
     ])));
     const previews: Buffer[] = [];
     const disk: Buffer[] = [];
+    let readFileSize: (() => number) | undefined;
     for await (const event of engine.start({ url: 'https://x/live.flv', format: 'flv' }, out, {
       append: true, timestampOffsetMs: 2_400_000,
     })) {
+      if (event.type === 'file_created') {
+        readFileSize = event.readFileSize;
+        expect(readFileSize?.()).toBe(original.length);
+      }
       if (event.type === 'preview_data') {
         previews.push(event.chunk);
         if (event.recordingOffsetMs != null) expect(event.recordingOffsetMs).toBe(2_400_000);
@@ -855,6 +934,7 @@ describe('recording and preview timelines', () => {
     expect(Buffer.concat(previews)).toEqual(Buffer.concat([head, media(0), media(40)]));
     expect(Buffer.concat(disk)).toEqual(Buffer.concat([media(2_400_000), media(2_400_040)]));
     expect(await readFile(out)).toEqual(Buffer.concat([original, ...disk]));
+    expect(readFileSize?.()).toBe((await stat(out)).size);
   });
 
   it.each([0x01020304, 0x81020304])('preserves all timestamp bits for long recordings (offset=%s)', (offset) => {
@@ -924,12 +1004,12 @@ describe('recording continuity regressions', () => {
         playlists++;
         return new Response(`#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:123\n#EXT-X-DISCONTINUITY-SEQUENCE:${shift ? playlists : 0}\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ns.ts?token=${playlists}\n${playlists === 2 ? '#EXT-X-ENDLIST\n' : ''}`);
       }
-      segments++; return new Response(new Uint8Array([71, 1, 2]));
+      segments++; return new Response(tsFixture());
     }) as typeof fetch;
     const engine = new StreamRecordingEngine(fetcher);
     for await (const _event of engine.start({ url: 'https://x/a.m3u8', format: 'hls' }, path.join(dir, 'a.ts'))) { /* drain */ }
     expect(segments).toBe(1);
-    expect(await readFile(path.join(dir, 'a.ts'))).toEqual(Buffer.from([71, 1, 2]));
+    expect(await readFile(path.join(dir, 'a.ts'))).toEqual(tsFixture());
   });
 });
 
@@ -948,4 +1028,37 @@ it('handles repeated audio-only clock resets without moving the healthy video cl
   n.push(tag(8, 2000));
   const second = n.push(tag(8, 0))[0]!;
   expect(second.readUIntBE(4,3)).toBe(3022);
+});
+
+it("reports one jump when both FLV tracks skip the same time range", () => {
+  const tag = (type: number, ts: number) => {
+    const b = Buffer.alloc(21);
+    b[0] = type;
+    b.writeUIntBE(6, 1, 3);
+    b.writeUIntBE(ts, 4, 3);
+    b[11] = type === 8 ? 0xaf : 0x17;
+    b[12] = 1;
+    b.writeUInt32BE(17, 17);
+    return b;
+  };
+  const n = new FlvTimestampNormalizer({ recordingId: "test" });
+  n.push(Buffer.concat([Buffer.from([70,76,86,1,5,0,0,0,9,0,0,0,0]), tag(8, 0), tag(9, 0)]));
+  n.push(tag(8, 2200));
+  expect(n.takeTimelineGap()).toMatchObject({ kind: "flv_timestamp_jump", jumpMs: 2200, track: "audio" });
+  n.push(tag(9, 2200));
+  expect(n.takeTimelineGap()).toBeUndefined();
+});
+
+it("reports a skipped HLS range only once after a successful retry", async () => {
+  let attempts = 0;
+  const engine = new StreamRecordingEngine(async url => String(url).endsWith(".m3u8")
+    ? new Response("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:12\n#EXTINF:2,\na.ts\n#EXTINF:2,\nb.ts\n#EXT-X-ENDLIST\n")
+    : new Response(++attempts === 1 ? tsFixture().subarray(0, 376) : tsFixture()));
+  const gaps = [];
+  for await (const event of engine.start({ url: "https://x/a.m3u8", format: "hls" }, null,
+    { append: true, timestampOffsetMs: 0, hlsCursor: { sequence: 8, discontinuitySequence: 0 } })) {
+    if (event.type === "data" && event.timeline) gaps.push(event.timeline);
+  }
+  expect(attempts).toBe(3);
+  expect(gaps).toEqual([{ kind: "hls_sequence_gap", expectedSequence: 9, firstSequence: 12 }]);
 });

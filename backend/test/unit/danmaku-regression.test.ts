@@ -208,12 +208,20 @@ it('rejects a zero-length Bilibili packet instead of looping indefinitely', () =
   expect(() => [...packets(Buffer.alloc(16))]).toThrow();
 });
 
-it('restarts an active collector at the renamed path and retains its persisted gaps', async () => {
+it('keeps the original saving decision on reconnect and rename until the next recording', async () => {
   const events = vi.fn();
-  const services = { settings: { load: () => ({ danmaku: { enabled: true } }) }, platformCookie: async () => '', events: { emit: events } } as unknown as Services;
+  let enabled = false;
+  const services = { settings: { load: () => ({ danmaku: { enabled } }) }, platformCookie: async () => '', events: { emit: events } } as unknown as Services;
   const manager = new DanmakuManager(services), rec = await recording();
-  manager.startForRecording('active', rec, { platform: 'fake', url: 'https://fake/1' } as unknown as Room, () => 1000);
+  const room = { platform: 'fake', url: 'https://fake/1', danmakuEnabled: true } as unknown as Room;
+  manager.startForRecording('first', rec, room, () => 1000);
+  enabled = true;
+  manager.startForRecording('first', rec, room, () => 1000);
+  await manager.stopForRecording('first');
+  expect(await DanmakuStore.openExisting(rec)).toBeNull();
+  manager.startForRecording('active', rec, room, () => 1000);
   await vi.waitFor(() => expect(manager.statusFor('active')).not.toBeNull());
+  enabled = false;
   const moved = rec.replace('rec.flv', 'new.flv');
   await manager.moveSidecar('active', rec, moved);
   await vi.waitFor(() => expect(manager.statusFor('active')).not.toBeNull());

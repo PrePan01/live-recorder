@@ -39,6 +39,14 @@ try {
     path.join(root, "frontend", "src-tauri", "Cargo.toml"),
     "--lib",
   ]);
+  run("Verify native trash helper", "cargo", [
+    "test",
+    "--locked",
+    "--manifest-path",
+    path.join(root, "frontend", "src-tauri", "Cargo.toml"),
+    "--bin",
+    "lr-trash-helper",
+  ]);
   console.log("\n[verify-release] All release checks passed.");
 } catch (error) {
   console.error(`\n[verify-release] ${error.message}`);

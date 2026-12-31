@@ -5,18 +5,14 @@ import { useRecordingMediaRange } from "../hooks/useRecordingMediaRange";
 import { useRecordingMediaPosition } from "../hooks/useRecordingMediaPosition";
 import type { RecordingMarker } from "../types/recording";
 import { playbackClock } from "../utils/player/playbackClock";
-import { roomSavesDanmaku } from "../utils/room/roomDanmaku";
 import {
   CloseOutlined,
-  CommentOutlined,
   CompressOutlined,
   VideoCameraAddOutlined,
 } from "@ant-design/icons";
 import {
   Button,
   Modal,
-  Popconfirm,
-  Popover,
   Space,
   Tooltip,
   Typography,
@@ -32,16 +28,14 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { disableHighlightBuffer } from "../api/rooms";
-import { fetchPreviewDanmakuListPage } from "../api/danmaku";
-import { createRecordingPreviewListReader } from "../api/danmakuListSession";
+import { usePreviewDanmakuSource } from "./preview/usePreviewDanmakuSource";
 import { savePreviewScreenshot } from "../api/screenshots";
 import { useVideoScreenshot } from "../hooks/useVideoScreenshot";
 import {
-  danmakuStateText,
+  previewDanmakuStatusText,
   selectDanmakuStatus,
   useDanmakuStore,
 } from "../stores/danmakuStore";
-import { useSettingsStore } from "../stores/settingsStore";
 import { usePreviewShortcutStore } from "../stores/previewShortcutStore";
 import type { Room } from "../types/room";
 import { shortcutTitle } from "../utils/keyboardShortcuts";
@@ -51,9 +45,9 @@ import {
   useDanmakuListModal,
   useDanmakuListVisibility,
 } from "./danmuku/DanmakuListModalLayout";
-import DanmakuSettings from "./danmuku/DanmakuSettings";
+import DanmakuSettingsPopover from "./danmuku/DanmakuSettings";
 import { QualityLight } from "./QualityLight";
-import RecordingStopIcon from "./RecordingStopIcon";
+import RoomStopButton, { type StopPanel } from "./RoomStopButton";
 import VideoPlayer from "./VideoPlayer";
 
 import { HighlightActions } from "./preview/HighlightActions";
@@ -82,7 +76,7 @@ export default function PreviewModal({
   const shortcutOverrides = usePreviewShortcutStore((state) => state.overrides);
   const shortcutAnchor = useRef<HTMLDivElement>(null);
   const trackControls = useRef<PreviewTrackControls>(null);
-  const [stopConfirmationRoom, setStopConfirmationRoom] = useState<string>();
+  const [stopPanel, setStopPanel] = useState<StopPanel>(null);
   const [screenshotFrameReady, setScreenshotFrameReady] = useState(false);
   const [previewVideo, setPreviewVideo] = useState<HTMLVideoElement | null>(
     null,
@@ -103,29 +97,14 @@ export default function PreviewModal({
   } = usePreviewRecording(room);
   const streamTitle = live.currentStreamTitle?.trim();
   const recordingDanmakuStatus = useDanmakuStore((state) =>
-    selectDanmakuStatus(state, activeRecordingId),
+    selectDanmakuStatus(state, activeRecordingId, live.activeRecording?.danmakuStatus),
   );
-  const globalDanmakuEnabled = useSettingsStore(
-    (state) => state.settings?.danmaku?.enabled ?? false,
+  const danmakuSource = usePreviewDanmakuSource(
+    room.id,
+    recording ? activeRecordingId : undefined,
+    recordingDanmakuStatus,
   );
-  const savesDanmaku = roomSavesDanmaku(live, globalDanmakuEnabled);
-  const previewCacheEnabled = savesDanmaku && !recording;
-  const [cacheLeaseRoomId, setCacheLeaseRoomId] = useState<
-    string | undefined
-  >();
-  if (
-    cacheLeaseRoomId !== room.id &&
-    (previewCacheEnabled || cacheLeaseRoomId !== undefined)
-  ) {
-    setCacheLeaseRoomId(previewCacheEnabled ? room.id : undefined);
-  }
-  const keepCacheLease = previewCacheEnabled || cacheLeaseRoomId === room.id;
-  const listId = previewCacheEnabled
-    ? `preview:${room.id}`
-    : recording && (savesDanmaku || recordingDanmakuStatus?.since)
-      ? activeRecordingId
-      : undefined;
-  const danmakuListVisibility = useDanmakuListVisibility(listId);
+  const danmakuListVisibility = useDanmakuListVisibility(danmakuSource.listId);
   const mediaClock = useRecordingMediaRange(
     activeRecordingId ?? displayedTrack?.id,
     previewVideo,
@@ -176,6 +155,7 @@ export default function PreviewModal({
     requestedPlaybackRef,
     lastSeekCommitRef,
     handleSeekIntent,
+    handleTimelineGesture,
     handleSeekCommit,
     handleSeekTail,
     handleSeekError,
@@ -188,22 +168,13 @@ export default function PreviewModal({
     previewVideo,
   );
   const {
-    danmakuVisible,
-    danmakuOpacity,
-    danmakuDensity,
-    danmakuFontScale,
-    danmakuSpeedMultiplier,
-    setDanmakuVisible,
-    setDanmakuOpacity,
-    setDanmakuDensity,
-    setDanmakuFontScale,
-    setDanmakuSpeedMultiplier,
+    danmakuDisplay,
     liveDanmaku,
+    previewToken,
     danmakuMessages,
     danmakuGaps,
     trackGaps,
     streamHealth,
-    displayedDanmakuStatus,
     getDanmakuTimeMs,
   } = usePreviewDanmaku(
     room.id,
@@ -211,8 +182,7 @@ export default function PreviewModal({
     seekPlayback,
     previewVideo,
     previewFrameGenerationRef,
-    recordingDanmakuStatus,
-    keepCacheLease,
+    danmakuSource,
   );
   const screenshot = useVideoScreenshot(
     previewVideo,
@@ -251,36 +221,19 @@ export default function PreviewModal({
     segmentPreviewActive.current = false;
     handleSeekCommit(target, indicatorSecond);
   };
-  const previewDanmakuLease = liveDanmaku.lease;
-  const readPage = useMemo(() => {
-    if (!previewDanmakuLease) return previewCacheEnabled ? null : undefined;
-    const readCachePage = (cursor: string, signal: AbortSignal) =>
-      fetchPreviewDanmakuListPage(
-        room.id,
-        previewDanmakuLease.token,
-        cursor,
-        signal,
-      );
-    if (previewCacheEnabled) return readCachePage;
-    return listId && keepCacheLease
-      ? createRecordingPreviewListReader(listId, readCachePage)
-      : undefined;
-  }, [
-    previewDanmakuLease,
-    room.id,
-    previewCacheEnabled,
-    keepCacheLease,
-    listId,
-  ]);
+  const readPage = useMemo(
+    () => danmakuSource.reader(liveDanmaku.lease?.token),
+    [danmakuSource, liveDanmaku.lease],
+  );
   const danmakuList = useDanmakuListModal({
     visibility: danmakuListVisibility,
     suspended: pictureInPicture,
     playerWidth: modalWidth,
     live: true,
     onSeek: seekManually,
-    seekDisabled: previewCacheEnabled,
+    seekDisabled: !recording,
     readPage,
-    previewOnly: previewCacheEnabled,
+    previewOnly: danmakuSource.previewOnly,
     centerPlayer: portrait,
     toggleTitle: shortcutTitle("弹幕列表", previewBinding(shortcutOverrides, "toggleDanmaku")),
   });
@@ -337,14 +290,18 @@ export default function PreviewModal({
   };
   const canStart = !recording && onAir && !busy && !recentStop;
   const canStop = recording && !busy;
-  const confirmationOpen = canStop && !pictureInPicture && stopConfirmationRoom === room.id;
-  if (stopConfirmationRoom && !confirmationOpen) setStopConfirmationRoom(undefined);
+  const stopSession = canStop && !pictureInPicture ? activeRecordingId ?? room.id : null;
+  const [panelSession, setPanelSession] = useState(stopSession);
+  if (panelSession !== stopSession) {
+    setPanelSession(stopSession);
+    setStopPanel(null);
+  }
   usePreviewShortcuts({
     enabled: !pictureInPicture,
     anchor: shortcutAnchor,
     playerPortalId,
     selectionActive: () => trackControls.current?.selectionActive ?? false,
-    dismissConfirmation: confirmationOpen ? () => setStopConfirmationRoom(undefined) : undefined,
+    dismissConfirmation: stopPanel ? () => setStopPanel(null) : undefined,
     run(action) {
       switch (action) {
         case "startRecording":
@@ -353,14 +310,13 @@ export default function PreviewModal({
           break;
         case "stopRecording":
           if (!canStop) return false;
-          setStopConfirmationRoom(room.id);
+          setStopPanel("now");
           break;
         case "screenshot":
           if (!screenshot.enabled || screenshot.saving) return false;
           void screenshot.takeScreenshot();
           break;
         case "toggleDanmaku":
-          if (!listId) return false;
           danmakuList.toggleList();
           break;
         case "pictureInPicture":
@@ -418,41 +374,14 @@ export default function PreviewModal({
                 tooltip={shortcutTitle("截图", previewBinding(shortcutOverrides, "screenshot"))}
               />
               {danmakuList.toggle}
-              <Popover
-                trigger="click"
-                placement="bottomRight"
-                content={
-                  <DanmakuSettings
-                    compact
-                    visible={danmakuVisible}
-                    opacity={danmakuOpacity}
-                    density={danmakuDensity}
-                    fontScale={danmakuFontScale}
-                    speedMultiplier={danmakuSpeedMultiplier}
-                    statusText={
-                      displayedDanmakuStatus &&
-                      (recording ||
-                        displayedDanmakuStatus.state !== "collecting")
-                        ? danmakuStateText(displayedDanmakuStatus.state)
-                        : undefined
-                    }
-                    onVisibleChange={setDanmakuVisible}
-                    onOpacityChange={setDanmakuOpacity}
-                    onDensityChange={setDanmakuDensity}
-                    onFontScaleChange={setDanmakuFontScale}
-                    onSpeedMultiplierChange={setDanmakuSpeedMultiplier}
-                  />
-                }
-              >
-                <Tooltip title="弹幕设置">
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label="弹幕设置"
-                    icon={<CommentOutlined />}
-                  />
-                </Tooltip>
-              </Popover>
+              <DanmakuSettingsPopover
+                showHeatmapSwitch={recording}
+                {...danmakuDisplay.settingsProps}
+                statusText={previewDanmakuStatusText(
+                  recording ? recordingDanmakuStatus : null,
+                  seekPlayback ? null : liveDanmaku.status,
+                )}
+              />
               <Tooltip title={shortcutTitle("画中画", previewBinding(shortcutOverrides, "pictureInPicture"))}>
                 <Button
                   type="text"
@@ -508,6 +437,8 @@ export default function PreviewModal({
               />
             </div>
             <PreviewRecordingTrack
+              pictureInPicture={pictureInPicture}
+              previewToken={previewToken}
               ref={trackControls}
               shortcutOverrides={shortcutOverrides}
               roomId={room.id}
@@ -522,6 +453,7 @@ export default function PreviewModal({
               displayPreview={displayPreview}
               recording={recording}
               handleSeekIntent={handleSeekIntent}
+              handleTimelineGesture={handleTimelineGesture}
               handleSeekCommit={seekManually}
               seekPlayback={seekPlayback}
               seekIndexState={seekIndexState}
@@ -534,27 +466,19 @@ export default function PreviewModal({
           </div>
           <div className="lr-preview-modal__footer">
             {recording ? (
-              <Popconfirm
-                title="确定停止当前录制？"
-                open={confirmationOpen}
-                onOpenChange={(open) => setStopConfirmationRoom(open && canStop ? room.id : undefined)}
-                onConfirm={handleStop}
-                destroyOnHidden
-                cancelButtonProps={{ autoFocus: true }}
-              >
-                <Button
-                  size="small"
-                  danger
-                  className="lr-record-stop-button"
-                  icon={<RecordingStopIcon />}
-                  loading={busy && actingAction === "stop"}
-                  disabled={!canStop}
-                  title={shortcutTitle("停止录制", previewBinding(shortcutOverrides, "stopRecording"))}
-                >
-                  停止录制（
-                  {playbackClock(trackElapsedSeconds)}）
-                </Button>
-              </Popconfirm>
+              <RoomStopButton
+                key={activeRecordingId ?? room.id}
+                room={live}
+                loading={busy && actingAction === "stop"}
+                onStop={handleStop}
+                preview={{
+                  elapsed: playbackClock(trackElapsedSeconds),
+                  shortcutTitle: shortcutTitle("停止录制", previewBinding(shortcutOverrides, "stopRecording")),
+                  disabled: !canStop,
+                  panel: stopPanel,
+                  setPanel: setStopPanel,
+                }}
+              />
             ) : (
               <Space>
                 <Tooltip title={shortcutTitle(
@@ -633,7 +557,7 @@ export default function PreviewModal({
             onSeekRetry={handleSeekRetry}
             onLiveFirstFrame={handleLiveFirstFrame}
           />
-          {danmakuVisible ? (
+          {danmakuDisplay.layerProps.visible ? (
             <div className="lr-preview-danmaku-overlay">
               <DanmakuLayer
                 messages={seekPlayback ? danmakuMessages : liveDanmaku.messages}
@@ -642,10 +566,7 @@ export default function PreviewModal({
                   seekPlayback ? getDanmakuTimeMs : liveDanmaku.getTimeMs
                 }
                 getVideo={() => previewVideo}
-                maxBullets={danmakuDensity}
-                fontScale={danmakuFontScale}
-                speedMultiplier={danmakuSpeedMultiplier}
-                opacity={danmakuOpacity}
+                {...danmakuDisplay.layerProps}
                 resetKey={
                   seekPlayback?.generation ?? `live:${liveDanmaku.resetKey}`
                 }

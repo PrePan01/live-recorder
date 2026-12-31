@@ -42,7 +42,7 @@ export class FakeRecordingEngine implements RecordingEngine {
         await writeFile(outputPath, flv.subarray(0, 13)); // FLV header 先落盘
         written = 13;
       }
-      yield { type: 'file_created', filePath: outputPath };
+      yield { type: 'file_created', filePath: outputPath, readFileSize: () => written };
     }
     const segmentStart = written;
     let mediaMs = resume?.timestampOffsetMs ?? 0;

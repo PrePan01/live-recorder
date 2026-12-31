@@ -139,6 +139,17 @@
   text-align: center;
 }
 
+.lr-preview-modal__footer .lr-room-stop {
+  width: min(184px, 100%);
+  margin-inline: auto;
+}
+
+.lr-preview-modal__footer .lr-room-stop > button {
+  width: 100%;
+  container-type: inline-size;
+  padding-inline: 0;
+}
+
 .lr-preview-modal__action-button.ant-btn {
   width: 100px;
 }

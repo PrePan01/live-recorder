@@ -9,6 +9,7 @@ export interface ErrorDiagnostic {
   source: string;
   message: string;
   stack?: string;
+  componentStack?: string;
   firstSeenAt: number;
   lastSeenAt: number;
   count: number;
@@ -67,6 +68,7 @@ function load(): ErrorDiagnostic[] {
         source: input.source,
         message: input.message,
         ...(typeof input.stack === 'string' ? { stack: input.stack } : {}),
+        ...(typeof input.componentStack === 'string' ? { componentStack: input.componentStack } : {}),
         firstSeenAt: input.firstSeenAt!,
         lastSeenAt: input.lastSeenAt!,
         count: input.count!,
@@ -98,16 +100,17 @@ function persist(): void {
 }
 
 /** Do not persist URLs containing credentials or common secret-bearing fields. */
-function redact(value: string): string {
+function redact(value: string, maxLength = 2_000): string {
   return value
     .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[redacted]@')
     .replace(/([?&](?:token|access_token|password|cookie|authorization)=)[^&#\s]+/gi, '$1[redacted]')
     .replace(/(authorization|cookie|password)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
-    .slice(0, 2_000);
+    .slice(0, maxLength);
 }
 
 function details(reason: unknown): { message: string; stack?: string } {
-  if (reason instanceof Error) return { message: redact(reason.message || reason.name), stack: redact(reason.stack ?? '').slice(0, 4_000) || undefined };
+  if (reason instanceof Error || reason instanceof DOMException)
+    return { message: redact(reason.message || reason.name), stack: redact(reason.stack ?? '', 4_000) || undefined };
   return { message: redact(String(reason)) };
 }
 
@@ -118,8 +121,9 @@ export function isExpectedCancellation(reason: unknown): boolean {
     ((reason as { code?: unknown }).code === 'ERR_CANCELED' || (reason as { name?: unknown }).name === 'AbortError');
 }
 
-export function reportError(source: string, reason: unknown): ReportedError {
+export function reportError(source: string, reason: unknown, reactComponentStack?: string | null): ReportedError {
   const { message, stack } = details(reason);
+  const componentStack = reactComponentStack ? redact(reactComponentStack, 4_000) : undefined;
   // The message is the stable cross-browser stack summary. Full JS stacks contain
   // caller line numbers, which would turn one repeated failure into a storm.
   // Legacy totals cannot be split retrospectively, even if their first version matches.
@@ -130,9 +134,10 @@ export function reportError(source: string, reason: unknown): ReportedError {
     diagnostic.lastSeenAt = now;
     diagnostic.count += 1;
     diagnostic.stack = stack;
+    diagnostic.componentStack = componentStack;
     diagnostic.context = { ...context };
   } else {
-    diagnostic = { key, source, message, stack, firstSeenAt: now, lastSeenAt: now, count: 1, aggregationScope: 'app-version', context: { ...context } };
+    diagnostic = { key, source, message, stack, ...(componentStack ? { componentStack } : {}), firstSeenAt: now, lastSeenAt: now, count: 1, aggregationScope: 'app-version', context: { ...context } };
   }
   entries = [diagnostic, ...entries.filter((entry) => entry !== diagnostic)].slice(0, MAX_ENTRIES);
   const lastNotice = notifiedAt.get(key);

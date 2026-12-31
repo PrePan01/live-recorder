@@ -75,6 +75,7 @@ export interface Settings {
   theme?: ThemePreference;
   floatingRecorderSize?: number;
   notifications?: NotificationPreference;
+  delayedStopEnabled?: boolean;
   confirmAfterComplete?: boolean;
   preventSleepWhileRecording?: boolean;
   highlightBufferSeconds?: number;
@@ -96,6 +97,7 @@ export interface SettingsDefaults {
     | "danmaku"
     | "theme"
     | "floatingRecorderSize"
+    | "delayedStopEnabled"
     | "confirmAfterComplete"
     | "preventSleepWhileRecording"
     | "highlightBufferSeconds"
@@ -142,6 +144,7 @@ export interface SettingsInput {
   huyaCookie?: string;
   theme?: ThemePreference;
   floatingRecorderSize?: number;
+  delayedStopEnabled?: boolean;
   confirmAfterComplete?: boolean;
   preventSleepWhileRecording?: boolean;
   highlightBufferSeconds?: number;

@@ -15,14 +15,23 @@ it('returns evidence, subtracts earlier missing time, and summarizes without loa
     services.recordings.insertGap({ recordingId: rec.id, startedAt: at(60), endedAt: at(120), missingMs: 60000, kind: 'source_stall' });
     const evidence = JSON.stringify({ cause: { code: 'NETWORK_UNAVAILABLE' } });
     services.recordings.insertGap({ recordingId: rec.id, startedAt: at(180), endedAt: at(190), missingMs: 10000, kind: 'stream_disconnect', evidence });
+    services.recordings.insertGap({ recordingId: rec.id, startedAt: at(200), endedAt: at(230), missingMs: 30000, kind: 'recording_tail' });
     const gaps = (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/gaps`, headers })).json();
+    expect(gaps.gaps).toHaveLength(2);
     expect(gaps.gaps[1]).toMatchObject({ positionMs: 120000, estimated: true, evidence });
     const lists = vi.spyOn(services.recordings, 'listGaps');
     const list = (await app.inject({ method: 'GET', url: '/api/v1/recordings', headers })).json();
-    expect(list.items[0].gapSummary).toMatchObject({ gapCount: 2, totalMissingMs: 70000 });
+    expect(list.items[0].gapSummary).toMatchObject({ gapCount: 2, totalMissingMs: 70000, estimated: true });
     expect(lists).not.toHaveBeenCalled();
+    // 原始累计值还包含未单独记明细的短中断，不能只保留有明细的 70 秒。
+    const saved = services.recordings.update(rec.id, { state: 'completed', endedAt: at(230), missingMs: 100250 });
+    expect(saved).toMatchObject({ gapCount: 2, missingMs: 70250, gapSummary: { gapCount: 2, totalMissingMs: 70250, estimated: false } });
+    const detail = (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/gaps`, headers })).json();
+    expect(detail.summary).toMatchObject({ gapCount: 2, totalMissingMs: 70250, unlocatedMissingMs: 250 });
     const empty = (await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku`, headers })).json();
     expect(empty.status).toMatchObject({ recordingId: rec.id, state: 'unavailable' });
+    const heat = await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku/heatmap`, headers });
+    expect(heat.json()).toMatchObject({ reset: true, counts: [] });
     const bad = await app.inject({ method: 'GET', url: `/api/v1/recordings/${rec.id}/danmaku?cursor=-1`, headers });
     expect(bad.statusCode).toBe(422);
   } finally { await app.close(); }
@@ -56,6 +65,11 @@ it('keeps history and playback aware of legacy danmaku after migrating both file
     expect(response.statusCode).toBe(200);
     expect(response.json().messages).toEqual([message]);
     expect(response.json().gaps).toEqual(gaps);
+    const url = `/api/v1/recordings/${rec.id}/danmaku/heatmap`;
+    const heat = (await app.inject({ method: 'GET', url, headers })).json();
+    expect(heat).toEqual({ reset: true, counts: [[0, 1]], version: expect.any(String) });
+    const delta = await app.inject({ method: 'GET', url: url + '?since=' + heat.version, headers });
+    expect(delta.json()).toEqual({ reset: false, counts: [], version: heat.version });
     expect(await readFile(path.join(dir, '.danmaku', 'rec.danmaku.jsonl'), 'utf8')).toContain('old');
     await expect(readFile(path.join(dir, 'rec.danmaku.jsonl'))).rejects.toThrow();
     await expect(readFile(path.join(dir, 'rec.danmaku.jsonl.gaps.json'))).rejects.toThrow();

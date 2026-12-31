@@ -192,9 +192,11 @@ export async function batchDeleteRecordings(
   return data;
 }
 
-export async function exportRecordingsCsv(): Promise<string> {
-  const res = await http.get("/recordings/export", { responseType: "blob" });
-  return (res.data as Blob).text();
+export async function exportRecordingsCsv(
+  directory: string,
+  fileName: string,
+): Promise<void> {
+  await http.post("/recordings/export", { directory, fileName }, { timeout: 0 });
 }
 
 export async function openRecordingDirectory(id: string): Promise<void> {
@@ -217,7 +219,11 @@ export async function renameRecording(
   return data.recording;
 }
 
-export async function deleteRecording(id: string): Promise<void> {
+export async function deleteRecording(id: string, recordOnly=false): Promise<void> {
+  if(recordOnly) {
+    await http.post(`/recordings/${id}/remove-history`);
+    return;
+  }
   await http.delete(`/recordings/${id}`);
 }
 

@@ -7,6 +7,8 @@ import {
   roomPolicyPatch,
 } from "./roomPolicy";
 
+const settings = { autoUpload: true, danmaku: { enabled: true } };
+
 describe("restore-default baseline", () => {
   it("shares one baseline with roomPolicy defaults", () => {
     expect(DEFAULT_ROOM_POLICY).toEqual(roomPolicy());
@@ -21,8 +23,8 @@ describe("restore-default baseline", () => {
     });
   });
   it("hides restore-default at defaults and shows it on any deviation", () => {
-    expect(isDefaultPolicy(roomPolicy())).toBe(true);
-    expect(isDefaultPolicy({})).toBe(true);
+    expect(isDefaultPolicy(roomPolicy(), settings)).toBe(true);
+    expect(isDefaultPolicy({}, settings)).toBe(true);
     const deviations = [
       { enabled: false },
       { autoRecord: true },
@@ -34,11 +36,11 @@ describe("restore-default baseline", () => {
       { quality: "720p" as const },
     ];
     for (const patch of deviations) {
-      expect(isDefaultPolicy({ ...DEFAULT_ROOM_POLICY, ...patch })).toBe(false);
+      expect(isDefaultPolicy({ ...DEFAULT_ROOM_POLICY, ...patch }, settings)).toBe(false);
     }
     // 历史数据房间：任一项落库后又回到默认值即重新视为无覆盖。
     expect(
-      isDefaultPolicy({ ...DEFAULT_ROOM_POLICY, quality: null, enabled: true }),
+      isDefaultPolicy({ ...DEFAULT_ROOM_POLICY, quality: null, enabled: true }, settings),
     ).toBe(true);
   });
 });
@@ -56,12 +58,18 @@ describe("room policies", () => {
     });
   });
   it("keeps hidden upload choices untouched and uses inheritance for re-enabling", () => {
-    expect(isDefaultPolicy({ uploadEnabled: true })).toBe(true);
-    expect(isDefaultPolicy({ uploadEnabled: false }, false)).toBe(true);
-    expect(roomPolicyPatch({ enabled: false, uploadEnabled: false }, false)).toEqual({ enabled: false });
-    expect(roomPolicyPatch({ enabled: false }, true)).toEqual({ enabled: false });
-    expect(roomPolicyPatch({ uploadEnabled: true }, true)).toEqual({ uploadEnabled: null });
-    expect(roomPolicyPatch({ uploadEnabled: false }, true)).toEqual({ uploadEnabled: false });
+    expect(isDefaultPolicy({ uploadEnabled: true }, settings)).toBe(true);
+    expect(isDefaultPolicy({ uploadEnabled: false }, { autoUpload: false })).toBe(true);
+    expect(roomPolicyPatch({ enabled: false, uploadEnabled: false }, { autoUpload: false })).toEqual({ enabled: false });
+    expect(roomPolicyPatch({ enabled: false }, settings)).toEqual({ enabled: false });
+    expect(roomPolicyPatch({ uploadEnabled: true }, settings)).toEqual({ uploadEnabled: null });
+    expect(roomPolicyPatch({ uploadEnabled: false }, settings)).toEqual({ uploadEnabled: false });
+  });
+  it.each([true, false, null])("omits hidden danmaku changes from batch writes (%s)", (danmakuEnabled) => {
+    const patch = { danmakuEnabled, uploadEnabled: false };
+    expect(roomPolicyPatch(patch, null)).toEqual({});
+    expect(roomPolicyPatch(patch, { autoUpload: true, danmaku: { enabled: false } })).toEqual({ uploadEnabled: false });
+    expect(roomPolicyPatch(patch, settings)).toEqual(patch);
   });
   it("bounds batch concurrency and retries only failed rooms", async () => {
     let active = 0;

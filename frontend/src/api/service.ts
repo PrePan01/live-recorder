@@ -16,9 +16,14 @@ export async function fetchServiceStatus(): Promise<ServiceStatus> {
   return data.serviceStatus;
 }
 
-export async function fetchRecordingDownloadSpeed(): Promise<number> {
-  const { data } = await http.get<{ bytesPerSecond: number }>('/service/download-speed');
-  return data.bytesPerSecond;
+export interface RecordingStats {
+  bytesPerSecond: number;
+  recordingSizes: Record<string, number>;
+}
+
+export async function fetchRecordingStats(signal: AbortSignal): Promise<RecordingStats> {
+  const { data } = await http.get<RecordingStats>('/service/download-speed', { signal });
+  return data;
 }
 
 export async function fetchSelfCheck(): Promise<SelfCheckItem[]> {

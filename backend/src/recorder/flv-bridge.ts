@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { FlvAssembler } from "./flv-assembler.js";
-import { sameAudioConfig, videoParameterSets } from "./flv-config.js";
+import { aacFrameMs, sameAudioConfig, videoParameterSets } from "./flv-config.js";
 import { compatibleFlv, flvTagTimestamp, hashVideoPacket, keyframeHash,
   type FlvAlignment, type FlvJoinState, type inspectFlv } from "./flv-handoff.js";
 import { isFlvSequenceHeader, isFlvVideoKeyframe } from "./flv-tags.js";
@@ -45,7 +45,7 @@ function continuous(tags: Buffer[], nominal: number): boolean {
 export function bridgeFromFlv(old: FlvJoinState, next: Probe, window: Buffer) {
   const tail = old.videoTail, right = next.firstVideo, audio = next.firstAudio;
   if (!tail || !old.avcSets || !old.audio || !old.lastAudio || old.audioTimestamp === undefined ||
-      !right || !audio || !isFlvVideoKeyframe(right) || !compatibleFlv(old, next.state)) return;
+      !right || !audio || (!isFlvVideoKeyframe(right) && !next.alignment) || !compatibleFlv(old, next.state)) return;
   const tags = new FlvAssembler().push(window);
   if (tags.shift()?.toString("ascii", 0, 3) !== "FLV") return;
   const video: Buffer[] = [], sound: Buffer[] = [];
@@ -71,10 +71,8 @@ export function bridgeFromFlv(old: FlvJoinState, next: Probe, window: Buffer) {
   const left = uniqueIndex(sound, tag => tag.subarray(13, -4).equals(old.lastAudio!));
   const rightIndex = uniqueIndex(sound, tag => tag.subarray(13, -4).equals(audio.subarray(13, -4)));
   let measured: { missingMs: number } | undefined;
-  const rate = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
-    16000, 12000, 11025, 8000, 7350][(old.audio.readUInt16BE(2) >> 7) & 15];
-  if (!rate || old.audio[2]! >> 3 !== 2 || (old.audio[3]! & 7)) return;
-  const duration = 1024000 / rate;
+  const duration = aacFrameMs(old.audio);
+  if (!duration) return;
   if (left >= 0 && rightIndex > left && continuous(sound.slice(left, rightIndex + 1), duration)) {
     measured = { missingMs: Math.round((rightIndex - left - 1) * duration) };
   }
@@ -82,7 +80,11 @@ export function bridgeFromFlv(old: FlvJoinState, next: Probe, window: Buffer) {
   const rightHash = keyframeHash(right, 0, old);
   const key = (hash: string | undefined) => uniqueIndex(video,
     t => isFlvVideoKeyframe(t) && keyframeHash(t, 0, old) === hash);
-  const start = key(leftHash), end = key(rightHash);
+  const start = key(leftHash);
+  // For a verified overlapping GOP only audio may need repair. In that case
+  // require the exact next coded picture at the predicted position.
+  const end = isFlvVideoKeyframe(right) ? key(rightHash) : start + tail.packets;
+  if (!video[end] || keyframeHash(video[end]!, 0, old) !== rightHash) return measured;
   const from = start + tail.packets;
   if (start < 0 || end < from) return measured;
   const proof = createHash("sha256");
@@ -95,7 +97,19 @@ export function bridgeFromFlv(old: FlvJoinState, next: Probe, window: Buffer) {
   const locate = (unit: Buffer, at: number) => uniqueIndex(sound,
     t => Math.abs(time(t) + shift - at) <= 2 && t.subarray(13, -4).equals(unit));
   const leftAudio = locate(old.lastAudio, old.audioTimestamp);
-  const rightAudio = locate(audio.subarray(13, -4), time(audio) + offsetMs);
+  if (next.alignment && Math.abs(offsetMs - next.alignment.offsetMs) > 2) return measured;
+  let audioOffsetMs = next.alignment?.audioOffsetMs ?? offsetMs;
+  let rightAudio = locate(audio.subarray(13, -4), time(audio) + audioOffsetMs);
+  // Independent audio clocks require three consecutive matching AAC units,
+  // with a unique position and stable spacing in the same TS window.
+  if (rightAudio < 0 && rightIndex >= 0 && next.audioBoundary.length === 3) {
+    const match = time(sound[rightIndex]!) + shift - time(audio);
+    if (next.audioBoundary.every((tag, i) => sound[rightIndex + i] &&
+        locate(tag.subarray(13, -4), time(tag) + match) === rightIndex + i)) {
+      audioOffsetMs = match;
+      rightAudio = rightIndex;
+    }
+  }
   if (leftAudio < 0 || rightAudio <= leftAudio) return measured;
   const span = video.slice(start, end + 1);
   if (!span.every(tag => validAvc(tag, old.avcSets!)) ||
@@ -109,7 +123,7 @@ export function bridgeFromFlv(old: FlvJoinState, next: Probe, window: Buffer) {
     tag.writeUIntBE(stamp & 0xffffff, 4, 3);
     tag[7] = stamp >>> 24;
   }
-  const alignment: FlvAlignment = { offsetMs, videoThroughMs: tail.timestamp,
+  const alignment: FlvAlignment = { offsetMs, audioOffsetMs, videoThroughMs: tail.timestamp,
     audioThroughMs: old.audioTimestamp, bridge };
   return { alignment, frames: end - from };
 }

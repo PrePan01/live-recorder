@@ -1,11 +1,16 @@
 import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { loadSeekIndex, lookupSeekEntry, pickFeedSeqHeaders, type SeekEntry } from '../storage/seek-index.js';
+import { loadSeekIndex, lookupSeekEntry, pickFeedSeqHeaders, type SeekEntry, type SeekIndexReader } from '../storage/seek-index.js';
 
 const READ_CHUNK = 256 * 1024;
 const MAX_TAG = 16 * 1024 * 1024;
 /** 业务要求 <1s，预留 200ms 给容器时间基与音视频帧边界。 */
 export const CLIP_BOUNDARY_TOLERANCE_SECONDS = 0.8;
+
+export interface FlvPreviewContext {
+  reader: SeekIndexReader;
+  origin?: { version: string; second: number };
+}
 
 export interface FlvClipSource {
   filePath: string;
@@ -32,14 +37,22 @@ export function createFlvSnapshotStream(source: FlvClipSource): Readable {
 }
 
 /** 入队前固定文件身份与尾界，录制结束改名或用户删除源记录不会换掉已提交的媒体。 */
-export async function openFlvClipSource(filePath: string): Promise<FlvClipSource | null> {
+export async function openFlvClipSource(filePath: string, preview?: { context: FlvPreviewContext; signal: AbortSignal }): Promise<FlvClipSource | null> {
   if (!/\.flv$/i.test(filePath)) return null;
   const handle = await open(filePath, 'r');
   try {
-    const tail = (await handle.stat()).size;
-    const index = await loadSeekIndex(filePath);
-    const frameRate = await readFrameRate(handle);
-    const originSecond = await readMediaOrigin(handle, tail);
+    const info = await handle.stat();
+    const tail = info.size;
+    const fileVersion = [info.dev, info.ino, tail, info.mtimeMs, info.ctimeMs].join(':');
+    const index = await (preview ? preview.context.reader.load() : loadSeekIndex(filePath));
+    preview?.signal.throwIfAborted();
+    // Only clip export needs the source frame rate. Without an index the
+    // bounded preview fallback starts from byte zero and needs no origin.
+    const frameRate = preview ? undefined : await readFrameRate(handle);
+    const cached = preview?.context.origin;
+    const originSecond = cached?.version === fileVersion ? cached.second
+      : preview && !index.entries.length ? undefined : await readMediaOrigin(handle, tail, preview?.signal);
+    if (preview && originSecond !== undefined) preview.context.origin = { version: fileVersion, second: originSecond };
     return { filePath, handle, tail, index, ...(frameRate ? { frameRate } : {}),
       ...(originSecond === undefined ? {} : { originSecond }), close: () => handle.close() };
   } catch (error) {
@@ -52,7 +65,7 @@ function timestamp(tag: Buffer): number {
   return (tag.readUIntBE(4, 3) + tag[7]! * 0x1000000) >>> 0;
 }
 
-function setTimestamp(tag: Buffer, ms: number): void {
+export function setTimestamp(tag: Buffer, ms: number): void {
   tag.writeUIntBE(ms & 0xffffff, 4, 3);
   tag[7] = (ms >>> 24) & 255;
 }
@@ -88,7 +101,7 @@ async function readFrameRate(handle: Awaited<ReturnType<typeof open>>): Promise<
 }
 
 /** 与 FFmpeg 一样用首个媒体 PTS 定义相对时间轴；序列头的 0 时间戳不属于媒体。 */
-async function readMediaOrigin(handle: Awaited<ReturnType<typeof open>>, tail: number): Promise<number | undefined> {
+async function readMediaOrigin(handle: Awaited<ReturnType<typeof open>>, tail: number, signal?: AbortSignal): Promise<number | undefined> {
   const header = Buffer.alloc(13);
   if ((await handle.read(header, 0, 13, 0)).bytesRead !== 13 || header.toString('ascii', 0, 3) !== 'FLV') return undefined;
   const needAudio = Boolean(header[4]! & 4);
@@ -96,6 +109,7 @@ async function readMediaOrigin(handle: Awaited<ReturnType<typeof open>>, tail: n
   let audio: number | undefined;
   let video: number | undefined;
   for (let position = 13; position + 16 <= tail && position < 1024 * 1024;) {
+    signal?.throwIfAborted();
     const tag = Buffer.alloc(16);
     if ((await handle.read(tag, 0, 16, position)).bytesRead !== 16) return undefined;
     const size = 15 + tag.readUIntBE(1, 3);
@@ -111,7 +125,14 @@ async function readMediaOrigin(handle: Awaited<ReturnType<typeof open>>, tail: n
   return undefined;
 }
 
+export interface FlvPreviewFrame {
+  sequence: Buffer;
+  tag: Buffer;
+  nalSize: number;
+}
+
 export interface FlvClipInput {
+  previewFrame?: FlvPreviewFrame;
   /** 归零基准是关键帧 DTS，精确模式按相对 PTS 剪裁。 */
   baseSecond: number;
   keyframeSecond: number;
@@ -123,6 +144,7 @@ export interface FlvClipInput {
 /** 只信任与真实字节严格匹配的索引。失效/不支持的 FLV 交回标准 FFmpeg 路径。 */
 export async function prepareFlvClipInput(
   source: FlvClipSource, startSecond: number, endSecond: number, preferCopy: boolean,
+  keyframeOnly = false,
 ): Promise<FlvClipInput | null> {
   try {
     const { entries, seqs } = source.index;
@@ -142,6 +164,7 @@ export async function prepareFlvClipInput(
     let tag: Buffer;
     const tail = source.tail;
     let nalSize = 0;
+    let videoSequence: Buffer | undefined;
     const frameRate = source.frameRate;
     {
       const head = Buffer.alloc(13);
@@ -157,6 +180,7 @@ export async function prepareFlvClipInput(
         if (sequence[0] !== header.k || sequence[12] !== 0) return null;
         if (header.k === 9) {
           if (sequence[11] !== 0x17 || sequence.length < 25) return null;
+          videoSequence = sequence;
           nalSize = (sequence[20]! & 3) + 1;
         }
         setTimestamp(sequence, 0);
@@ -166,26 +190,41 @@ export async function prepareFlvClipInput(
     }
     const pts = entry.t + compositionTime(tag);
     let idr = false;
+    let independent = keyframeOnly && (nalSize === 1 || nalSize === 2 || nalSize === 4);
     // FLV keyframe 标记可能属于 open GOP；只有真实 IDR 才允许无损复制起播。
-    for (let offset = 16; nalSize && offset + nalSize < tag.length - 4;) {
+    let offset = 16;
+    while (nalSize && offset + nalSize < tag.length - 4) {
       const size = tag.readUIntBE(offset, nalSize);
       offset += nalSize;
-      if (size <= 0 || offset + size > tag.length - 4) break;
-      if ((tag[offset]! & 31) === 5) idr = true;
+      if (size <= 0 || offset + size > tag.length - 4) { independent = false; break; }
+      const type = tag[offset]! & 31;
+      if (type === 5) idr = true;
+      // In-band parameter sets or inter slices must never modify a reused decoder.
+      else if (type !== 6 && type !== 9 && type !== 12) independent = false;
       offset += size;
     }
-    const changes = seqs.some(sequence => sequence.b > entry.b && sequence.t <= (endSecond + origin) * 1000);
+    const changes = !keyframeOnly && seqs.some(sequence => sequence.b > entry.b && sequence.t <= (endSecond + origin) * 1000);
     const copySafe = idr && !changes && Math.abs(pts / 1000 - origin - startSecond) <= CLIP_BOUNDARY_TOLERANCE_SECONDS && pts / 1000 - origin < endSecond;
+    // 悬浮预览已读到完整首帧，无需再读后续音视频标签。
+    if (keyframeOnly) setTimestamp(tag, 0);
     return {
+      ...(independent && idr && videoSequence && offset === tag.length - 4
+        ? { previewFrame: { sequence: videoSequence, tag, nalSize } } : {}),
       baseSecond: entry.t / 1000 - origin,
       keyframeSecond: pts / 1000 - origin,
       copySafe,
       ...(frameRate ? { frameRate } : {}),
-      createStream: () => Readable.from(readSelection(handle, prefix, entry, tail, endSecond + origin)),
+      createStream: keyframeOnly
+        ? singleFrameStream(prefix, tag)
+        : () => Readable.from(readSelection(handle, prefix, entry, tail, endSecond + origin)),
     };
   } catch {
     return null;
   }
+}
+
+function singleFrameStream(prefix: Buffer, tag: Buffer) {
+  return () => Readable.from([prefix, tag]);
 }
 
 /** 不限播放速率、按背压馈送；冻结尾界，裁掉在录文件尚未写完的尾标签。 */
