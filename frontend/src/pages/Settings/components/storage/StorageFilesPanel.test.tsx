@@ -1402,6 +1402,20 @@ describe("StorageFilesPanel", () => {
     expect(screen.queryByText("自动清理已暂停")).not.toBeInTheDocument();
   });
 
+  it("受保护列表保留离线和未知的录像并标明状态", async () => {
+    const user = userEvent.setup();
+    const protectedItems = (["offline", "unknown"] as const).map((availability) => ({
+      recordingId: availability, title: availability, roomId: "room-1",
+      roomName: "直播间甲", sizeBytes: MB, paths: [], availability,
+      createdAt: "2026-12-26T00:00:00Z",
+    }));
+    await setStore({ snapshot: makeSnapshot({ enabled: true, protected: protectedItems }) });
+    renderPanel();
+    await user.click(screen.getByRole("button", { name: /受保护的录像，共 2 条/ }));
+    expect(screen.getByText("直播间甲 · 存储设备离线")).toBeInTheDocument();
+    expect(screen.getByText("直播间甲 · 未知")).toBeInTheDocument();
+  });
+
   it("受保护的录像在列表和上限告警中展示保护状态", async () => {
     const user = userEvent.setup();
     const file = { path: "/records/protected.mp4", sizeBytes: 2 * MB };

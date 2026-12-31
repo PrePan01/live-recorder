@@ -524,21 +524,24 @@ export class StorageCleanup {
         effectiveLimitBytes: effective,
       };
     });
-    const protectedViews = this.repo.listProtectedRows().map((row) => {
-      const files = this.services.recordingFiles.manifestEntries(
-        row.recording_id,
-      );
-      const present = files.filter((file) => file.state === "present");
-      return {
+    const protectedViews: StorageSnapshot["protected"] = [];
+    for (const row of this.repo.listProtectedRows()) {
+      const entry = state.recordings.get(row.recording_id);
+      const status = entry?.primaryAvailability ?? "unknown";
+      const files = Array.from(entry?.files.values() ?? [], (file) => file.row);
+      // Keep protection for remaining segments and for files that return later.
+      if (status === "deleted" && !files.length) continue;
+      protectedViews.push({
         recordingId: row.recording_id,
         title: row.stream_title,
         roomId: row.room_id,
         roomName: row.room_name,
-        sizeBytes: present.reduce((sum, file) => sum + file.size_bytes, 0),
-        paths: present.map((file) => file.path),
+        availability: status === "deleted" ? "unknown" : status,
+        sizeBytes: files.reduce((sum, file) => sum + file.size_bytes, 0),
+        paths: files.map((file) => file.path),
         createdAt: row.created_at,
-      };
-    });
+      });
+    }
     const resultViews: StorageResultView[] = this.repo
       .listResultRows(MAX_RECENT_RESULTS)
       .map((row) => ({

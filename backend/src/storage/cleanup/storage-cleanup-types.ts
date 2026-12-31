@@ -201,6 +201,7 @@ export interface StorageSnapshot {
     effectiveLimitBytes: number;
   }>;
   protected: Array<{
+    availability: "available" | "offline" | "unknown";
     recordingId: string;
     title: string;
     roomId: string;

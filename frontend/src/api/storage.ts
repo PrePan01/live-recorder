@@ -83,6 +83,7 @@ export interface StorageUncleanable {
 }
 
 export interface StorageProtected {
+  availability?: "available" | "offline" | "unknown";
   recordingId: string;
   title: string;
   roomId: string;

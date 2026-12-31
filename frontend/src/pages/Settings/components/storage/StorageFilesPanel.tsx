@@ -5,6 +5,7 @@ import { Alert, App, Button, Space, Switch, Typography } from "antd";
 import { fetchRecordings } from "../../../../api/recordings";
 import { RecordingPlaybackModal } from "../../../../components/danmuku/RecordingPlaybackModal";
 import { StorageActionButton } from "../../../../components/StorageActionButton";
+import { availabilityStatus } from "../../../../utils/recording/availability";
 import { useStorageStore } from "../../../../stores/storageStore";
 import type { StorageRoom } from "../../../../api/storage";
 import type { Recording } from "../../../../types/recording";
@@ -583,7 +584,11 @@ export function StorageFilesPanel({ active = true }: { active?: boolean }) {
                           <strong>
                             {item.title || item.recordingId}({size(item.sizeBytes)})
                           </strong>
-                          <span className="lr-settings-note">{item.roomName}</span>
+                          <span className="lr-settings-note">
+                            {item.roomName}
+                            {item.availability && item.availability !== "available" &&
+                              ` · ${availabilityStatus[item.availability].label}`}
+                          </span>
                         </div>
                         <StorageActionButton
                           action="restore"

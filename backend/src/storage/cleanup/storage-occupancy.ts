@@ -31,6 +31,7 @@ export interface EvaluatedFile {
 
 export interface EvaluatedRecording {
   recording: Recording;
+  primaryAvailability?: Availability;
   heldBytes: number;
   manifest: ManifestRow[];
   files: Map<string, EvaluatedFile>;
@@ -100,10 +101,7 @@ export class StorageOccupancyService {
       pendingTrashBytes: 0,
       files: 0,
     };
-    const working = new Map<
-      string,
-      { recording: Recording; heldBytes: number; manifest: ManifestRow[]; files: Map<string, EvaluatedFile>; unmanagedBytes: number }
-    >();
+    const working = new Map<string, EvaluatedRecording>();
     const tasks: ScanTask[] = [];
     for (const recording of recs) {
       const trash = trashByRec.get(recording.id);
@@ -201,6 +199,10 @@ export class StorageOccupancyService {
         const result = checked[index]!;
         const entry = working.get(task.recordingId);
         if (!entry) return;
+        // Keep explicit absence separate from skipped checks (active files, etc.).
+        if (task.target.file === entry.recording.filePath) {
+          entry.primaryAvailability = result.status;
+        }
         if (result.status === 'deleted') return;
         const info = result.info ?? null;
         if (task.kind === 'managed') {

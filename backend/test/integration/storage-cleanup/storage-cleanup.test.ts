@@ -121,6 +121,26 @@ describe("storage cleanup", () => {
     return batch;
   }
 
+  it("hides only confirmed missing protected videos and restores them without re-protecting", async () => {
+    const rec = await makeRecording("keep.mp4", 1, clock.iso(), clock.iso());
+    const cleanup = services.storageCleanup;
+    const initial = await cleanup.protectRecording(rec.id);
+    expect(initial.protected).toMatchObject([{ recordingId: rec.id, availability: "available" }]);
+
+    const moved = directory + "-moved";
+    await rename(directory, moved);
+    expect((await cleanup.snapshot()).protected).toEqual([]);
+    expect(services.recordingFiles.manifestEntries(rec.id)[0]?.state).toBe("present");
+
+    await mkdir(directory);
+    await writeFile(rec.file, "different file");
+    expect((await cleanup.snapshot()).protected).toMatchObject([{ availability: "unknown" }]);
+    await rm(directory, { recursive: true });
+    await rename(moved, directory);
+    expect((await cleanup.snapshot()).protected).toEqual(initial.protected);
+    expect(trash.moved).toEqual([]);
+  });
+
   it("previews, counts down, moves video to recycle bin and preserves history", async () => {
     await services.storageCleanup.setEnabled(true);
     const rec = await makeRecording("one.flv", 2, "2026-08-27T00:00:00.000Z", "2026-08-27T01:00:00.000Z");
