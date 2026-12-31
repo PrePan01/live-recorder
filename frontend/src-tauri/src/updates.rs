@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(not(windows))]
 use tauri_plugin_shell::ShellExt;
 
 const MANIFEST_URL: &str =

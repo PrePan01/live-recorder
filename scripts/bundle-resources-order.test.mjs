@@ -9,18 +9,17 @@ const scriptPath = path.join(root, "frontend/scripts/bundle-resources.mjs");
 const windowsConfPath = path.join(root, "frontend/src-tauri/tauri.windows.conf.json");
 const statusbarPath = path.join(root, "frontend/src/styles/components/statusbar.css");
 
-test("Windows 打包在构建原生回收站助手前准备 WebView2Loader.dll", () => {
+test("Windows 在独立构建并复制回收站助手、准备加载器后生成完整性清单", () => {
   const script = readFileSync(scriptPath, "utf8");
   const loaderCalls = [...script.matchAll(/await ensureWebView2Loader\(\)/g)].map(
     (match) => match.index ?? -1,
   );
   assert.equal(loaderCalls.length, 1, "bundle-resources 应只调用一次 ensureWebView2Loader()");
-  const helperBuild = script.indexOf("'--bin', 'lr-trash-helper'");
-  assert.ok(helperBuild >= 0, "bundle-resources 应包含构建 lr-trash-helper 的步骤");
-  assert.ok(
-    loaderCalls[0] < helperBuild,
-    "ensureWebView2Loader() 必须在构建 lr-trash-helper 之前调用，避免 Tauri 资源校验失败",
-  );
+  const helperBuild = script.indexOf("'--package', 'lr-trash-helper'");
+  const helperCopy = script.indexOf("copyFileSync(helperSource, helperDest)");
+  const integrity = script.indexOf("buildWindowsIntegrity(destDir)");
+  assert.ok(helperBuild >= 0 && helperBuild < helperCopy, "必须先独立构建助手再复制");
+  assert.ok(helperCopy < integrity && loaderCalls[0] < integrity, "生成清单前必须备齐助手和加载器");
 
   const windowsConf = JSON.parse(readFileSync(windowsConfPath, "utf8"));
   const resources = windowsConf.bundle?.resources ?? {};

@@ -87,6 +87,10 @@ function helperCandidates(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): st
   // An explicit override is authoritative so a configured path can never
   // silently fall back to a different helper binary.
   if (explicit && explicit.trim()) return [path.resolve(explicit.trim())];
+  // Development launchers pin the Cargo artifact. An empty value disables
+  // cleanup when Rust is unavailable, even if older binaries are still present.
+  const devHelper = env.LR_DEV_TRASH_HELPER;
+  if (devHelper !== undefined) return devHelper ? [devHelper] : [];
   const list: string[] = [];
   const exeDir = path.dirname(process.execPath);
   list.push(path.join(exeDir, helper));
