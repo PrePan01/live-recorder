@@ -125,11 +125,16 @@ it("设置拦截后可取消或确认离开", async () => {
   });
   await screen.findByText("设置页");
   fireEvent.click(screen.getByText("直播间"));
-  fireEvent.click(await screen.findByText("取消"));
+  const cancel = await screen.findByText("取消");
+  // 关闭弹窗后，离开守卫还要异步重置路由拦截状态。
+  await act(async () => { fireEvent.click(cancel); });
+  expect(prepare).toHaveBeenCalledTimes(1);
   expect(location.pathname).toBe("/settings");
-  await screen.findByText("设置页");
+  expect(screen.getByRole("heading").textContent).toBe("设置页");
   fireEvent.click(screen.getByText("录制历史"));
-  await act(async () => { fireEvent.click(await screen.findByText("离开")); });
+  const approve = await screen.findByText("离开");
+  expect(prepare).toHaveBeenCalledTimes(2);
+  await act(async () => { fireEvent.click(approve); });
   expect(location.pathname).toBe("/history");
   expect(screen.getByRole("heading").textContent).toBe("历史页");
 });
