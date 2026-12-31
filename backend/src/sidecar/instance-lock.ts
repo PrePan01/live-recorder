@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, readFile, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
+import { writeStateFile } from './state-file.js';
 import { APP_VERSION } from './types.js';
 import { nowIso } from '../utils/id.js';
 
@@ -101,7 +102,7 @@ export class InstanceLock {
         this.closeLease();
         return { acquired: false, existing };
       }
-      await this.write();
+      await writeStateFile(this.file, this.info);
       InstanceLock.owners.set(this.file, this);
       return { acquired: true, existing: null };
     } catch (error) {
@@ -169,12 +170,5 @@ export class InstanceLock {
       if (err instanceof SyntaxError) return null;
       throw err;
     }
-  }
-
-  private async write(): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(this.info), 'utf8');
-    await rename(tmp, this.file);
   }
 }
