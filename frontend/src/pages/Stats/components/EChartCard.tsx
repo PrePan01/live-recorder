@@ -2,7 +2,8 @@ import { retryableLazy } from "../../../routes/retryableLazy";
 // 图表卡片组件
 import { Suspense } from "react";
 import type { ReactNode } from "react";
-import { Card, Empty, Spin } from "antd";
+import { Card, Empty } from "antd";
+import { LoadingSpin } from "../../../components/RouteLoading";
 import type { EChartsOption } from "echarts";
 
 const EChartCanvas = retryableLazy(() => import("./EChartCanvas"));
@@ -44,7 +45,7 @@ export function EChartCard({
               role="status"
               aria-label="正在加载统计图表"
             >
-              <Spin />
+              <LoadingSpin />
             </div>
           }
         >
@@ -59,7 +60,7 @@ export function EChartCard({
           ) : null}
           {loading ? (
             <div className="lr-chart__overlay lr-chart__overlay--loading">
-              <Spin />
+              <LoadingSpin />
             </div>
           ) : null}
         </Suspense>

@@ -20,7 +20,7 @@ import { ApiError } from "../../../types/error";
 import { describeError } from "../../../utils/error/errorMap";
 import { RoomSortableProvider } from "../../../components/RoomSortable";
 import { useRoomList } from "../hooks/useRoomList";
-import RouteLoading from "../../../components/RouteLoading";
+import RouteLoading, { LoadingSpin } from "../../../components/RouteLoading";
 import "../rooms.css";
 
 const RoomFilters = retryableLazy(() => import("./RoomFilters"));
@@ -152,7 +152,7 @@ export default function RoomList({
       <Suspense
         fallback={
           <Space className="lr-filter-bar" wrap>
-            <Spin size="small" aria-label="正在加载筛选条件" />
+            <LoadingSpin size="small" aria-label="正在加载筛选条件" />
             {batchActions}
           </Space>
         }

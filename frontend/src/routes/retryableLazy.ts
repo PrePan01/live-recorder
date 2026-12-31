@@ -1,4 +1,4 @@
-import { createElement, lazy, type ComponentType } from "react";
+import { createElement, lazy, useState, type ComponentType } from "react";
 
 export class RouteLoadError extends Error {
   readonly reset: () => void;
@@ -14,7 +14,10 @@ export class RouteLoadError extends Error {
 // boundary catches the error before replacing the failed type so React's own
 // render retries cannot trigger a loop of imports.
 export function retryableLazy<P extends object>(
-  load: () => Promise<{ default: ComponentType<P> }>,
+  load: {
+    (): Promise<{ default: ComponentType<P> }>;
+    peek?: () => { default: ComponentType<P> } | undefined;
+  },
 ) {
   function makeLazy() {
     const page = lazy(async () => {
@@ -31,6 +34,9 @@ export function retryableLazy<P extends object>(
 
   let current = makeLazy();
   return function RetryablePage(props: P) {
-    return createElement(current, props);
+    // A fulfilled import would still suspend on React.lazy's first render.
+    // Pin the chosen type for this mount to avoid remounting a live page.
+    const [Page] = useState(() => load.peek?.()?.default ?? current);
+    return createElement(Page, props);
   };
 }

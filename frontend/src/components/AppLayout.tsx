@@ -82,6 +82,7 @@ export default function AppLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const contentRef = useRef<HTMLDivElement>(null);
+  const selectedItem = ITEMS.find((item) => pathname.startsWith(item.key));
   const committedPath = useRef(pathname);
   const navigationId = useRef(0);
   const { mode } = useAppTheme();
@@ -144,6 +145,7 @@ export default function AppLayout() {
     );
   };
 
+  const title = selectedItem?.label ?? (pathname === "/recovery" ? "自愈工作台" : undefined);
   return (
     <Layout className="lr-app-shell">
       <Layout>
@@ -164,9 +166,7 @@ export default function AppLayout() {
           </div>
           <Menu
             mode="inline"
-            selectedKeys={[
-              ITEMS.find((i) => pathname.startsWith(i.key))?.key ?? "",
-            ]}
+            selectedKeys={[selectedItem?.key ?? ""]}
             items={ITEMS}
             onClick={({ key }) => selectPage(key)}
             className="lr-app-menu"
@@ -177,7 +177,7 @@ export default function AppLayout() {
           <div className="lr-app-content__inner">
             {/* Keep navigation and the status bar alive when one page fails. */}
             <LazyRouteErrorBoundary key={pathname}>
-              <Suspense fallback={<RouteLoading />}>
+              <Suspense fallback={<RouteLoading title={title} />}>
                 <Outlet />
               </Suspense>
             </LazyRouteErrorBoundary>

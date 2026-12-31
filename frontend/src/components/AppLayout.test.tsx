@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useSettingsLeaveGuard } from "../pages/Settings/hooks/useSettingsLeaveGuard";
 import * as diagnostics from "../utils/error/errorDiagnostics";
+import { getRouteLoader } from "../routes/preload";
 import { appRoutes } from "../routes/appRoutes";
 import { useBootStore } from "../stores/bootStore";
 import { useServiceStore } from "../stores/serviceStore";
@@ -105,6 +106,8 @@ it("懒加载页可以连续切换，迟到的模块不会覆盖最后一次导�
       fireEvent.click(screen.getByText(label));
       if (label !== "录制历史") {
         expect(screen.getByRole("status", { name: "正在加载页面" })).toBeTruthy();
+        expect(document.querySelector("main .lr-page-header")?.textContent).toBe(label);
+        expect(document.querySelector("main .ant-spin-spinning")).toBeNull();
         expect(screen.queryByText("监控页")).toBeNull();
       }
     }
@@ -234,4 +237,20 @@ it("地址变化前导航失败也记录错误，不重试且允许再次切页"
   expect(location.pathname).toBe("/monitor");
   fireEvent.click(screen.getByText("录制历史"));
   expect(location.pathname).toBe("/history");
+});
+
+it("已预加载的路由首次进入就同步显示正文，返回时也不闪加载占位", async () => {
+  mount();
+  await getRouteLoader("/settings")();
+  fireEvent.click(screen.getByText("设置"));
+  expect(location.pathname).toBe("/settings");
+  expect(screen.getByRole("heading").textContent).toBe("设置页");
+  expect(screen.queryByRole("status", { name: "正在加载页面" })).toBeNull();
+  fireEvent.click(screen.getByText("直播间"));
+  const leave = await screen.findByText("离开");
+  await act(async () => { fireEvent.click(leave); });
+  expect(location.pathname).toBe("/rooms");
+  fireEvent.click(screen.getByText("设置"));
+  expect(screen.getByRole("heading").textContent).toBe("设置页");
+  expect(screen.queryByRole("status", { name: "正在加载页面" })).toBeNull();
 });
