@@ -300,7 +300,7 @@ describe("G3. 安全底线静态守卫", () => {
     expect(cleanup).toMatch(/import \{ lstat \} from "node:fs\/promises"/);
     expect(native).not.toMatch(/shell\s*:\s*true/);
     expect(native).not.toMatch(/\bexec(Sync)?\s*\(/);
-    const rust = await readFile(path.resolve(process.cwd(), "..", "frontend", "src-tauri", "src", "bin", "lr-trash-helper.rs"), "utf8");
+    const rust = await readFile(path.resolve(process.cwd(), "..", "frontend", "src-tauri", "trash-helper", "src", "main.rs"), "utf8");
     expect(rust).not.toMatch(/remove_file|remove_dir_all/);
     expect(rust).toMatch(/FOF_ALLOWUNDO/);
     expect(rust).toMatch(/IFileOperation/);

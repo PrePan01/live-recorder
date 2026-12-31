@@ -342,6 +342,7 @@ fn verify_one(
     })
 }
 
+#[cfg(test)]
 fn move_one(path: &Path, expected_fingerprint: Option<&str>) -> serde_json::Value {
     match verify_one(0, path, expected_fingerprint) {
         Ok(prepared) => move_verified(&prepared),

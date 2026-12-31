@@ -106,6 +106,18 @@ describe("PackagedNativeTrash 契约", () => {
     ]);
   });
 
+  it("开发环境只使用当次构建的助手，失败时不回退到其他版本", async () => {
+    const { helper } = await setup("ok");
+    const probe = (dev: string, explicit = "") => new PackagedNativeTrash({
+      platform: "darwin",
+      env: { LIVE_RECORDER_TRASH_HELPER: explicit, LR_DEV_TRASH_HELPER: dev },
+    }).availability();
+    expect((await probe(helper)).available).toBe(true);
+    expect((await probe("")).available).toBe(false);
+    expect((await probe(helper + ".missing")).available).toBe(false);
+    expect((await probe("", helper)).available).toBe(true);
+  });
+
   it("缺少助手或不可执行时返回明确原因", async () => {
     const missing = new PackagedNativeTrash({
       platform: "darwin",

@@ -61,7 +61,7 @@ try {
   const build = (config) => run(
     isWin ? "npx.cmd" : "npx",
     ["tauri", "build", ...(config ? ["--config", JSON.stringify(config)] : []),
-      ...(process.env.CI ? ["--verbose"] : []), "--", "--locked"],
+      ...(process.env.CI ? ["--verbose"] : []), "--", "--locked", "--package", "app"],
     path.join(root, "frontend"),
   );
   const sparkleKey = isWin ? null : signingPublicKey();

@@ -44,7 +44,8 @@ try {
     "--locked",
     "--manifest-path",
     path.join(root, "frontend", "src-tauri", "Cargo.toml"),
-    "--bin",
+    "--release",
+    "--package",
     "lr-trash-helper",
   ]);
   console.log("\n[verify-release] All release checks passed.");

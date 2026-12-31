@@ -287,7 +287,7 @@ jobs:
       - name: Verify native service lifecycle
         run: cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml --lib
       - name: Verify native trash helper
-        run: cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml --bin lr-trash-helper
+        run: cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml --package lr-trash-helper --release
 
   release:
     needs: [prepare, quality, build, native-test]

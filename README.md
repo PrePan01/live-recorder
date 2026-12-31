@@ -62,8 +62,10 @@ npm run dev
 ### 三步开始开发
 
 1. 安装依赖：`npm run setup`
-2. 启动项目：`npm run dev`（Web端）或 `npm run dev:tarui`（客户端）
+2. 启动项目：`npm run dev`（Web端）或 `npm run dev:tauri`（客户端）
 3. 开始开发
+
+macOS 和 Windows 下，Web 后端和桌面开发启动时会通过 Cargo 增量构建回收站助手。修改助手源码后请重启开发服务。Web 环境没有 Rust 或助手构建失败时，自动清理会停用，其他功能仍可使用。桌面开发需要 Rust，构建失败会停止启动。
 
 ### 目录结构
 
