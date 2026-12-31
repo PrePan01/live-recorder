@@ -77,15 +77,14 @@ stageBackend(join(root, '../backend'), stagedBackend, {
   musl: process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime,
 });
 
-// Tauri 构建脚本在编译任何 target 前都会校验并复制打包资源；Windows 上
-// WebView2Loader.dll 必须先生成，否则独立构建回收站助手会触发缺失资源错误。
+// Windows 校验清单需要包含加载器和助手。助手必须独立构建，主程序编译时会嵌入最终清单和修复包。
 if (isWin) await ensureWebView2Loader();
 
 // 回收站自动清理依赖随应用分发的本机原生助手；缺失或构建失败时中止打包，
 // 运行期助手不可用会失败关闭（不退回永久删除）。
 const helperName = isWin ? 'lr-trash-helper.exe' : 'lr-trash-helper';
 if (process.env.LR_SKIP_TRASH_HELPER_BUILD !== '1') {
-  const helperBuild = spawnSync('cargo', ['build', '--release', '--locked', '--bin', 'lr-trash-helper'], {
+  const helperBuild = spawnSync('cargo', ['build', '--release', '--locked', '--package', 'lr-trash-helper'], {
     cwd: join(root, 'src-tauri'),
     stdio: 'inherit',
     shell: isWin,

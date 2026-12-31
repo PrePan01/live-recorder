@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { repositoryRoot as root } from './project-utils.mjs';
 
-const PATTERNS = ['scripts/dev.mjs', 'tsx watch src/index.ts', 'frontend/node_modules/.bin/vite', 'frontend/node_modules/vite/bin/vite.js'];
+const PATTERNS = ['scripts/dev.mjs', 'dev.mjs watch src/index.ts', 'frontend/node_modules/.bin/vite', 'frontend/node_modules/vite/bin/vite.js'];
 
 for (const pattern of PATTERNS) {
   try {

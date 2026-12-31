@@ -12,7 +12,7 @@ test('Windows recovery archive covers the staged backend and excludes large tool
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const files = ['node.exe', 'WebView2Loader.dll', 'yt-dlp.exe', 'ffmpeg/ffmpeg.exe',
     'ffmpeg/ffprobe.exe', 'backend/dist/index.js', 'backend/node_modules/ws/wrapper.mjs',
-    'backend/node_modules/keytar/keytar.node', 'backend/package.json'];
+    'backend/node_modules/keytar/keytar.node', 'backend/package.json', 'backend/lr-trash-helper.exe'];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), file);
