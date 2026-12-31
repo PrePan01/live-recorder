@@ -1,5 +1,5 @@
+import { retryableLazy } from "../../../routes/retryableLazy";
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -17,7 +17,7 @@ import { liveCoverSrc, saveLiveCover } from "../../../api/rooms";
 import type { Room } from "../../../types/room";
 import { hoverPreview } from "../../../utils/player/hoverPreview";
 
-const VideoPlayer = lazy(() => import("../../../components/VideoPlayer"));
+const VideoPlayer = retryableLazy(() => import("../../../components/VideoPlayer"));
 
 // Keep the last loaded cover visible while its replacement loads in the background.
 export default function RoomCover({

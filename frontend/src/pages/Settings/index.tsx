@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useBlocker, useLocation, useNavigate } from "react-router-dom";
+import { useSettingsLeaveGuard } from "./hooks/useSettingsLeaveGuard";
+import { useLocation, useNavigate } from "react-router-dom";
 import { App, Alert, Button, Input, Typography } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
 import { useAlertStore } from "../../stores/alertStore";
@@ -84,25 +85,7 @@ function SettingsContent() {
     );
   };
   const { exporting, onExport } = useConfigExport(prepareLeave);
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      currentLocation.pathname !== nextLocation.pathname && hasUnsaved(),
-  );
-  const resolvingBlock = useRef(false);
-  useEffect(() => {
-    if (blocker.state !== "blocked") {
-      resolvingBlock.current = false;
-      return;
-    }
-    if (resolvingBlock.current) return;
-    resolvingBlock.current = true;
-    void prepareLeave()
-      .then((leave) => {
-        if (leave) blocker.proceed?.();
-        else blocker.reset?.();
-      })
-      .catch(() => blocker.reset?.());
-  });
+  useSettingsLeaveGuard(hasUnsaved, prepareLeave);
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => {
       if (hasUnsaved()) {

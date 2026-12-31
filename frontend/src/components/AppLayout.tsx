@@ -5,9 +5,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useTransition,
 } from "react";
-import { Layout, Menu, Spin } from "antd";
+import { Layout, Menu } from "antd";
 import {
   DashboardOutlined,
   HistoryOutlined,
@@ -25,6 +24,7 @@ import RouteLoading from "./RouteLoading";
 import { preloadRoute } from "../routes/preload";
 import PreviewHost from "./preview/PreviewHost";
 
+import { reportError } from "../utils/error/errorDiagnostics";
 import { readPref, writePref, type PrefCodec } from "../utils/prefStorage";
 
 const { Sider, Content, Footer } = Layout;
@@ -82,11 +82,8 @@ export default function AppLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const contentRef = useRef<HTMLDivElement>(null);
-  // Keep the clicked item responsive while the next route is rendering. The
-  // route update is intentionally lower priority so a heavy page cannot make
-  // the navigation surface feel stuck.
-  const [pendingPath, setPendingPath] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const committedPath = useRef(pathname);
+  const navigationId = useRef(0);
   const { mode } = useAppTheme();
   const [sidebarCollapsed, setSidebarCollapsed] =
     useState(readSidebarCollapsed);
@@ -97,15 +94,41 @@ export default function AppLayout() {
   }, []);
   const [sidebarBelowBreakpoint, setSidebarBelowBreakpoint] = useState(false);
 
-  useEffect(() => {
-    setPendingPath(null);
-  }, [pathname]);
-
   useLayoutEffect(() => {
+    committedPath.current = pathname;
     contentRef.current?.scrollTo({ top: 0, left: 0 });
   }, [pathname]);
 
-  const selectedPath = isPending ? (pendingPath ?? pathname) : pathname;
+  function selectPage(key: string) {
+    if (key === pathname && key === window.location.pathname) return;
+    // A blocked settings change keeps the old URL. A lazy page commits its
+    // loading boundary immediately, independently of the module download.
+    const id = ++navigationId.current;
+    const navigation = navigate(key, { flushSync: true });
+    let phase = navigation ? "未结束" : "未返回导航任务";
+    void navigation?.then(
+      () => { phase = "已结束"; },
+      (error) => {
+        phase = "失败";
+        reportError("navigation.error", error);
+      },
+    );
+
+    // Only the mismatch timer depends on the URL having changed synchronously.
+    if (window.location.pathname !== key || committedPath.current === key) return;
+    window.setTimeout(() => {
+      if (
+        !contentRef.current ||
+        navigationId.current !== id ||
+        window.location.pathname !== key ||
+        committedPath.current === key
+      ) return;
+      reportError(
+        "navigation.commit",
+        `页面未切换 ${committedPath.current} → ${key}，导航${phase}，窗口${document.visibilityState}`,
+      );
+    }, 3000);
+  }
 
   const handleSidebarCollapse = (
     collapsed: boolean,
@@ -142,24 +165,10 @@ export default function AppLayout() {
           <Menu
             mode="inline"
             selectedKeys={[
-              ITEMS.find((i) => selectedPath.startsWith(i.key))?.key ?? "",
+              ITEMS.find((i) => pathname.startsWith(i.key))?.key ?? "",
             ]}
             items={ITEMS}
-            onClick={({ key }) => {
-              const destination = String(key);
-              if (
-                destination === pathname &&
-                destination === window.location.pathname &&
-                !isPending
-              )
-                return;
-              if (destination === "/rooms" || destination === "/history") {
-                void navigate(destination, { flushSync: true });
-              } else {
-                setPendingPath(destination);
-                startTransition(() => navigate(destination));
-              }
-            }}
+            onClick={({ key }) => selectPage(key)}
             className="lr-app-menu"
           />
           <AppVersion />
@@ -173,15 +182,6 @@ export default function AppLayout() {
               </Suspense>
             </LazyRouteErrorBoundary>
           </div>
-          {isPending ? (
-            <div
-              role="status"
-              aria-label="正在加载页面"
-              className="lr-route-pending"
-            >
-              <Spin />
-            </div>
-          ) : null}
         </Content>
       </Layout>
       <Footer className="lr-app-footer">

@@ -1,10 +1,11 @@
+import { retryableLazy } from "../../../routes/retryableLazy";
 // 图表卡片组件
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import type { ReactNode } from "react";
 import { Card, Empty, Spin } from "antd";
 import type { EChartsOption } from "echarts";
 
-const EChartCanvas = lazy(() => import("./EChartCanvas"));
+const EChartCanvas = retryableLazy(() => import("./EChartCanvas"));
 
 interface Props {
   title: ReactNode;

@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { retryableLazy } from "../../../../routes/retryableLazy";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Button, Popconfirm, Space, Spin, Typography } from "antd";
 import {
   FullscreenOutlined,
@@ -15,7 +16,7 @@ import { DEFAULT_WALL_AUDIO, useWallStore } from "../../../../stores/wallStore";
 import styles from "./WallLiveCard.module.css";
 import VideoMirror from "./VideoMirror";
 
-const VideoPlayer = lazy(() => import("../../../../components/VideoPlayer"));
+const VideoPlayer = retryableLazy(() => import("../../../../components/VideoPlayer"));
 
 export interface WallLiveCardProps {
   room: Room;

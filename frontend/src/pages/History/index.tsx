@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { retryableLazy } from "../../routes/retryableLazy";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { App, Switch, Typography } from "antd";
 import { useLocation } from "react-router-dom";
 import MemphisRadioGroup from "../../components/MemphisRadioGroup";
@@ -10,8 +11,8 @@ import { useRoomStore } from "../../stores/roomStore";
 import type { RecordingFilters } from "../../types/recording";
 import type { RecordingGrouping } from "./components/RoomRecordingHistory";
 
-const RoomRecordingHistory = lazy(getRouteLoader("/history"));
-const WallRecordingHistory = lazy(() => import("./components/WallRecordingHistory"));
+const RoomRecordingHistory = retryableLazy(getRouteLoader("/history"));
+const WallRecordingHistory = retryableLazy(() => import("./components/WallRecordingHistory"));
 
 export default function History() {
   const { message } = App.useApp();

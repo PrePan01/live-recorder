@@ -1,13 +1,8 @@
-import { lazy, Suspense, useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent } from "react";
 import type { JSX } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { NavigateBlock } from "./NavigateGuard";
-import AppLayout from "./components/AppLayout";
-import Rooms from "./pages/Rooms";
-import History from "./pages/History";
-import Monitor from "./pages/Monitor";
 import Startup from "./pages/Startup";
-import StartupDiagnostics from "./pages/StartupDiagnostics";
 import { useSSE } from "./hooks/useSSE";
 import { useServiceStore } from "./stores/serviceStore";
 import {
@@ -23,17 +18,9 @@ import UploadExitDialog from "./components/UploadExitDialog";
 import OpenList2faModal from "./components/OpenList2faModal";
 import GlobalErrorNotice from "./components/GlobalErrorNotice";
 import SetupCelebration from "./components/SetupCelebration";
-import { getRouteLoader, idleLoaders } from "./routes/preload";
-import LazyRouteErrorBoundary from "./components/LazyRouteErrorBoundary";
-import RouteLoading from "./components/RouteLoading";
+import { idleLoaders } from "./routes/preload";
 
-const Setup = lazy(() => import("./pages/Setup"));
-const SettingsPage = lazy(getRouteLoader("/settings"));
-const Recovery = lazy(getRouteLoader("/recovery"));
-const Stats = lazy(getRouteLoader("/stats"));
-const Wall = lazy(getRouteLoader("/wall"));
-
-function SetupGuard({ children }: { children: JSX.Element }) {
+export function SetupGuard() {
   const status = useServiceStore((s) => s.status);
   const fetchStatus = useServiceStore((s) => s.fetchStatus);
   const error = useServiceStore((s) => s.error);
@@ -56,7 +43,7 @@ function SetupGuard({ children }: { children: JSX.Element }) {
     return <Navigate to="/setup" replace />;
   if (status.setupCompleted && pathname === "/setup")
     return <Navigate to="/monitor" replace />;
-  return children;
+  return <Outlet />;
 }
 
 function BootGate({ children }: { children: JSX.Element }) {
@@ -184,39 +171,7 @@ export default function App() {
       <RecordingCompleteNotice />
       {bootState === "ready" && <OpenList2faModal />}
       <BootGate>
-        <Routes>
-          <Route path="/startup" element={<Startup />} />
-          <Route path="/startup-diagnostics" element={<StartupDiagnostics />} />
-          <Route
-            path="/setup"
-            element={
-              <SetupGuard>
-                <LazyRouteErrorBoundary>
-                  <Suspense fallback={<RouteLoading />}>
-                    <Setup />
-                  </Suspense>
-                </LazyRouteErrorBoundary>
-              </SetupGuard>
-            }
-          />
-          <Route
-            element={
-              <SetupGuard>
-                <AppLayout />
-              </SetupGuard>
-            }
-          >
-            <Route path="/rooms" element={<Rooms />} />
-            <Route path="/monitor" element={<Monitor />} />
-            <Route path="/history" element={<History />} />
-            <Route path="/recovery" element={<Recovery />} />
-            <Route path="/stats" element={<Stats />} />
-            <Route path="/wall" element={<Wall />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Route>
-          <Route path="/" element={<Navigate to="/monitor" replace />} />
-          <Route path="*" element={<Navigate to="/monitor" replace />} />
-        </Routes>
+        <Outlet />
       </BootGate>
     </>
   );

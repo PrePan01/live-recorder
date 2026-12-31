@@ -1,5 +1,5 @@
+import { retryableLazy } from "../../../routes/retryableLazy";
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -47,10 +47,10 @@ import { hasWarning, recordingWarnings } from "./RecordingWarning";
 import { createRecordingColumns } from "../../../utils/recording/recordingColumns";
 import RecordingBackupExport from "./RecordingBackupExport";
 
-const GroupedRecordingHistory = lazy(() => import("./GroupedRecordingHistory"));
-const RecordingDateFilter = lazy(() => import("./RecordingDateFilter"));
-const PipelineDrawer = lazy(() => import("./PipelineDrawer"));
-const UploadErrorDetailsModal = lazy(() => import("./UploadErrorDetailsModal"));
+const GroupedRecordingHistory = retryableLazy(() => import("./GroupedRecordingHistory"));
+const RecordingDateFilter = retryableLazy(() => import("./RecordingDateFilter"));
+const PipelineDrawer = retryableLazy(() => import("./PipelineDrawer"));
+const UploadErrorDetailsModal = retryableLazy(() => import("./UploadErrorDetailsModal"));
 
 export type RecordingGrouping = "none" | RecordingGroupBy;
 

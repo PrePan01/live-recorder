@@ -260,16 +260,6 @@
   background: var(--lr-surface);
 }
 
-.lr-route-pending {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--lr-surface) 0%, transparent);
-  pointer-events: none;
-  z-index: 2;
-}
-
 .lr-app-footer {
   padding: 0;
   background: var(--lr-surface);

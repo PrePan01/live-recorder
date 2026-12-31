@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { retryableLazy } from "../../../routes/retryableLazy";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import {
   App,
   Button,
@@ -22,9 +23,9 @@ import { useRoomList } from "../hooks/useRoomList";
 import RouteLoading from "../../../components/RouteLoading";
 import "../rooms.css";
 
-const RoomFilters = lazy(() => import("./RoomFilters"));
-const BatchRoomPolicy = lazy(() => import("./BatchRoomPolicy"));
-const RoomPlanTabs = lazy(() => import("./RoomPlanTabs"));
+const RoomFilters = retryableLazy(() => import("./RoomFilters"));
+const BatchRoomPolicy = retryableLazy(() => import("./BatchRoomPolicy"));
+const RoomPlanTabs = retryableLazy(() => import("./RoomPlanTabs"));
 
 export default function RoomList({
   onAdd,

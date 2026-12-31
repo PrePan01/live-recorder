@@ -1,15 +1,14 @@
-import { lazy, Suspense, useEffect } from "react";
+import { retryableLazy } from "../../routes/retryableLazy";
+import { Suspense, useEffect } from "react";
 import { useRoomStore } from "../../stores/roomStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type { Recording } from "../../types/recording";
 import { roomSavesDanmaku } from "../../utils/room/roomDanmaku";
 import RouteLoading from "../RouteLoading";
 
-const DanmakuPlayerModal = lazy(() =>
-  import("./DanmakuPlayerModal").then((module) => ({
-    default: module.DanmakuPlayerModal,
-  })),
-);
+const DanmakuPlayerModal = retryableLazy(async () => ({
+  default: (await import("./DanmakuPlayerModal")).DanmakuPlayerModal,
+}));
 
 export function RecordingPlaybackModal({
   recording,

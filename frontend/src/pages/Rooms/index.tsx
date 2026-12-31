@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { retryableLazy } from "../../routes/retryableLazy";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { App, Button, Space, Typography } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -9,9 +10,9 @@ import { useRoomStore } from "../../stores/roomStore";
 import { useTagStore } from "../../stores/tagStore";
 import type { Room } from "../../types/room";
 
-const RoomList = lazy(getRouteLoader("/rooms"));
-const RoomEditorModal = lazy(() => import("./components/RoomEditorModal"));
-const BatchAddRoomsModal = lazy(() => import("./components/BatchAddRoomsModal"));
+const RoomList = retryableLazy(getRouteLoader("/rooms"));
+const RoomEditorModal = retryableLazy(() => import("./components/RoomEditorModal"));
+const BatchAddRoomsModal = retryableLazy(() => import("./components/BatchAddRoomsModal"));
 
 export default function Rooms() {
   const { message } = App.useApp();

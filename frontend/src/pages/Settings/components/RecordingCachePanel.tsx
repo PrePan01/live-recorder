@@ -1,5 +1,5 @@
+import { retryableLazy } from "../../../routes/retryableLazy";
 import {
-  lazy,
   Suspense,
   useEffect,
   useEffectEvent,
@@ -33,11 +33,9 @@ import {
 } from "../../../api/recordingCache";
 import { formatBytes } from "../../../utils/format";
 
-const Chart = lazy(() =>
-  import("../../Stats/components/EChartCard").then(({ EChartCard }) => ({
-    default: EChartCard,
-  })),
-);
+const Chart = retryableLazy(async () => ({
+  default: (await import("../../Stats/components/EChartCard")).EChartCard,
+}));
 
 const fileTypes: Record<CacheGroup["kind"], string> = {
   danmaku: "弹幕数据",
