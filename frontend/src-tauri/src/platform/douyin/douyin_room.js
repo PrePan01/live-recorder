@@ -53,11 +53,19 @@
     const entry = data.data?.data?.[0];
     if (data.status_code === 0 && entry?.status === 2 &&
         !Object.keys(entry.stream_url?.flv_pull_url ?? {}).length) return;
+    // An offline response can identify the anchor even with no room entry.
+    const user = data.data?.user;
+    const profile = user && (!entry || entry.status === 4) ? {
+      user: {
+        nickname: user.nickname, avatar_larger: user.avatar_larger, avatar_large: user.avatar_large,
+        avatar_medium: user.avatar_medium, avatar_thumb: user.avatar_thumb,
+      },
+    } : {};
     const text = JSON.stringify({
       status_code: data.status_code,
       data: data.status_code === 0
-        ? { data: entry ? [entry] : [] }
-        : { message: String(data.data?.message ?? data.data?.prompts ?? '').slice(0, 512) },
+        ? { data: entry ? [entry] : [], ...profile }
+        : { ...profile, message: String(data.data?.message ?? data.data?.prompts ?? '').slice(0, 512) },
     });
     if (new TextEncoder().encode(text).length <= MAX_RESPONSE_BYTES) state.response = text;
   }

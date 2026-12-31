@@ -1132,7 +1132,9 @@ describe('Scheduler', () => {
     let busy = true;
     const fetcher = vi.fn(async () => new Response(JSON.stringify(busy
       ? { status_code: 10001, data: { message: 'Service Unavailable' } }
-      : { status_code: 0, data: { data: [] } })));
+      : { status_code: 0, data: { data: [], user: {
+          nickname: '主播', avatar_thumb: { url_list: ['https://p9.douyinpic.com/avatar.jpeg'] },
+        } } })));
     const adapter = new DouyinAdapter(fetcher);
     const original = services.adapterFor.bind(services);
     const other = vi.spyOn(original('bilibili'), 'checkLiveStatus').mockResolvedValue({ status: 'offline' });
@@ -1147,7 +1149,10 @@ describe('Scheduler', () => {
       busy = false;
       await settle(clock, 5_001);
       expect(fetcher).toHaveBeenCalledTimes(2);
-      expect(services.rooms.get(room.id)).toMatchObject({ lastLiveStatus: 'offline', lastError: null });
+      expect(services.rooms.get(room.id)).toMatchObject({
+        lastLiveStatus: 'offline', lastError: null, displayName: 'busy',
+        avatarUrl: 'https://p9.douyinpic.com/avatar.jpeg',
+      });
       await settle(clock, 1_000);
       expect(fetcher).toHaveBeenCalledTimes(3);
       expect(services.alerts.list().some(alert => alert.errorCode === 'DOUYIN_COOKIE_EXPIRED')).toBe(false);

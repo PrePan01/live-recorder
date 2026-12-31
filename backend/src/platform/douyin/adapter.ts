@@ -50,6 +50,7 @@ const QUALITY_RESOLUTIONS: Record<Quality, string[]> = {
 };
 
 interface DouyinEnterData {
+  user?: DouyinAnchor;
   data?: Array<{
     id?: string;
     id_str?: string;
@@ -57,13 +58,8 @@ interface DouyinEnterData {
     status?: number;
     title?: string;
     cover?: DouyinImage;
-    user?: {
-      nickname?: string;
-      avatar_thumb?: DouyinImage;
-      avatar_medium?: DouyinImage;
-      avatar_large?: DouyinImage;
-      avatar_larger?: DouyinImage;
-    };
+    user?: DouyinAnchor;
+    owner?: DouyinAnchor;
     stream_url?: {
       flv_pull_url?: Record<string, string>;
       hls_pull_url_map?: Record<string, string>;
@@ -71,6 +67,18 @@ interface DouyinEnterData {
       live_core_sdk_data?: { pull_data?: { stream_data?: unknown } };
     };
   }>;
+}
+
+interface DouyinAnchor {
+  nickname?: string;
+  avatar_thumb?: DouyinImage;
+  avatar_medium?: DouyinImage;
+  avatar_large?: DouyinImage;
+  avatar_larger?: DouyinImage;
+}
+
+function anchorAvatar(user?: DouyinAnchor): string | null {
+  return preferredAvatarUrl(user?.avatar_larger, user?.avatar_large, user?.avatar_medium, user?.avatar_thumb);
 }
 
 interface DouyinImage {
@@ -97,10 +105,43 @@ interface ReflowRoomReference {
   secUserId: string;
 }
 
+function anchorFromAttribute(html: string) {
+  let name = "";
+  let avatar = "";
+  const asHttpUrl = (raw: string) => /^https?:\/\//.test(raw) ? raw : "";
+  // data-anchor-info 属性：HTML 实体编码的 JSON（{nickname, avatar, ...}）。
+  const attr = html.match(/data-anchor-info="([^"]*)"/);
+  if (attr) {
+    try {
+      const info = JSON.parse(decodeEntities(attr[1]!)) as {
+        nickname?: unknown;
+        avatar?: unknown;
+        avatar_larger?: unknown;
+        avatar_medium?: unknown;
+      };
+      const n =
+        typeof info.nickname === "string" ? info.nickname.trim() : "";
+      if (n) name = n;
+      const a =
+        [info.avatar_larger, info.avatar_medium, info.avatar]
+          .find(
+            (value): value is string =>
+              typeof value === "string" && value.trim().length > 0,
+          )
+          ?.trim() ?? "";
+      if (a) avatar = asHttpUrl(a);
+    } catch {
+      // 尝试其他来源
+    }
+  }
+  return { name, avatar };
+}
+
 function roomFromPage(
   html: string,
   webRoomId: string,
 ): {
+  anchor: DouyinAnchor | undefined;
   room: DouyinRoom | undefined;
   reflow: ReflowRoomReference | undefined;
 } {
@@ -108,6 +149,7 @@ function roomFromPage(
   const scripts = html.matchAll(
     /self\.__pace_f\.push\(\[\d+,("(?:[^"\\]|\\.)*")\]\)\s*;?\s*<\/script>/g,
   );
+  let anchor: DouyinAnchor | undefined;
   let room: DouyinRoom | undefined;
   let reflow: ReflowRoomReference | undefined;
   for (const [, encoded] of scripts) {
@@ -119,6 +161,8 @@ function roomFromPage(
       for (const record of records) {
         const info = record?.state?.roomStore?.roomInfo;
         // Some pages identify the anchor but omit both the room object and the internal room ID.
+        if (String(info?.web_rid) === webRoomId)
+          anchor = info.anchor ?? info.room?.owner ?? info.room?.user;
         const secUserId = info?.anchor?.sec_uid;
         if (
           String(info?.web_rid) === webRoomId &&
@@ -157,7 +201,7 @@ function roomFromPage(
       // Other page scripts may carry unrelated or incomplete payloads.
     }
   }
-  return { room, reflow };
+  return { room, reflow, anchor };
 }
 
 function httpFlvUrls(
@@ -438,41 +482,15 @@ export class DouyinAdapter implements PlatformAdapter {
         );
         return match ? asHttpUrl(match[1]!.trim()) : "";
       };
-      let name = "";
-      let avatar = "";
-      // ① data-anchor-info 属性：HTML 实体编码的 JSON（{nickname, avatar, ...}）。
-      const attr = html.match(/data-anchor-info="([^"]*)"/);
-      if (attr) {
-        try {
-          const info = JSON.parse(decodeEntities(attr[1]!)) as {
-            nickname?: unknown;
-            avatar?: unknown;
-            avatar_larger?: unknown;
-            avatar_medium?: unknown;
-          };
-          const n =
-            typeof info.nickname === "string" ? info.nickname.trim() : "";
-          if (n) name = n;
-          const a =
-            [info.avatar_larger, info.avatar_medium, info.avatar]
-              .find(
-                (value): value is string =>
-                  typeof value === "string" && value.trim().length > 0,
-              )
-              ?.trim() ?? "";
-          if (a) avatar = asHttpUrl(a);
-        } catch {
-          // 尝试其他来源
-        }
-      }
-      // ② SSR JSON："nickname":"X" 或 \"nickname\":\"X\"。
+      let { name, avatar } = anchorFromAttribute(html);
+      // SSR JSON："nickname":"X" 或 \"nickname\":\"X\"。
       if (!name) {
         const m = html.match(
           /(?:\\?"nickname\\?"\s*:\s*\\?"|"nickname\?"\s*:\s*")([^"\\]{1,80})/,
         );
         if (m) name = m[1]!.trim();
       }
-      // ③ SSR 中的 avatar_larger / avatar_large 是含 url_list 的对象，通常为 1080px。
+      // SSR 中的 avatar_larger / avatar_large 是含 url_list 的对象，通常为 1080px。
       // 无论 data-anchor-info 是否已有普通头像，都用这个高清 URL 覆盖它。
       const highResAvatar =
         avatarUrlFromList("avatar_larger") || avatarUrlFromList("avatar_large");
@@ -669,7 +687,7 @@ export class DouyinAdapter implements PlatformAdapter {
   private pageResponse(room: DouyinRoom, html?: string): DouyinEnterResponse {
     return {
       status_code: 0,
-      data: { data: room.status === 2 ? [room] : [] },
+      data: room.status === 2 ? { data: [room] } : { data: [], ...(room.user ? { user: room.user } : {}) },
       ...(html !== undefined ? { roomPageHtml: html } : {}),
     };
   }
@@ -917,6 +935,43 @@ export class DouyinAdapter implements PlatformAdapter {
     throw lastError;
   }
 
+  // 未开播页面还可能包含推荐主播，只读取当前房间的资料。失败也限频，避免每轮检测都拉页面。
+  private readonly offlineProfiles = new Map<string, {
+    at: number; name: string | undefined; avatar: string | undefined;
+  }>();
+
+  private async offlineProfile(roomId: string, cookie: string, html?: string) {
+    const cached = this.offlineProfiles.get(roomId);
+    if (html === undefined && cached && Date.now() - cached.at < NICK_TTL_MS) return cached;
+    let name: string | undefined;
+    let avatar: string | undefined;
+    try {
+      if (html === undefined) {
+        const response = await this.fetcher(`https://live.douyin.com/${roomId}`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(3000),
+          headers: { "User-Agent": UA, Referer: "https://live.douyin.com/", Cookie: cookie },
+        });
+        if (response.ok) html = await response.text();
+      }
+      if (html) {
+        const { anchor } = roomFromPage(html, roomId);
+        const attr = anchorFromAttribute(html);
+        name = anchor?.nickname?.trim() || attr.name || undefined;
+        avatar = anchorAvatar(anchor) || attr.avatar || undefined;
+      }
+    } catch {
+      // 资料补查失败不改变已确认的未开播状态。
+    }
+    const profile = { at: Date.now(), name, avatar };
+    this.offlineProfiles.delete(roomId);
+    const oldest = this.offlineProfiles.keys().next().value;
+    if (oldest !== undefined && this.offlineProfiles.size >= MAX_DETECTIONS)
+      this.offlineProfiles.delete(oldest);
+    this.offlineProfiles.set(roomId, profile);
+    return profile;
+  }
+
   checkLiveStatusForStartup(roomUrl: string, cookie?: string): Promise<LiveStatusResult> {
     return this.checkLiveStatus(roomUrl, cookie, "interactive");
   }
@@ -985,8 +1040,25 @@ export class DouyinAdapter implements PlatformAdapter {
       };
     }
     const arr = data.data?.data;
+    const offlineEntry = data.status_code === 0 && arr?.[0]?.status === 4 ? arr[0] : undefined;
+    if (isNotLiveResponse(data) || offlineEntry) {
+      const user = offlineEntry?.user;
+      const owner = offlineEntry?.owner;
+      const avatar = anchorAvatar(user) || anchorAvatar(owner) || anchorAvatar(data.data?.user);
+      const page = avatar || lane === "interactive" ? undefined
+        : await this.offlineProfile(roomId, cookie, data.roomPageHtml);
+      const avatarUrl = avatar || page?.avatar;
+      const displayName = user?.nickname?.trim() || owner?.nickname?.trim() ||
+        data.data?.user?.nickname?.trim() || page?.name;
+      return {
+        status: "offline",
+        ...(offlineEntry?.title ? { streamTitle: offlineEntry.title } : {}),
+        ...(avatarUrl ? { avatarUrl } : {}),
+        ...(displayName ? { displayName, titleSource: "adapter", titleFallbackUsed: false }
+          : offlineEntry ? await this.titleFallback(roomId, cookie) : {}),
+      };
+    }
     if (data.status_code !== 0 || !arr || arr.length === 0) {
-      if (isNotLiveResponse(data)) return { status: "offline" };
       const appErr = classifyStatusError(data, Boolean(cookie));
       this.enterLog.warn(roomId, enterShape(roomId, data, appErr.code));
       return {
@@ -1009,7 +1081,7 @@ export class DouyinAdapter implements PlatformAdapter {
         ).toObject(),
       };
     }
-    if (entry.status !== 2 && entry.status !== 4) {
+    if (entry.status !== 2) {
       return {
         status: "error",
         error: new AppError("NETWORK_UNAVAILABLE", "抖音暂未返回直播状态", {
@@ -1018,12 +1090,7 @@ export class DouyinAdapter implements PlatformAdapter {
       };
     }
     const liveCoverUrl = preferredAvatarUrl(entry.cover);
-    const entryAvatar = preferredAvatarUrl(
-      entry.user?.avatar_larger,
-      entry.user?.avatar_large,
-      entry.user?.avatar_medium,
-      entry.user?.avatar_thumb,
-    );
+    const entryAvatar = anchorAvatar(entry.user);
     const profile = entryAvatar
       ? {
           name: entry.user?.nickname?.trim() || null,
@@ -1050,9 +1117,6 @@ export class DouyinAdapter implements PlatformAdapter {
           ...(profile.avatar ? { avatarUrl: profile.avatar } : {}),
           ...(await this.titleFallback(roomId, cookie)),
         };
-    if (entry.status !== 2) {
-      return { status: "offline", ...base };
-    }
     const flv = entry.stream_url?.flv_pull_url;
     if (!flv || Object.keys(flv).length === 0) {
       return {
